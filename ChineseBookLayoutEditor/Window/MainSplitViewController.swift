@@ -1,0 +1,106 @@
+import AppKit
+
+/// Three-pane split view controller arranged in an Apple Mail–style layout:
+/// `Sidebar | Text | Preview`, where Text and Preview are equal-class content panes
+/// that can be freely resized by dragging the divider.
+@MainActor
+final class MainSplitViewController: NSSplitViewController {
+    let sidebarViewController: SidebarViewController
+    let textEditorViewController: TextEditorViewController
+    let previewViewController: PreviewViewController
+
+    private static let autosaveKey = "MainSplitViewV2"
+    private var didApplyInitialProportions = false
+
+    private(set) lazy var sidebarItem: NSSplitViewItem = {
+        let item = NSSplitViewItem(sidebarWithViewController: sidebarViewController)
+        item.minimumThickness = 180
+        item.maximumThickness = 360
+        item.canCollapse = true
+        item.collapseBehavior = .preferResizingSiblingsWithFixedSplitView
+        return item
+    }()
+
+    private(set) lazy var textItem: NSSplitViewItem = {
+        let item = NSSplitViewItem(viewController: textEditorViewController)
+        item.minimumThickness = 524
+        item.holdingPriority = NSLayoutConstraint.Priority(250)
+        return item
+    }()
+
+    private(set) lazy var previewItem: NSSplitViewItem = {
+        let item = NSSplitViewItem(viewController: previewViewController)
+        item.minimumThickness = 380
+        item.maximumThickness = NSSplitViewItem.unspecifiedDimension
+        item.canCollapse = true
+        item.holdingPriority = NSLayoutConstraint.Priority(250)
+        item.collapseBehavior = .preferResizingSiblingsWithFixedSplitView
+        return item
+    }()
+
+    var isSidebarCollapsed: Bool {
+        sidebarItem.isCollapsed
+    }
+
+    var isPreviewCollapsed: Bool {
+        previewItem.isCollapsed
+    }
+
+    init(document: CtexDocument) {
+        let textVC = TextEditorViewController(document: document)
+        self.textEditorViewController = textVC
+        self.sidebarViewController = SidebarViewController(document: document) { [weak textVC] line in
+            textVC?.jumpTo(line: line)
+        }
+        self.previewViewController = PreviewViewController(document: document)
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+
+        splitView.isVertical = true
+        splitView.dividerStyle = .thin
+        splitView.autosaveName = Self.autosaveKey
+
+        addSplitViewItem(sidebarItem)
+        addSplitViewItem(textItem)
+        addSplitViewItem(previewItem)
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        applyInitialProportionsIfNeeded()
+    }
+
+    private func applyInitialProportionsIfNeeded() {
+        guard !didApplyInitialProportions else { return }
+        didApplyInitialProportions = true
+
+        let autosaveDefaultsKey = "NSSplitView Subview Frames \(Self.autosaveKey)"
+        guard UserDefaults.standard.array(forKey: autosaveDefaultsKey) == nil else { return }
+
+        let totalWidth = splitView.bounds.width
+        guard totalWidth > 700 else { return }
+
+        let sidebarWidth: CGFloat = 220
+        let remainingWidth = totalWidth - sidebarWidth
+        let textDividerPosition = sidebarWidth + floor(remainingWidth * 0.5)
+
+        splitView.setPosition(sidebarWidth, ofDividerAt: 0)
+        splitView.setPosition(textDividerPosition, ofDividerAt: 1)
+    }
+
+    override func toggleSidebar(_ sender: Any?) {
+        sidebarItem.animator().isCollapsed.toggle()
+    }
+
+    func togglePreview(_ sender: Any?) {
+        previewItem.animator().isCollapsed.toggle()
+    }
+}
