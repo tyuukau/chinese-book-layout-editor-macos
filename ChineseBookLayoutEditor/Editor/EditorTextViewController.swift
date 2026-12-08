@@ -1,0 +1,307 @@
+import AppKit
+
+/// Pure AppKit text view controller hosting `EditorTextView` and `LineNumberView`.
+@MainActor
+final class EditorTextViewController: NSViewController, NSTextViewDelegate {
+    let document: CtexDocument
+    private(set) var textView: EditorTextView!
+    private(set) var scrollView: NSScrollView!
+    private var lineNumberView: LineNumberView?
+    private var appearanceObservation: NSKeyValueObservation?
+
+    init(document: CtexDocument) {
+        self.document = document
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    isolated deinit {
+        guard isViewLoaded else { return }
+        if let textStorage = textView.textStorage, let layoutManager = textView.layoutManager {
+            textStorage.removeLayoutManager(layoutManager)
+        }
+    }
+
+    override func loadView() {
+        let textView = EditorTextView(textStorage: document.textStorage)
+        textView.delegate = self
+
+        let scrollView = NSScrollView()
+        scrollView.hasVerticalScroller = true
+        scrollView.borderType = .noBorder
+        scrollView.drawsBackground = true
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        scrollView.documentView = textView
+
+        let ruler = LineNumberView(textView: textView, scrollView: scrollView)
+        scrollView.verticalRulerView = ruler
+        scrollView.hasVerticalRuler = true
+        scrollView.rulersVisible = AppSettings.shared.showsLineNumbers
+        scrollView.autoresizingMask = [.width, .height]
+
+        let view = NSView()
+        scrollView.frame = view.bounds
+        view.addSubview(scrollView)
+
+        self.view = view
+        self.scrollView = scrollView
+        self.textView = textView
+        self.lineNumberView = ruler
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        applyAppearanceAndTheme()
+        applyEditorSettings()
+        document.syntaxController.highlightAll()
+        lineNumberView?.updateThickness()
+        updateCursorPosition()
+        observeAppSettings()
+        observeSystemAppearance()
+        observeActiveFileSwitch()
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        applyAppearanceAndTheme()
+        document.syntaxController.highlightAll()
+        lineNumberView?.updateThickness()
+    }
+
+    // MARK: - Observation
+
+    private func observeActiveFileSwitch() {
+        withObservationTracking {
+            _ = document.state.fileURL
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.document.replaceTextStorageContent(with: self.document.state.text)
+                self.textView.setSelectedRange(NSRange(location: 0, length: 0))
+                self.textView.applyTypography()
+                self.textView.applyTheme()
+                self.document.syntaxController.highlightAll()
+                self.lineNumberView?.updateThickness()
+                self.updateCursorPosition()
+                self.observeActiveFileSwitch()
+            }
+        }
+    }
+
+    private func observeAppSettings() {
+        withObservationTracking {
+            let settings = AppSettings.shared
+            _ = settings.editorFontName
+            _ = settings.editorCJKVFontName
+            _ = settings.editorFontSize
+            _ = settings.editorLineHeight
+            _ = settings.editorAntialias
+            _ = settings.editorLigatures
+            _ = settings.editorLineWrap
+            _ = settings.editorTabWidth
+            _ = settings.showsLineNumbers
+            _ = settings.highlightsCurrentLine
+            _ = settings.appearanceMode
+            _ = settings.themeName
+            _ = settings.pinsThemeAppearance
+            _ = ThemeManager.shared.revision
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.document.state.editorFontSize = AppSettings.shared.editorFontSize
+                self.document.state.isLineWrapEnabled = AppSettings.shared.editorLineWrap
+                self.applyAppearanceAndTheme()
+                self.applyEditorSettings()
+                self.observeAppSettings()
+            }
+        }
+    }
+
+    private func observeSystemAppearance() {
+        appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor [weak self] in
+                self?.applyAppearanceAndTheme()
+            }
+        }
+    }
+
+    // MARK: - Settings & Theme
+
+    func applyAppearanceAndTheme() {
+        let isDark = (view.window?.effectiveAppearance ?? NSApp.effectiveAppearance)
+            .bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let themeName = ThemeManager.shared.resolvedThemeName(inDarkMode: isDark)
+        let theme = ThemeManager.shared.theme(named: themeName)
+
+        textView.theme = theme
+        lineNumberView?.theme = theme
+        document.syntaxController.theme = theme
+    }
+
+    func applyEditorSettings() {
+        let settings = AppSettings.shared
+        textView.editorFont = settings.resolvedEditorFont
+        textView.lineHeightMultiple = settings.editorLineHeight
+        textView.usesAntialias = settings.editorAntialias
+        textView.usesLigatures = settings.editorLigatures
+        textView.tabWidth = settings.editorTabWidth
+        textView.highlightsCurrentLines = settings.highlightsCurrentLine
+        textView.wrapsLines = settings.editorLineWrap
+        scrollView.rulersVisible = settings.showsLineNumbers
+        lineNumberView?.updateThickness()
+    }
+
+    // MARK: - Actions
+
+    func performUndo() {
+        textView.undoManager?.undo()
+    }
+
+    func performRedo() {
+        textView.undoManager?.redo()
+    }
+
+    func showFindBar() {
+        let item = NSMenuItem()
+        item.tag = Int(NSTextFinder.Action.showFindInterface.rawValue)
+        textView.performFindPanelAction(item)
+    }
+
+    func jumpTo(line targetLine: Int) {
+        let clampedLine = max(1, targetLine)
+        let nsText = textView.string as NSString
+        var currentLine = 1
+        var index = 0
+
+        while currentLine < clampedLine && index < nsText.length {
+            let lineRange = nsText.lineRange(for: NSRange(location: index, length: 0))
+            index = NSMaxRange(lineRange)
+            currentLine += 1
+        }
+
+        let targetRange = NSRange(location: min(index, nsText.length), length: 0)
+        textView.setSelectedRange(targetRange)
+        textView.scrollRangeToVisible(targetRange)
+        view.window?.makeFirstResponder(textView)
+        updateCursorPosition()
+    }
+
+    func openNativeFontPicker() {
+        let fontManager = NSFontManager.shared
+        fontManager.target = self
+        fontManager.action = #selector(insertSelectedFontFromPanel(_:))
+        fontManager.orderFrontFontPanel(self)
+    }
+
+    @objc private func insertSelectedFontFromPanel(_ sender: Any?) {
+        let baseFont = NSFontManager.shared.selectedFont ?? NSFont.systemFont(ofSize: 16)
+        let manager = (sender as? NSFontManager) ?? NSFontManager.shared
+        let converted = manager.convert(baseFont)
+        let fontName = converted.familyName ?? converted.fontName
+        insertSnippet(fontName, cursorOffsetFromEnd: 0)
+    }
+
+    func insertSnippet(_ snippet: String, cursorOffsetFromEnd: Int = 0) {
+        let range = textView.selectedRange()
+        if textView.shouldChangeText(in: range, replacementString: snippet) {
+            textView.replaceCharacters(in: range, with: snippet)
+            textView.didChangeText()
+            let newPos = max(0, range.location + (snippet as NSString).length - cursorOffsetFromEnd)
+            textView.setSelectedRange(NSRange(location: newPos, length: 0))
+            view.window?.makeFirstResponder(textView)
+        }
+    }
+
+    func wrapSelection(prefix: String, suffix: String) {
+        let range = textView.selectedRange()
+        let selected = (textView.string as NSString).substring(with: range)
+        let replacement = "\(prefix)\(selected)\(suffix)"
+        if textView.shouldChangeText(in: range, replacementString: replacement) {
+            textView.replaceCharacters(in: range, with: replacement)
+            textView.didChangeText()
+            let cursorPos = range.location + (prefix as NSString).length + (selected as NSString).length
+            textView.setSelectedRange(NSRange(location: cursorPos, length: 0))
+            view.window?.makeFirstResponder(textView)
+        }
+    }
+
+    func toggleLineComment() {
+        let nsText = textView.string as NSString
+        let selectedRange = textView.selectedRange()
+        let lineRange = nsText.lineRange(for: selectedRange)
+        let block = nsText.substring(with: lineRange)
+        let hasTrailingNewline = block.hasSuffix("\n")
+        var lines = block.components(separatedBy: "\n")
+        if hasTrailingNewline, lines.last == "" {
+            lines.removeLast()
+        }
+
+        let nonEmpty = lines.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        let allCommented = !nonEmpty.isEmpty && nonEmpty.allSatisfy {
+            $0.trimmingCharacters(in: .whitespaces).hasPrefix("%")
+        }
+
+        let updatedLines = lines.map { line -> String in
+            if allCommented {
+                if let range = line.range(of: "% ") {
+                    return line.replacingCharacters(in: range, with: "")
+                }
+                if let range = line.range(of: "%") {
+                    return line.replacingCharacters(in: range, with: "")
+                }
+                return line
+            } else {
+                return "% " + line
+            }
+        }
+
+        let replacement = updatedLines.joined(separator: "\n") + (hasTrailingNewline ? "\n" : "")
+        if textView.shouldChangeText(in: lineRange, replacementString: replacement) {
+            textView.replaceCharacters(in: lineRange, with: replacement)
+            textView.didChangeText()
+            textView.setSelectedRange(NSRange(location: lineRange.location, length: (replacement as NSString).length))
+            view.window?.makeFirstResponder(textView)
+        }
+    }
+
+    // MARK: - NSTextViewDelegate
+
+    func textDidChange(_ notification: Notification) {
+        document.state.updateText(textView.string)
+        document.updateChangeCount(.changeDone)
+        document.syntaxController.scheduleHighlight()
+        lineNumberView?.updateThickness()
+        updateCursorPosition()
+    }
+
+    func textViewDidChangeSelection(_ notification: Notification) {
+        updateCursorPosition()
+    }
+
+    private func updateCursorPosition() {
+        let nsText = textView.string as NSString
+        let selected = textView.selectedRange()
+        let location = min(selected.location, nsText.length)
+        let prefix = nsText.substring(to: location)
+        let lines = prefix.components(separatedBy: "\n")
+        document.state.cursorLine = max(1, lines.count)
+        document.state.cursorColumn = (lines.last?.count ?? 0) + 1
+
+        if selected.length > 0, NSMaxRange(selected) <= nsText.length {
+            let selectedStr = nsText.substring(with: selected)
+            document.state.selectedCharacterText = String(selectedStr.prefix(8))
+        } else if location < nsText.length {
+            let charRange = nsText.rangeOfComposedCharacterSequence(at: location)
+            document.state.selectedCharacterText = nsText.substring(with: charRange)
+        } else if location > 0 {
+            let charRange = nsText.rangeOfComposedCharacterSequence(at: location - 1)
+            document.state.selectedCharacterText = nsText.substring(with: charRange)
+        } else {
+            document.state.selectedCharacterText = ""
+        }
+    }
+}

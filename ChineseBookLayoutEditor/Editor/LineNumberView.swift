@@ -1,0 +1,333 @@
+import AppKit
+import CoreText
+
+@MainActor
+final class LineNumberView: NSRulerView {
+    private struct DrawingInfo: Equatable {
+        var fontSize: CGFloat
+        var charWidth: CGFloat
+        var normalFont: CGFont
+        var boldFont: CGFont
+        var normalDigitGlyphs: [CGGlyph]
+        var boldDigitGlyphs: [CGGlyph]
+
+        static func == (lhs: DrawingInfo, rhs: DrawingInfo) -> Bool {
+            lhs.fontSize == rhs.fontSize
+                && lhs.charWidth == rhs.charWidth
+                && lhs.normalDigitGlyphs == rhs.normalDigitGlyphs
+                && lhs.boldDigitGlyphs == rhs.boldDigitGlyphs
+        }
+
+        init(normalNSFont: NSFont, boldNSFont: NSFont) {
+            self.fontSize = normalNSFont.pointSize
+            self.normalFont = CTFontCopyGraphicsFont(normalNSFont, nil)
+            self.boldFont = CTFontCopyGraphicsFont(boldNSFont, nil)
+            self.normalDigitGlyphs = Self.digitGlyphs(for: normalNSFont)
+            self.boldDigitGlyphs = Self.digitGlyphs(for: boldNSFont)
+
+            var advance = CGSize.zero
+            var glyph8 = self.normalDigitGlyphs[8]
+            CTFontGetAdvancesForGlyphs(normalNSFont, .horizontal, &glyph8, &advance, 1)
+            self.charWidth = max(advance.width, 4)
+        }
+
+        private static func digitGlyphs(for font: NSFont) -> [CGGlyph] {
+            var chars: [UniChar] = (0...9).map { UniChar(0x30 + $0) }
+            var glyphs = [CGGlyph](repeating: 0, count: 10)
+            CTFontGetGlyphsForCharacters(font, &chars, &glyphs, 10)
+            return glyphs
+        }
+    }
+
+    private let minimumDigits = 4
+
+    private weak var observedTextView: NSTextView?
+    nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
+    private var dragStartLineLocation: Int?
+    private var cachedDrawingInfo: DrawingInfo?
+
+    var theme: Theme? {
+        didSet { needsDisplay = true }
+    }
+
+    init(textView: NSTextView, scrollView: NSScrollView) {
+        self.observedTextView = textView
+        super.init(scrollView: scrollView, orientation: .verticalRuler)
+        self.reservedThicknessForMarkers = 0
+        self.clientView = textView
+        self.ruleThickness = 36
+        observe(textView: textView, scrollView: scrollView)
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        for observer in observers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    private func observe(textView: NSTextView, scrollView: NSScrollView) {
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(
+            forName: NSText.didChangeNotification,
+            object: textView,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.updateThickness()
+                self?.needsDisplay = true
+            }
+        })
+        observers.append(center.addObserver(
+            forName: NSTextView.didChangeSelectionNotification,
+            object: textView,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.needsDisplay = true
+            }
+        })
+        observers.append(center.addObserver(
+            forName: NSView.boundsDidChangeNotification,
+            object: scrollView.contentView,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.needsDisplay = true
+            }
+        })
+        observers.append(center.addObserver(
+            forName: NSView.frameDidChangeNotification,
+            object: textView,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.updateThickness()
+                self?.needsDisplay = true
+            }
+        })
+    }
+
+    func updateThickness() {
+        guard let textView = observedTextView else { return }
+        let info = currentDrawingInfo()
+        let lineCount = max(1, (textView.string as NSString).components(separatedBy: "\n").count)
+        let digits = max(minimumDigits, String(lineCount).count)
+        let width = max(CGFloat(digits + 2) * info.charWidth, 32).rounded(.up)
+        if abs(ruleThickness - width) > 0.5 {
+            ruleThickness = width
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        drawHashMarksAndLabels(in: dirtyRect)
+    }
+
+    override func drawHashMarksAndLabels(in rect: NSRect) {
+        guard let textView = observedTextView,
+              let layoutManager = textView.layoutManager,
+              let textContainer = textView.textContainer,
+              let scrollView
+        else { return }
+
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+
+        let clippedRect = rect.intersection(bounds)
+        guard !clippedRect.isEmpty else { return }
+        NSBezierPath(rect: bounds).addClip()
+
+        let bgColor = theme?.background.color ?? textView.backgroundColor
+        bgColor.setFill()
+        clippedRect.fill()
+
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+
+        let relativeOriginY = convert(.zero, from: textView).y + textView.textContainerOrigin.y
+        let nsText = textView.string as NSString
+        let baseColor = theme?.text.color ?? .secondaryLabelColor
+        let highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let normalColor = baseColor.withAlphaComponent(highContrast ? 0.6 : 0.4)
+        let activeColor = baseColor
+        let info = currentDrawingInfo()
+        let editorFont = textView.font ?? NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        let uniformBaseline = (layoutManager as? LayoutManager)?.baselineOffset
+            ?? layoutManager.defaultBaselineOffset(for: editorFont)
+
+        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        context.setFont(info.normalFont)
+        context.setFontSize(info.fontSize)
+        context.setFillColor(normalColor.cgColor)
+
+        let selectedRange = textView.selectedRange()
+        let activeLineRange = nsText.lineRange(for: NSRange(location: min(selectedRange.location, nsText.length), length: 0))
+
+        let visibleRect = scrollView.contentView.bounds
+        let visibleGlyphRange = layoutManager.glyphRange(forBoundingRect: visibleRect, in: textContainer)
+        let visibleCharRange = layoutManager.characterRange(forGlyphRange: visibleGlyphRange, actualGlyphRange: nil)
+
+        var lineNumber = lineNumberAt(index: visibleCharRange.location, in: nsText)
+        var charIndex = nsText.lineRange(for: NSRange(location: visibleCharRange.location, length: 0)).location
+        let maxVisibleChar = NSMaxRange(visibleCharRange)
+
+        while charIndex <= maxVisibleChar && charIndex < nsText.length {
+            let lineRange = nsText.lineRange(for: NSRange(location: charIndex, length: 0))
+            let glyphRange = layoutManager.glyphRange(forCharacterRange: lineRange, actualCharacterRange: nil)
+            if glyphRange.location != NSNotFound {
+                let lineRect = layoutManager.lineFragmentRect(forGlyphAt: glyphRange.location, effectiveRange: nil, withoutAdditionalLayout: true)
+                let baselineY = relativeOriginY + lineRect.minY + uniformBaseline
+                let isActive = lineRange.location == activeLineRange.location
+                drawLineNumber(
+                    lineNumber,
+                    baselineY: baselineY,
+                    isActive: isActive,
+                    info: info,
+                    normalColor: normalColor,
+                    activeColor: activeColor,
+                    in: context
+                )
+            }
+            charIndex = NSMaxRange(lineRange)
+            lineNumber += 1
+        }
+
+        if nsText.length == 0 || (nsText.length > 0 && nsText.character(at: nsText.length - 1) == 10) {
+            let extraRect = layoutManager.extraLineFragmentRect
+            if !extraRect.isEmpty {
+                let isActive = activeLineRange.location == nsText.length
+                let baselineY = relativeOriginY + extraRect.minY + uniformBaseline
+                drawLineNumber(
+                    lineNumber,
+                    baselineY: baselineY,
+                    isActive: isActive,
+                    info: info,
+                    normalColor: normalColor,
+                    activeColor: activeColor,
+                    in: context
+                )
+            }
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let textView = observedTextView else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        guard let lineRange = lineRange(atRulerY: point.y) else { return }
+        dragStartLineLocation = lineRange.location
+        textView.setSelectedRange(lineRange)
+        window?.makeFirstResponder(textView)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let textView = observedTextView, let startLoc = dragStartLineLocation else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        guard let currentLineRange = lineRange(atRulerY: point.y) else { return }
+        let start = min(startLoc, currentLineRange.location)
+        let end = max(startLoc, NSMaxRange(currentLineRange))
+        textView.setSelectedRange(NSRange(location: start, length: end - start))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        dragStartLineLocation = nil
+    }
+
+    private func lineRange(atRulerY y: CGFloat) -> NSRange? {
+        guard let textView = observedTextView,
+              let layoutManager = textView.layoutManager,
+              let textContainer = textView.textContainer
+        else { return nil }
+
+        let relativeOriginY = convert(.zero, from: textView).y + textView.textContainerOrigin.y
+        let textY = max(0, y - relativeOriginY)
+        let glyphIndex = layoutManager.glyphIndex(for: NSPoint(x: 0, y: textY), in: textContainer)
+        let charIndex = layoutManager.characterIndexForGlyph(at: glyphIndex)
+        let nsText = textView.string as NSString
+        guard charIndex <= nsText.length else { return nil }
+        return nsText.lineRange(for: NSRange(location: min(charIndex, nsText.length), length: 0))
+    }
+
+    private func drawLineNumber(
+        _ number: Int,
+        baselineY: CGFloat,
+        isActive: Bool,
+        info: DrawingInfo,
+        normalColor: NSColor,
+        activeColor: NSColor,
+        in context: CGContext
+    ) {
+        var digits: [Int] = []
+        var value = max(0, number)
+        repeat {
+            digits.append(value % 10)
+            value /= 10
+        } while value > 0
+
+        let rightEdge = bounds.maxX - info.charWidth
+        let glyphTable = isActive ? info.boldDigitGlyphs : info.normalDigitGlyphs
+        let glyphs = digits.map { glyphTable[$0] }
+        let positions = digits.indices.map { index in
+            // textMatrix has y-scale -1 in flipped view, so negate baselineY to land at +baselineY
+            CGPoint(x: rightEdge - CGFloat(index + 1) * info.charWidth, y: -baselineY)
+        }
+
+        if isActive {
+            context.setFillColor(activeColor.cgColor)
+            context.setFont(info.boldFont)
+        }
+        context.showGlyphs(glyphs, at: positions)
+        if isActive {
+            context.setFillColor(normalColor.cgColor)
+            context.setFont(info.normalFont)
+        }
+    }
+
+    private func currentDrawingInfo() -> DrawingInfo {
+        let size = observedTextView?.font?.pointSize ?? 13
+        if let cached = cachedDrawingInfo, abs(cached.fontSize - size) < 0.01 {
+            return cached
+        }
+        let info = DrawingInfo(
+            normalNSFont: lineNumberFont(bold: false),
+            boldNSFont: lineNumberFont(bold: true)
+        )
+        cachedDrawingInfo = info
+        return info
+    }
+
+    private func lineNumberAt(index: Int, in nsText: NSString) -> Int {
+        guard index > 0 else { return 1 }
+        let clamped = min(index, nsText.length)
+        var count = 1
+        var cursor = 0
+        while cursor < clamped {
+            let lineRange = nsText.lineRange(for: NSRange(location: cursor, length: 0))
+            if NSMaxRange(lineRange) <= clamped {
+                count += 1
+                cursor = NSMaxRange(lineRange)
+            } else {
+                break
+            }
+        }
+        return count
+    }
+
+    private func lineNumberFont(bold: Bool) -> NSFont {
+        let size = observedTextView?.font?.pointSize ?? 13
+        let postScriptName: String
+        let fallbackWeight: NSFont.Weight
+        if bold {
+            let highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+            postScriptName = highContrast ? "AvenirNextCondensed-DemiBold" : "AvenirNextCondensed-Medium"
+            fallbackWeight = highContrast ? .semibold : .medium
+        } else {
+            postScriptName = "AvenirNextCondensed-Regular"
+            fallbackWeight = .regular
+        }
+        return NSFont(name: postScriptName, size: size)
+            ?? NSFont.monospacedDigitSystemFont(ofSize: size, weight: fallbackWeight)
+    }
+}

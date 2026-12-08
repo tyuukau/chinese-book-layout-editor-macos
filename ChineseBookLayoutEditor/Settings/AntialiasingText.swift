@@ -1,0 +1,91 @@
+import AppKit
+import SwiftUI
+
+struct AntialiasingText: NSViewRepresentable {
+    typealias NSViewType = NSTextField
+
+    private var text: String
+    private var antialiasDisabled: Bool = false
+    private var font: NSFont?
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let nsView = AntialiasingTextField(string: text)
+        nsView.isEditable = false
+        nsView.isSelectable = false
+        nsView.alignment = .center
+        nsView.lineBreakMode = .byTruncatingMiddle
+        nsView.allowsExpansionToolTips = true
+        nsView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        // Keep initial single-line field height regardless of preview font metrics
+        nsView.heightAnchor.constraint(equalToConstant: nsView.frame.height).isActive = true
+
+        return nsView
+    }
+
+    func updateNSView(_ nsView: NSTextField, context: Context) {
+        nsView.stringValue = text
+        nsView.font = font
+        (nsView as? AntialiasingTextField)?.antialiasDisabled = antialiasDisabled
+    }
+
+    func antialiasDisabled(_ disabled: Bool = true) -> Self {
+        var view = self
+        view.antialiasDisabled = disabled
+        return view
+    }
+
+    func font(nsFont font: NSFont?) -> Self {
+        var view = self
+        view.font = font
+        return view
+    }
+}
+
+private final class AntialiasingTextField: NSTextField {
+    var antialiasDisabled = false {
+        didSet {
+            if oldValue != antialiasDisabled {
+                needsDisplay = true
+            }
+        }
+    }
+
+    override static var cellClass: AnyClass? {
+        get { CenteringTextFieldCell.self }
+        set { _ = newValue }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if antialiasDisabled {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current?.shouldAntialias = false
+        }
+
+        super.draw(dirtyRect)
+
+        if antialiasDisabled {
+            NSGraphicsContext.restoreGraphicsState()
+        }
+    }
+}
+
+private final class CenteringTextFieldCell: NSTextFieldCell {
+    override func titleRect(forBounds rect: NSRect) -> NSRect {
+        var titleRect = super.titleRect(forBounds: rect)
+        let titleSize = attributedStringValue.size()
+
+        titleRect.origin.y = (rect.minY + (rect.height - titleSize.height) / 2).rounded(.up)
+        titleRect.size.height = rect.height - titleRect.origin.y
+
+        return titleRect
+    }
+
+    override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
+        attributedStringValue.draw(in: titleRect(forBounds: cellFrame))
+    }
+}

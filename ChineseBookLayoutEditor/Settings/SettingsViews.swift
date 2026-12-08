@@ -27,19 +27,19 @@ struct EditorSettingsView: View {
     var body: some View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 14) {
             GridRow {
-                Text("Font size:")
+                Text("Line wrap:")
                     .gridColumnAlignment(.trailing)
-                HStack(spacing: 6) {
-                    Text("\(Int(settings.editorFontSize)) pt")
-                        .monospacedDigit()
-                    Stepper("Font size", value: $settings.editorFontSize, in: 10...28, step: 1)
-                        .labelsHidden()
-                }
+                Toggle("Wrap lines to editor width", isOn: $settings.editorLineWrap)
             }
 
             GridRow {
-                Text("Line wrap:")
-                Toggle("Wrap lines to editor width", isOn: $settings.editorLineWrap)
+                Text("Line numbers:")
+                Toggle("Show line numbers", isOn: $settings.showsLineNumbers)
+            }
+
+            GridRow {
+                Text("Current line:")
+                Toggle("Highlight current line", isOn: $settings.highlightsCurrentLine)
             }
 
             Divider()

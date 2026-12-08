@@ -1,0 +1,249 @@
+import AppKit
+
+@MainActor
+final class EditorTextView: NSTextView {
+    var theme: Theme? {
+        didSet { applyTheme() }
+    }
+
+    var highlightsCurrentLines: Bool = true {
+        didSet { setNeedsDisplay(visibleRect, avoidAdditionalLayout: true) }
+    }
+
+    var lineHeightMultiple: CGFloat = 1.2 {
+        didSet { applyTypography() }
+    }
+
+    var usesAntialias: Bool = true {
+        didSet { setNeedsDisplay(visibleRect, avoidAdditionalLayout: true) }
+    }
+
+    var usesLigatures: Bool = true {
+        didSet { applyTypography() }
+    }
+
+    var tabWidth: Int = 2 {
+        didSet { applyTypography() }
+    }
+
+    var editorFont: NSFont = .monospacedSystemFont(ofSize: 13, weight: .regular) {
+        didSet { applyTypography() }
+    }
+
+    init(frame frameRect: NSRect = .zero, textStorage: NSTextStorage) {
+        let textContainer = NSTextContainer()
+        textContainer.widthTracksTextView = true
+        textContainer.size.height = .greatestFiniteMagnitude
+
+        let layoutManager = LayoutManager()
+        textStorage.addLayoutManager(layoutManager)
+        layoutManager.addTextContainer(textContainer)
+
+        super.init(frame: frameRect, textContainer: textContainer)
+
+        self.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        self.minSize = .zero
+        self.isHorizontallyResizable = false
+        self.isVerticallyResizable = true
+        self.autoresizingMask = [.width]
+        self.textContainerInset = NSSize(width: 2, height: 10)
+        self.drawsBackground = true
+        self.isEditable = true
+        self.isSelectable = true
+        self.allowsUndo = true
+        self.isRichText = false
+        self.importsGraphics = false
+        self.isAutomaticQuoteSubstitutionEnabled = false
+        self.isAutomaticDashSubstitutionEnabled = false
+        self.isAutomaticTextReplacementEnabled = false
+        self.isAutomaticSpellingCorrectionEnabled = false
+        self.usesFindBar = true
+        self.usesFontPanel = false
+        self.isIncrementalSearchingEnabled = true
+        self.postsFrameChangedNotifications = true
+        self.typingAttributes[.font] = self.editorFont
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    // MARK: - Line Wrapping
+
+    var contentAreaSize: NSSize {
+        guard let clipView = enclosingScrollView?.contentView else { return frame.size }
+        let insets = clipView.contentInsets
+        return NSSize(
+            width: clipView.bounds.width - insets.left - insets.right,
+            height: clipView.bounds.height - insets.top - insets.bottom
+        )
+    }
+
+    var wrapsLines: Bool {
+        get { textContainer?.widthTracksTextView ?? true }
+        set {
+            guard newValue != wrapsLines, let textContainer else { return }
+
+            enclosingScrollView?.hasHorizontalScroller = !newValue
+            isHorizontallyResizable = !newValue
+
+            if newValue {
+                let width = contentAreaSize.width
+                if width > 0 {
+                    frame.size.width = width
+                    textContainer.size.width = width
+                }
+                textContainer.widthTracksTextView = true
+                autoresizingMask = [.width]
+            } else {
+                textContainer.widthTracksTextView = false
+                textContainer.size = NSSize(
+                    width: CGFloat.greatestFiniteMagnitude,
+                    height: CGFloat.greatestFiniteMagnitude
+                )
+                autoresizingMask = [.width, .height]
+            }
+        }
+    }
+
+    // MARK: - Drawing
+
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+
+        guard highlightsCurrentLines,
+              let lineHighlightColor = theme?.lineHighlight.color,
+              let layoutManager,
+              let textContainer
+        else { return }
+
+        let nsText = string as NSString
+        var highlightedRects: [NSRect] = []
+        let origin = textContainerOrigin
+
+        for selectedRangeValue in selectedRanges {
+            let selectedRange = selectedRangeValue.rangeValue
+            let clampedLocation = min(selectedRange.location, nsText.length)
+            let lineRange = nsText.lineRange(for: NSRange(location: clampedLocation, length: 0))
+            let glyphRange = layoutManager.glyphRange(forCharacterRange: lineRange, actualCharacterRange: nil)
+
+            if glyphRange.length > 0 {
+                let boundingRect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+                var lineRect = NSRect(
+                    x: bounds.minX,
+                    y: boundingRect.minY + origin.y,
+                    width: bounds.width,
+                    height: boundingRect.height
+                )
+                lineRect = lineRect.intersection(rect)
+                if !lineRect.isNull {
+                    highlightedRects.append(lineRect)
+                }
+            } else if nsText.length == 0 || clampedLocation == nsText.length {
+                let extraRect = layoutManager.extraLineFragmentRect
+                if !extraRect.isEmpty {
+                    var lineRect = NSRect(
+                        x: bounds.minX,
+                        y: extraRect.minY + origin.y,
+                        width: bounds.width,
+                        height: extraRect.height
+                    )
+                    lineRect = lineRect.intersection(rect)
+                    if !lineRect.isNull {
+                        highlightedRects.append(lineRect)
+                    }
+                }
+            }
+        }
+
+        if !highlightedRects.isEmpty {
+            lineHighlightColor.setFill()
+            for lineRect in highlightedRects {
+                lineRect.fill()
+            }
+        }
+    }
+
+    override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting stillSelectingFlag: Bool) {
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelectingFlag)
+        if highlightsCurrentLines {
+            setNeedsDisplay(visibleRect, avoidAdditionalLayout: true)
+        }
+    }
+
+    // MARK: - Theme & Typography
+
+    func applyTheme() {
+        guard let theme else { return }
+
+        if textColor != theme.text.color {
+            textColor = theme.text.color
+            if let textStorage, textStorage.length > 0 {
+                let fullRange = NSRange(location: 0, length: textStorage.length)
+                textStorage.addAttribute(.font, value: editorFont, range: fullRange)
+            }
+        } else if typingAttributes[.foregroundColor] as? NSColor != theme.text.color {
+            typingAttributes[.foregroundColor] = theme.text.color
+        }
+
+        backgroundColor = theme.background.color
+        insertionPointColor = theme.insertionPointColor
+
+        var selectedAttrs = selectedTextAttributes
+        selectedAttrs[.backgroundColor] = theme.selectionColor
+        selectedAttrs[.foregroundColor] = nil
+        selectedTextAttributes = selectedAttrs
+
+        enclosingScrollView?.backgroundColor = theme.background.color
+        enclosingScrollView?.scrollerKnobStyle = theme.isDarkTheme ? .light : .dark
+        enclosingScrollView?.verticalRulerView?.needsDisplay = true
+
+        layoutManager?.invalidateHighlight(theme: theme)
+        setNeedsDisplay(visibleRect, avoidAdditionalLayout: true)
+    }
+
+    func applyTypography() {
+        if let customLM = layoutManager as? LayoutManager {
+            customLM.textFont = editorFont
+            customLM.lineHeightMultiple = max(0.8, lineHeightMultiple)
+        }
+
+        let paragraphStyle = NSMutableParagraphStyle()
+        let spaceWidth = (" " as NSString).size(withAttributes: [.font: editorFont]).width
+        paragraphStyle.tabStops = []
+        paragraphStyle.defaultTabInterval = max(spaceWidth * CGFloat(max(1, tabWidth)), 8)
+
+        font = editorFont
+        defaultParagraphStyle = paragraphStyle
+
+        var typing = typingAttributes
+        typing[.font] = editorFont
+        typing[.paragraphStyle] = paragraphStyle
+        typing[.ligature] = usesLigatures ? 1 : 0
+        if let theme {
+            typing[.foregroundColor] = theme.text.color
+        }
+        typingAttributes = typing
+
+        if let textStorage, textStorage.length > 0 {
+            let fullRange = NSRange(location: 0, length: textStorage.length)
+            textStorage.beginEditing()
+            textStorage.addAttributes([
+                .font: editorFont,
+                .paragraphStyle: paragraphStyle,
+                .ligature: usesLigatures ? 1 : 0
+            ], range: fullRange)
+            if let theme {
+                textStorage.addAttribute(.foregroundColor, value: theme.text.color, range: fullRange)
+            }
+            textStorage.endEditing()
+            if let theme {
+                layoutManager?.invalidateHighlight(theme: theme)
+            }
+        }
+
+        enclosingScrollView?.verticalRulerView?.needsDisplay = true
+        setNeedsDisplay(visibleRect, avoidAdditionalLayout: true)
+    }
+}

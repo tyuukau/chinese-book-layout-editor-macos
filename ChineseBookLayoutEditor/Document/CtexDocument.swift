@@ -249,6 +249,24 @@ final class CtexDocumentState {
 
 final class CtexDocument: NSDocument {
     @MainActor let state = CtexDocumentState()
+    @MainActor let textStorage = NSTextStorage()
+    @MainActor lazy var syntaxController = SyntaxController(textStorage: textStorage)
+
+    override init() {
+        super.init()
+        MainActor.assumeIsolated {
+            replaceTextStorageContent(with: state.text)
+        }
+    }
+
+    @MainActor
+    func replaceTextStorageContent(with content: String) {
+        guard textStorage.string != content else { return }
+        let fullRange = NSRange(location: 0, length: textStorage.length)
+        textStorage.beginEditing()
+        textStorage.replaceCharacters(in: fullRange, with: content)
+        textStorage.endEditing()
+    }
 
     override class var autosavesInPlace: Bool {
         true
@@ -284,6 +302,7 @@ final class CtexDocument: NSDocument {
         let url = self.fileURL
         MainActor.assumeIsolated {
             state.updateText(content)
+            replaceTextStorageContent(with: content)
             state.fileURL = url
             if let url {
                 state.inferProjectRootIfNeeded(from: url)
@@ -313,6 +332,8 @@ final class CtexDocument: NSDocument {
         fileURL = url
         state.fileURL = url
         state.updateText(content)
+        replaceTextStorageContent(with: content)
+        syntaxController.highlightAll()
         updateChangeCount(.changeCleared)
     }
 }

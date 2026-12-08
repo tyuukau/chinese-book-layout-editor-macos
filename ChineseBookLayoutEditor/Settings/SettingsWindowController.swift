@@ -42,7 +42,8 @@ private final class SettingsTabViewController: NSTabViewController {
               let contentController = tabViewItem.viewController else { return }
 
         contentController.view.layoutSubtreeIfNeeded()
-        let contentSize = contentController.view.fittingSize
+        var contentSize = contentController.view.fittingSize
+        contentSize.width = max(contentSize.width, AppearanceSettingsView.minimumWidth)
         guard contentSize.width > 0, contentSize.height > 0 else { return }
 
         let label = tabViewItem.label
@@ -99,6 +100,13 @@ final class SettingsWindowController: NSWindowController {
         )
         tabViewController.addTabViewItem(
             Self.makeTabItem(
+                label: "Appearance",
+                symbolName: "paintbrush",
+                rootView: AppearanceSettingsView(settings: settings)
+            )
+        )
+        tabViewController.addTabViewItem(
+            Self.makeTabItem(
                 label: "Preview",
                 symbolName: "book.pages",
                 rootView: PreviewSettingsView(settings: settings)
@@ -116,6 +124,8 @@ final class SettingsWindowController: NSWindowController {
         window.title = "General"
         window.styleMask = [.titled, .closable]
         window.toolbarStyle = .preference
+        window.minSize = NSSize(width: AppearanceSettingsView.minimumWidth, height: 220)
+        window.contentMinSize = NSSize(width: AppearanceSettingsView.minimumWidth, height: 180)
         window.setFrameAutosaveName("ChineseBookLayoutEditorSettingsWindow")
         window.center()
 
@@ -138,7 +148,8 @@ final class SettingsWindowController: NSWindowController {
         symbolName: String,
         rootView: Content
     ) -> NSTabViewItem {
-        let hostingController = NSHostingController(rootView: rootView)
+        let wrapped = rootView.frame(minWidth: AppearanceSettingsView.minimumWidth)
+        let hostingController = NSHostingController(rootView: wrapped)
         hostingController.sizingOptions = .preferredContentSize
         let item = NSTabViewItem(viewController: hostingController)
         item.label = label

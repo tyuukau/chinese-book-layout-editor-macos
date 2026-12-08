@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         documentController = DocumentController()
+        NSApp.appearance = AppSettings.shared.appearanceMode.nsAppearance
         NSApp.mainMenu = buildMainMenu()
     }
 
