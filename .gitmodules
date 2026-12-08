@@ -1,0 +1,4 @@
+[submodule "chinese-book-layout-editor"]
+	path = chinese-book-layout-editor
+	url = https://github.com/tyuukau/chinese-book-layout-editor.git
+	branch = feat/annotations-enhancements
