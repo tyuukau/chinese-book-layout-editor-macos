@@ -14,8 +14,8 @@ final class MainSplitViewController: NSSplitViewController {
 
     private(set) lazy var sidebarItem: NSSplitViewItem = {
         let item = NSSplitViewItem(sidebarWithViewController: sidebarViewController)
-        item.minimumThickness = 180
-        item.maximumThickness = 360
+        item.minimumThickness = 268
+        item.maximumThickness = 400
         item.canCollapse = true
         item.collapseBehavior = .preferResizingSiblingsWithFixedSplitView
         return item
@@ -30,7 +30,7 @@ final class MainSplitViewController: NSSplitViewController {
 
     private(set) lazy var previewItem: NSSplitViewItem = {
         let item = NSSplitViewItem(viewController: previewViewController)
-        item.minimumThickness = 380
+        item.minimumThickness = 410
         item.maximumThickness = NSSplitViewItem.unspecifiedDimension
         item.canCollapse = true
         item.holdingPriority = NSLayoutConstraint.Priority(250)
@@ -88,7 +88,7 @@ final class MainSplitViewController: NSSplitViewController {
         let totalWidth = splitView.bounds.width
         guard totalWidth > 700 else { return }
 
-        let sidebarWidth: CGFloat = 220
+        let sidebarWidth: CGFloat = 268
         let remainingWidth = totalWidth - sidebarWidth
         let textDividerPosition = sidebarWidth + floor(remainingWidth * 0.5)
 

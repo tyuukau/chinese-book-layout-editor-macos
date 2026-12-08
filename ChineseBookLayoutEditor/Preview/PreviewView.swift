@@ -4,44 +4,199 @@ struct PreviewView: View {
     @Bindable var state: CtexDocumentState
     let onRefresh: () -> Void
 
+    @State private var pageInputText: String = "1"
+    @State private var viewportWidth: CGFloat = 0
+    @FocusState private var isPageFieldFocused: Bool
+
+    private static let zoomPresets: [Double] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0]
+
     var body: some View {
         VStack(spacing: 0) {
             previewHeader
 
             Divider()
 
-            GeometryReader { geometry in
-                ScrollView([.horizontal, .vertical]) {
-                    VStack(spacing: 24) {
-                        pageCanvas(availableWidth: geometry.size.width)
-                    }
-                    .padding(24)
-                    .frame(
-                        minWidth: geometry.size.width,
-                        minHeight: geometry.size.height,
-                        alignment: .center
+            ZStack(alignment: .top) {
+                if state.previewPages.isEmpty {
+                    emptyOrErrorState
+                } else {
+                    PreviewWebView(
+                        pages: state.previewPages,
+                        fontFaceCSS: state.previewFontFaceCSS,
+                        zoom: state.previewZoom,
+                        revision: state.previewRevision,
+                        sourceKey: state.fileURL?.standardizedFileURL.path ?? "",
+                        requestedScrollPage: state.requestedScrollPage,
+                        onVisiblePageChanged: { page in
+                            if state.currentPage != page {
+                                state.currentPage = page
+                            }
+                        },
+                        onZoomChanged: { newZoom in
+                            if abs(state.previewZoom - newZoom) > 0.0005 {
+                                state.previewZoom = newZoom
+                            }
+                        },
+                        onHandledScrollRequest: {
+                            state.requestedScrollPage = nil
+                        }
                     )
+                    .background(Color(nsColor: .textBackgroundColor).opacity(0.6))
                 }
-                .background(Color(nsColor: .textBackgroundColor).opacity(0.6))
+
+                if let errorMessage = state.previewErrorMessage, !state.previewPages.isEmpty {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        Text(errorMessage)
+                            .font(.caption)
+                            .lineLimit(2)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.regularMaterial)
+                    .overlay(alignment: .bottom) { Divider() }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.width
+            } action: { newWidth in
+                viewportWidth = newWidth
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            pageInputText = "\(state.currentPage)"
+        }
+        .onChange(of: state.currentPage) { _, newPage in
+            if !isPageFieldFocused {
+                pageInputText = "\(newPage)"
+            }
+        }
+        .onChange(of: isPageFieldFocused) { _, focused in
+            if !focused {
+                pageInputText = "\(state.currentPage)"
+            }
+        }
+    }
+
+    private func navigateToPage(_ requested: Int) {
+        let maxPage = max(1, state.totalPages)
+        let clamped = max(1, min(maxPage, requested))
+        state.currentPage = clamped
+        pageInputText = "\(clamped)"
+        state.requestedScrollPage = clamped
+    }
+
+    private func commitPageInput() {
+        let trimmed = pageInputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let parsed = Int(trimmed) {
+            navigateToPage(parsed)
+        } else {
+            pageInputText = "\(state.currentPage)"
+        }
+        isPageFieldFocused = false
+    }
+
+    private func fitPreviewToWidth() {
+        guard viewportWidth > 64 else { return }
+        let pageIndex = max(0, min(state.previewPages.count - 1, state.currentPage - 1))
+        let baseWidth: Double = state.previewPages.indices.contains(pageIndex)
+            ? max(1, state.previewPages[pageIndex].width)
+            : 646
+        // Match the 24pt horizontal padding on each side of .pages in PreviewWebView
+        let availableWidth = max(100, Double(viewportWidth) - 48)
+        let fitZoom = max(0.25, min(4.0, availableWidth / baseWidth))
+        state.previewZoom = (fitZoom * 100).rounded() / 100
+    }
+
+    @ViewBuilder
+    private var emptyOrErrorState: some View {
+        if state.isRenderingPreview {
+            VStack(spacing: 10) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Rendering Preview…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(nsColor: .textBackgroundColor).opacity(0.6))
+        } else if let errorMessage = state.previewErrorMessage {
+            ContentUnavailableView(
+                "Preview Unavailable",
+                systemImage: "exclamationmark.triangle",
+                description: Text(errorMessage)
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(nsColor: .textBackgroundColor).opacity(0.6))
+        } else {
+            ContentUnavailableView(
+                "CTEX Layout Preview",
+                systemImage: "book.pages",
+                description: Text("Click Refresh or edit your document to render pages.")
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(nsColor: .textBackgroundColor).opacity(0.6))
+        }
     }
 
     private var previewHeader: some View {
-        HStack(spacing: 12) {
-            Text("Page \(state.currentPage) of \(state.totalPages)")
-                .font(.system(size: 12, weight: .medium))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-
-            Spacer()
-
-            HStack(spacing: 4) {
+        HStack(spacing: 6) {
+            HStack(spacing: 2) {
                 Button {
-                    state.previewZoom = max(0.5, state.previewZoom - 0.1)
+                    navigateToPage(state.currentPage - 1)
+                } label: {
+                    Image(systemName: "chevron.up")
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                .buttonStyle(ToolbarButtonStyle())
+                .disabled(state.currentPage <= 1)
+                .help("Previous Page")
+
+                Button {
+                    navigateToPage(state.currentPage + 1)
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                .buttonStyle(ToolbarButtonStyle())
+                .disabled(state.currentPage >= max(1, state.totalPages))
+                .help("Next Page")
+
+                TextField("", text: $pageInputText)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.small)
+                    .font(.system(size: 11))
+                    .monospacedDigit()
+                    .multilineTextAlignment(.center)
+                    .frame(width: 34)
+                    .focused($isPageFieldFocused)
+                    .onSubmit {
+                        commitPageInput()
+                    }
+                    .help("Type page number and press Return")
+
+                Text("/ \(max(1, state.totalPages))")
+                    .font(.system(size: 11, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+
+            if state.isRenderingPreview {
+                ProgressView()
+                    .controlSize(.mini)
+            }
+
+            Spacer(minLength: 2)
+
+            HStack(spacing: 2) {
+                Button {
+                    state.previewZoom = max(0.25, ((state.previewZoom - 0.1) * 100).rounded() / 100)
                 } label: {
                     Image(systemName: "minus.magnifyingglass")
                 }
@@ -49,20 +204,45 @@ struct PreviewView: View {
                 .foregroundStyle(.primary)
                 .help("Zoom Out")
 
-                Text("\(Int(round(state.previewZoom * 100)))%")
-                    .font(.system(size: 11))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .frame(width: 38)
+                Menu {
+                    ForEach(Self.zoomPresets, id: \.self) { preset in
+                        Button("\(Int(round(preset * 100)))%") {
+                            state.previewZoom = preset
+                        }
+                    }
+                    Divider()
+                    Button("Fit Width") {
+                        fitPreviewToWidth()
+                    }
+                } label: {
+                    Text("\(Int(round(state.previewZoom * 100)))%")
+                        .font(.system(size: 11))
+                        .monospacedDigit()
+                        .frame(minWidth: 34)
+                }
+                .menuStyle(.button)
+                .controlSize(.small)
+                .fixedSize()
+                .help("Choose Zoom Level")
 
                 Button {
-                    state.previewZoom = min(3.0, state.previewZoom + 0.1)
+                    state.previewZoom = min(4.0, ((state.previewZoom + 0.1) * 100).rounded() / 100)
                 } label: {
                     Image(systemName: "plus.magnifyingglass")
                 }
                 .buttonStyle(ToolbarButtonStyle())
                 .foregroundStyle(.primary)
                 .help("Zoom In")
+
+                Button("Fit") {
+                    fitPreviewToWidth()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .font(.system(size: 11))
+                .fixedSize()
+                .disabled(state.previewPages.isEmpty)
+                .help("Fit Page Width")
             }
 
             Divider()
@@ -81,36 +261,8 @@ struct PreviewView: View {
             .foregroundStyle(.primary)
             .help("Refresh Preview")
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 8)
         .frame(height: 32)
         .background(.background)
-    }
-
-    private func pageCanvas(availableWidth: CGFloat) -> some View {
-        let baseWidth = max(220, min(540, availableWidth - 48))
-        let pageWidth = baseWidth * state.previewZoom
-        let pageHeight = pageWidth * 1.414
-
-        return VStack(spacing: 14) {
-            Image(systemName: "book.pages")
-                .font(.system(size: 36))
-                .foregroundStyle(.secondary)
-
-            Text("CTEX Layout Preview")
-                .font(.headline)
-
-            Text("Engine bridge ready for chinese-book-layout-editor.\n\(state.cjkCharacterCount) CJK characters in current buffer.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 16)
-        }
-        .frame(width: pageWidth, height: pageHeight)
-        .background(Color(nsColor: .textBackgroundColor))
-        .overlay(
-            RoundedRectangle(cornerRadius: 2)
-                .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.06), radius: 10, y: 3)
     }
 }
