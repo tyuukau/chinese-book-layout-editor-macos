@@ -38,6 +38,12 @@ final class SidebarViewController: NSViewController {
     }
 
     private func openProjectFile(_ url: URL, line: Int?) {
+        let ext = url.pathExtension.lowercased()
+        let binaryAssetExtensions: Set<String> = ["png", "jpg", "jpeg", "webp", "pdf", "ttf", "otf"]
+        if binaryAssetExtensions.contains(ext) {
+            NSWorkspace.shared.open(url)
+            return
+        }
         do {
             try document.switchToProjectFile(at: url)
             if let line {

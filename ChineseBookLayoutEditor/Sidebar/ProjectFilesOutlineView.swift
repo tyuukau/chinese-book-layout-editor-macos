@@ -164,7 +164,19 @@ struct ProjectFilesOutlineView: NSViewRepresentable {
                 ])
             }
 
-            let symbolName = wrapper.node.isDirectory ? "folder" : "doc.text"
+            let symbolName: String = {
+                if wrapper.node.isDirectory { return "folder" }
+                switch wrapper.node.url.pathExtension.lowercased() {
+                case "svg", "png", "jpg", "jpeg", "webp":
+                    return "photo"
+                case "pdf":
+                    return "doc.richtext"
+                case "ttf", "otf":
+                    return "textformat"
+                default:
+                    return "doc.text"
+                }
+            }()
             cell.imageView?.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
             cell.imageView?.contentTintColor = .secondaryLabelColor
             cell.textField?.stringValue = wrapper.node.name

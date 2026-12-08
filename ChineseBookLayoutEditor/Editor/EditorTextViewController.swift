@@ -290,18 +290,5 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
         let lines = prefix.components(separatedBy: "\n")
         document.state.cursorLine = max(1, lines.count)
         document.state.cursorColumn = (lines.last?.count ?? 0) + 1
-
-        if selected.length > 0, NSMaxRange(selected) <= nsText.length {
-            let selectedStr = nsText.substring(with: selected)
-            document.state.selectedCharacterText = String(selectedStr.prefix(8))
-        } else if location < nsText.length {
-            let charRange = nsText.rangeOfComposedCharacterSequence(at: location)
-            document.state.selectedCharacterText = nsText.substring(with: charRange)
-        } else if location > 0 {
-            let charRange = nsText.rangeOfComposedCharacterSequence(at: location - 1)
-            document.state.selectedCharacterText = nsText.substring(with: charRange)
-        } else {
-            document.state.selectedCharacterText = ""
-        }
     }
 }

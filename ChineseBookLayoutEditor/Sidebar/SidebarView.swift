@@ -4,7 +4,7 @@ enum SidebarTab: String, CaseIterable, Identifiable {
     case files = "Files & Outline"
     case search = "Search"
     case problems = "Problems"
-    case character = "Character Inspector"
+    case character = "Inspector"
 
     var id: String { rawValue }
     var symbolName: String {
@@ -57,11 +57,16 @@ struct SidebarView: View {
                 )
             case .problems:
                 SidebarProblemsView(
-                    problems: state.problems,
+                    state: state,
+                    onOpenFileAtLine: onOpenFileAtLine,
                     onJumpToLine: onJumpToLine
                 )
             case .character:
-                CharacterInspectorView(selectedText: state.selectedCharacterText)
+                CharacterInspectorView(
+                    state: state,
+                    onOpenFileAtLine: onOpenFileAtLine,
+                    onJumpToLine: onJumpToLine
+                )
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

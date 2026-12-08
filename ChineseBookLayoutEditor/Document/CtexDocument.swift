@@ -16,17 +16,55 @@ struct OutlineItem: Identifiable, Hashable {
     let level: Int
 }
 
-struct CtexProblem: Identifiable, Hashable {
-    enum Severity: String, Hashable {
+struct CtexProblem: Identifiable, Hashable, Sendable {
+    enum Severity: String, Hashable, Sendable {
         case error
         case warning
     }
 
     let id: String
     let severity: Severity
+    let source: String?
+    let file: String?
+    let lineNumber: Int?
+    let column: Int?
     let message: String
-    let lineNumber: Int
-    let column: Int
+
+    init(
+        id: String,
+        severity: Severity,
+        source: String? = nil,
+        file: String? = nil,
+        lineNumber: Int? = nil,
+        column: Int? = nil,
+        message: String
+    ) {
+        self.id = id
+        self.severity = severity
+        self.source = source
+        self.file = file
+        self.lineNumber = lineNumber
+        self.column = column
+        self.message = message
+    }
+
+    var formattedDiagnostic: String {
+        var parts: [String] = ["[\(severity.rawValue)]"]
+        if let source, !source.isEmpty {
+            parts.append("[\(source)]")
+        }
+        if let file, !file.isEmpty {
+            if let lineNumber, lineNumber > 0 {
+                parts.append("\(file):\(lineNumber):")
+            } else {
+                parts.append("\(file):")
+            }
+        } else if let lineNumber, lineNumber > 0 {
+            parts.append("Ln \(lineNumber):")
+        }
+        parts.append(message)
+        return parts.joined(separator: " ")
+    }
 }
 
 @Observable
@@ -38,10 +76,10 @@ final class CtexDocumentState {
     var projectFiles: [ProjectFileNode] = []
     var outlineItems: [OutlineItem] = []
     var problems: [CtexProblem] = []
+    var glyphInspectorItems: [GlyphInspectorItem] = []
 
     var cursorLine: Int = 1
     var cursorColumn: Int = 1
-    var selectedCharacterText: String = ""
     var totalCharacterCount: Int = 0
     var cjkCharacterCount: Int = 0
 
@@ -50,9 +88,16 @@ final class CtexDocumentState {
     var totalPages: Int = 1
     var isAutoPreviewEnabled: Bool = AppSettings.shared.autoRenderPreview
     var lastRenderTimestamp: Date?
+    var previewPages: [PreviewPageSVG] = []
+    var previewFontFaceCSS: String = ""
+    var isRenderingPreview: Bool = false
+    var previewErrorMessage: String?
+    var previewRevision: Int = 0
+    var requestedScrollPage: Int?
 
     var editorFontSize: Double = AppSettings.shared.editorFontSize
     var isLineWrapEnabled: Bool = AppSettings.shared.editorLineWrap
+    private var diagnosticsTask: Task<Void, Never>?
 
     init(text: String = CtexDocumentState.defaultTemplate, fileURL: URL? = nil) {
         self.text = text
@@ -60,6 +105,8 @@ final class CtexDocumentState {
         recomputeMetrics()
         recomputeOutline()
         recomputeProblems()
+        recomputeGlyphInspector()
+        scheduleDiagnostics()
     }
 
     func updateText(_ newValue: String) {
@@ -68,11 +115,47 @@ final class CtexDocumentState {
         recomputeMetrics()
         recomputeOutline()
         recomputeProblems()
+        recomputeGlyphInspector()
+        scheduleDiagnostics()
     }
 
     func setProjectRoot(_ url: URL) {
         projectRootURL = url
         reloadProjectFiles()
+        recomputeGlyphInspector()
+        scheduleDiagnostics()
+    }
+
+    func scheduleDiagnostics(debounceMs: UInt64 = 250) {
+        diagnosticsTask?.cancel()
+        let snapshotText = text
+        let snapshotFile = fileURL
+        let snapshotRoot = projectRootURL
+        diagnosticsTask = Task { @MainActor [weak self] in
+            if debounceMs > 0 {
+                try? await Task.sleep(nanoseconds: debounceMs * 1_000_000)
+            }
+            guard !Task.isCancelled, let self else { return }
+            let found = await CtexDiagnosticsService.diagnose(
+                text: snapshotText,
+                fileURL: snapshotFile,
+                projectRootURL: snapshotRoot
+            )
+            guard !Task.isCancelled, self.text == snapshotText, self.fileURL == snapshotFile else { return }
+            self.problems = found
+        }
+    }
+
+    func recomputeGlyphInspector() {
+        glyphInspectorItems = GlyphInspectorAnalyzer.analyze(
+            text: text,
+            fileURL: fileURL,
+            projectRootURL: projectRootURL
+        )
+    }
+
+    func applySceneInspectorItems(_ items: [GlyphInspectorItem]) {
+        glyphInspectorItems = items
     }
 
     func inferProjectRootIfNeeded(from fileURL: URL) {
@@ -248,65 +331,11 @@ final class CtexDocumentState {
     }
 
     func recomputeProblems() {
-        var found: [CtexProblem] = []
-        var braceStack: [(line: Int, column: Int)] = []
-
-        var line = 1
-        var column = 1
-        var inComment = false
-        var escaped = false
-
-        for scalar in text.unicodeScalars {
-            if scalar == "\n" {
-                line += 1
-                column = 1
-                inComment = false
-                escaped = false
-                continue
-            }
-
-            if !inComment {
-                if escaped {
-                    escaped = false
-                } else if scalar == "\\" {
-                    escaped = true
-                } else if scalar == "%" {
-                    inComment = true
-                } else if scalar == "{" {
-                    braceStack.append((line, column))
-                } else if scalar == "}" {
-                    if braceStack.isEmpty {
-                        found.append(
-                            CtexProblem(
-                                id: "extra-close-\(line)-\(column)",
-                                severity: .error,
-                                message: "Unmatched closing brace '}'",
-                                lineNumber: line,
-                                column: column
-                            )
-                        )
-                    } else {
-                        braceStack.removeLast()
-                    }
-                }
-            }
-
-            column += 1
-        }
-
-        for open in braceStack {
-            found.append(
-                CtexProblem(
-                    id: "unclosed-open-\(open.line)-\(open.column)",
-                    severity: .error,
-                    message: "Unclosed opening brace '{'",
-                    lineNumber: open.line,
-                    column: open.column
-                )
-            )
-        }
-
-        problems = found.sorted { ($0.lineNumber, $0.column) < ($1.lineNumber, $1.column) }
+        problems = CtexDiagnosticsService.quickDiagnose(
+            text: text,
+            fileURL: fileURL,
+            projectRootURL: projectRootURL
+        )
     }
 
     private static func isCJKScalar(_ scalar: Unicode.Scalar) -> Bool {
@@ -348,7 +377,12 @@ final class CtexDocumentState {
                     return ProjectFileNode(id: entry, name: entry.lastPathComponent, url: entry, isDirectory: true, children: children)
                 }
                 let ext = entry.pathExtension.lowercased()
-                guard ext == "ctex" || ext == "json" || ext == "md" else { return nil }
+                let allowedExtensions: Set<String> = [
+                    "ctex", "json", "md", "txt",
+                    "svg", "png", "jpg", "jpeg", "webp", "pdf",
+                    "ttf", "otf"
+                ]
+                guard allowedExtensions.contains(ext) else { return nil }
                 return ProjectFileNode(id: entry, name: entry.lastPathComponent, url: entry, isDirectory: false, children: nil)
             }
     }
@@ -419,12 +453,14 @@ final class CtexDocument: NSDocument {
         }
         let url = self.fileURL
         MainActor.assumeIsolated {
-            state.updateText(content)
-            replaceTextStorageContent(with: content)
             state.fileURL = url
             if let url {
                 state.inferProjectRootIfNeeded(from: url)
             }
+            state.updateText(content)
+            state.recomputeGlyphInspector()
+            state.scheduleDiagnostics(debounceMs: 0)
+            replaceTextStorageContent(with: content)
         }
     }
 

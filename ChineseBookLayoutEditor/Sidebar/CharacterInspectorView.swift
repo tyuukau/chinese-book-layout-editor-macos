@@ -1,113 +1,210 @@
-import Foundation
 import SwiftUI
 
-struct UnicodeScalarInfo: Identifiable, Hashable {
-    let id: Int
-    let character: String
-    let codePoint: String
-    let unicodeName: String
-    let utf8Hex: String
-    let utf16Hex: String
-
-    static func inspect(_ text: String) -> [UnicodeScalarInfo] {
-        text.unicodeScalars.enumerated().map { index, scalar in
-            let codePoint = String(format: "U+%04X", scalar.value)
-            let name = unicodeScalarName(scalar)
-            let charStr = String(scalar)
-            let utf8Hex = charStr.utf8.map { String(format: "%02X", $0) }.joined(separator: " ")
-            let utf16Hex = charStr.utf16.map { String(format: "%04X", $0) }.joined(separator: " ")
-            return UnicodeScalarInfo(
-                id: index,
-                character: charStr,
-                codePoint: codePoint,
-                unicodeName: name,
-                utf8Hex: utf8Hex,
-                utf16Hex: utf16Hex
-            )
-        }
-    }
-
-    private static func unicodeScalarName(_ scalar: Unicode.Scalar) -> String {
-        let cfStr = NSMutableString(string: String(scalar)) as CFMutableString
-        if CFStringTransform(cfStr, nil, kCFStringTransformToUnicodeName, false) {
-            let raw = cfStr as String
-            if raw.hasPrefix("\\N{"), raw.hasSuffix("}") {
-                return String(raw.dropFirst(3).dropLast())
-            }
-            return raw
-        }
-        return scalar.properties.name ?? "UNKNOWN"
-    }
-}
-
 struct CharacterInspectorView: View {
-    let selectedText: String
+    let state: CtexDocumentState
+    let onOpenFileAtLine: (URL, Int) -> Void
+    let onJumpToLine: (Int) -> Void
 
-    private var scalars: [UnicodeScalarInfo] {
-        UnicodeScalarInfo.inspect(selectedText)
+    @State private var filter: GlyphInspectorFilter = .all
+
+    private var allItems: [GlyphInspectorItem] {
+        state.glyphInspectorItems
+    }
+
+    private var missingCount: Int {
+        allItems.filter { $0.kind == .missing }.count
+    }
+
+    private var subCount: Int {
+        allItems.filter { $0.kind == .substitution }.count
+    }
+
+    private var groups: [GlyphInspectorGroup] {
+        GlyphInspectorAnalyzer.groupedAndSorted(allItems, filter: filter)
     }
 
     var body: some View {
-        if scalars.isEmpty {
-            ContentUnavailableView(
-                "No Character",
-                systemImage: "character",
-                description: Text("Place the cursor on or select a character to inspect its Unicode details.")
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(scalars) { info in
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 12) {
-                                Text(info.character)
-                                    .font(.system(size: 36))
-                                    .frame(width: 56, height: 56)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .fill(Color.primary.opacity(0.05))
-                                    )
-
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(info.codePoint)
-                                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                                    Text(info.unicodeName)
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(2)
-                                }
-                            }
-
-                            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 4) {
-                                GridRow {
-                                    Text("UTF-8:")
-                                        .foregroundStyle(.secondary)
-                                        .gridColumnAlignment(.trailing)
-                                    Text(info.utf8Hex)
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .textSelection(.enabled)
-                                }
-                                GridRow {
-                                    Text("UTF-16:")
-                                        .foregroundStyle(.secondary)
-                                    Text(info.utf16Hex)
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .textSelection(.enabled)
-                                }
-                            }
-                            .font(.system(size: 11))
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Spacer(minLength: 0)
+                    Picker("Filter", selection: $filter) {
+                        ForEach(GlyphInspectorFilter.allCases) { option in
+                            Text(option.label).tag(option)
                         }
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(Color.primary.opacity(0.03))
-                        )
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .fixedSize()
+                    Spacer(minLength: 0)
+                }
+
+                if missingCount > 0 || subCount > 0 {
+                    HStack(spacing: 8) {
+                        if missingCount > 0 {
+                            Text("\(missingCount) missing")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.red)
+                        }
+                        if subCount > 0 {
+                            Text("\(subCount) sub")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.orange)
+                        }
+                        Spacer()
                     }
                 }
-                .padding(10)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+
+            Divider()
+
+            if groups.isEmpty {
+                ContentUnavailableView(
+                    allItems.isEmpty ? "No Glyph Events" : "No Matching Events",
+                    systemImage: allItems.isEmpty ? "checkmark.circle" : "line.3.horizontal.decrease.circle",
+                    description: Text(
+                        allItems.isEmpty
+                            ? "No missing glyphs or substitutions."
+                            : "No matching glyph events."
+                    )
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
+                    ForEach(groups) { group in
+                        Section("\(group.fileName) (\(group.items.count))") {
+                            ForEach(group.items) { item in
+                                inspectorRow(for: item)
+                            }
+                        }
+                    }
+                }
+                .listStyle(.sidebar)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private func inspectorRow(for item: GlyphInspectorItem) -> some View {
+        let isClickable = (item.line ?? 0) > 0 || item.pageIndex != nil
+        Button {
+            handleSelection(item)
+        } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 5) {
+                    Text(item.kind == .missing ? "miss" : "sub")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(item.kind == .missing ? Color.red : Color.orange)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(
+                            Capsule()
+                                .fill((item.kind == .missing ? Color.red : Color.orange).opacity(0.14))
+                        )
+
+                    if !item.font.isEmpty {
+                        Text("[\(item.font)]")
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    if let pageLabel = item.pageLabel {
+                        Text(pageLabel)
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+
+                    if let line = item.line, line > 0 {
+                        Text("Ln \(line)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                itemDetailView(for: item)
+            }
+            .padding(.vertical, 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!isClickable)
+    }
+
+    @ViewBuilder
+    private func itemDetailView(for item: GlyphInspectorItem) -> some View {
+        switch item.kind {
+        case .substitution:
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(item.codePoint)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Text("「\(item.character)」")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+
+                Text("→")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text("「\(item.displayCharacter)」")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if let targetCP = item.targetCodePoint {
+                        Text(targetCP)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        case .missing:
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text("Missing 「\(item.character)」")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text(item.codePoint)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private func handleSelection(_ item: GlyphInspectorItem) {
+        if let pageIndex = item.pageIndex {
+            state.currentPage = pageIndex + 1
+            state.requestedScrollPage = pageIndex + 1
+        }
+        guard let line = item.line, line > 0 else { return }
+
+        if let relativeFile = item.file,
+           let root = state.projectRootURL {
+            let targetURL = root.appendingPathComponent(relativeFile).standardizedFileURL
+            if FileManager.default.fileExists(atPath: targetURL.path),
+               targetURL != state.fileURL?.standardizedFileURL {
+                onOpenFileAtLine(targetURL, line)
+                return
+            }
+        }
+        onJumpToLine(line)
     }
 }
