@@ -74,11 +74,209 @@ final class CtexDocumentTests: XCTestCase {
         XCTAssertTrue(document.state.problems.isEmpty)
     }
 
-    func testUnicodeScalarInspection() {
-        let scalars = UnicodeScalarInfo.inspect("天")
-        XCTAssertEqual(scalars.count, 1)
-        XCTAssertEqual(scalars.first?.codePoint, "U+5929")
-        XCTAssertFalse(scalars.first?.utf8Hex.isEmpty ?? true)
+    func testProblemsEngineDiagnosticsAndGrouping() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let mainURL = tempDir.appendingPathComponent("main.ctex")
+        let sample = """
+        \\setup[font][
+          missingfont[
+            installed:{NoSuchInstalledFont_XYZ_999};
+          ];
+        ]
+        \\setup[geometry][
+          invalidprop:123;
+        ]
+        \\begin{document}
+        測試
+        \\end{document}
+        """
+        try sample.write(to: mainURL, atomically: true, encoding: .utf8)
+
+        let problems = await CtexDiagnosticsService.diagnose(
+            text: sample,
+            fileURL: mainURL,
+            projectRootURL: tempDir
+        )
+
+        XCTAssertTrue(problems.contains { $0.severity == .warning && $0.source == "font" && $0.lineNumber == 3 })
+        if CtexDiagnosticsService.resolveEngineRootURL() != nil {
+            XCTAssertTrue(problems.contains { $0.severity == .error && $0.source == "parser" })
+        }
+
+        let allGroups = CtexDiagnosticsService.groupedAndSorted(problems, filter: .all)
+        XCTAssertEqual(allGroups.count, 1)
+        XCTAssertEqual(allGroups[0].fileName, "main.ctex")
+        // Errors must sort before warnings
+        if allGroups[0].items.count >= 2 {
+            XCTAssertEqual(allGroups[0].items.first?.severity, .error)
+            XCTAssertEqual(allGroups[0].items.last?.severity, .warning)
+        }
+
+        let warningsOnly = CtexDiagnosticsService.groupedAndSorted(problems, filter: .warning)
+        XCTAssertEqual(warningsOnly.flatMap(\.items).allSatisfy { $0.severity == .warning }, true)
+
+        if let fontWarning = warningsOnly.first?.items.first {
+            XCTAssertTrue(fontWarning.formattedDiagnostic.hasPrefix("[warning] [font] main.ctex:3: "))
+        }
+    }
+
+    func testNodePreviewRenderServiceProducesSVGPages() async throws {
+        guard CtexDiagnosticsService.resolveEngineRootURL() != nil else { return }
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let mainURL = tempDir.appendingPathComponent("main.ctex")
+        let sample = """
+        \\setup[geometry][
+          width:646pt;
+          height:460pt;
+        ]
+        \\setup[layout][
+          format:.page;
+          grid[cols:8; rows:18;];
+        ]
+        \\begin{document}
+        \\juan{射學入門}
+        天地玄黃、宇宙洪荒。
+        \\end{document}
+        """
+        try sample.write(to: mainURL, atomically: true, encoding: .utf8)
+
+        let service = NodePreviewRenderService()
+        let output = try await service.render(
+            ctexSource: sample,
+            activeFileURL: mainURL,
+            projectRoot: tempDir
+        )
+
+        XCTAssertGreaterThanOrEqual(output.pages.count, 1)
+        let firstPage = try XCTUnwrap(output.pages.first)
+        XCTAssertGreaterThan(firstPage.width, 0)
+        XCTAssertGreaterThan(firstPage.height, 0)
+        XCTAssertTrue(firstPage.svg.contains("<svg"))
+    }
+
+    func testGlyphInspectorAnalysisFilteringAndGrouping() {
+        let missingChar = "\u{E000}"
+        let subSource = "\u{E001}"
+        let sample = """
+        \\setup[font][
+          testfont[
+            installed:{Helvetica};
+            substitutions[
+              {\(subSource)}:{A};
+              {B}:{C};
+            ];
+          ];
+        ]
+        \\begin{document}
+        B\(subSource)\(missingChar)
+        \\end{document}
+        """
+
+        let items = GlyphInspectorAnalyzer.analyze(
+            text: sample,
+            fileURL: URL(fileURLWithPath: "/tmp/project/main.ctex"),
+            projectRootURL: URL(fileURLWithPath: "/tmp/project")
+        )
+
+        // B is present in Helvetica (nominal-glyph-first: ignored),
+        // U+E001 substitutes to A, and U+E000 is missing.
+        XCTAssertEqual(items.count, 2)
+        XCTAssertEqual(items[0].kind, .substitution)
+        XCTAssertEqual(items[0].codePoint, "U+E001")
+        XCTAssertEqual(items[0].targetCodePoint, "U+0041")
+        XCTAssertEqual(items[0].font, "testfont")
+        XCTAssertEqual(items[0].file, "main.ctex")
+        XCTAssertEqual(items[0].line, 11)
+
+        XCTAssertEqual(items[1].kind, .missing)
+        XCTAssertEqual(items[1].codePoint, "U+E000")
+        XCTAssertEqual(items[1].displayCharacter, "〇")
+        XCTAssertEqual(items[1].line, 11)
+
+        // Filtering and grouping
+        let missingOnly = GlyphInspectorAnalyzer.groupedAndSorted(items, filter: .missing)
+        XCTAssertEqual(missingOnly.count, 1)
+        XCTAssertEqual(missingOnly[0].fileName, "main.ctex")
+        XCTAssertEqual(missingOnly[0].items.map(\.kind), [.missing])
+
+        let subOnly = GlyphInspectorAnalyzer.groupedAndSorted(items, filter: .substitution)
+        XCTAssertEqual(subOnly.count, 1)
+        XCTAssertEqual(subOnly[0].items.map(\.kind), [.substitution])
+    }
+
+    func testGlyphInspectorFollowsInputIncludeAndLayoutFonts() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let juansDir = tempDir.appendingPathComponent("juans", isDirectory: true)
+        try FileManager.default.createDirectory(at: juansDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let fontsText = """
+        \\setup[font][
+          opticalcorrection:false;
+          mainfont[
+            installed:{Helvetica};
+            substitutions[
+              {\u{E001}}:{A};
+            ];
+          ];
+          altfont[
+            installed:{Courier};
+            substitutions[
+              {\u{E002}}:{B};
+            ];
+          ];
+        ]
+        """
+        let layoutsText = """
+        \\setup[layout][
+          text[font:.mainfont;];
+        ]
+        \\setup[layout][alt][
+          text[font:.altfont;];
+        ]
+        """
+        let mainText = """
+        \\input{fonts.ctex}
+        \\input{layouts.ctex}
+        \\begin{document}
+        \\include{juans/01.ctex}
+        \\end{document}
+        """
+        let juanText = """
+        \\juan[layout:.alt;]{Title}
+        \u{E002}\u{E003}
+        """
+
+        try fontsText.write(to: tempDir.appendingPathComponent("fonts.ctex"), atomically: true, encoding: .utf8)
+        try layoutsText.write(to: tempDir.appendingPathComponent("layouts.ctex"), atomically: true, encoding: .utf8)
+        let mainURL = tempDir.appendingPathComponent("main.ctex")
+        try mainText.write(to: mainURL, atomically: true, encoding: .utf8)
+        try juanText.write(to: juansDir.appendingPathComponent("01.ctex"), atomically: true, encoding: .utf8)
+
+        let items = GlyphInspectorAnalyzer.analyze(
+            text: mainText,
+            fileURL: mainURL,
+            projectRootURL: tempDir
+        )
+
+        XCTAssertEqual(items.count, 2)
+        XCTAssertEqual(items[0].file, "juans/01.ctex")
+        XCTAssertEqual(items[0].font, "altfont")
+        XCTAssertEqual(items[0].kind, .substitution)
+        XCTAssertEqual(items[0].codePoint, "U+E002")
+        XCTAssertEqual(items[0].targetCodePoint, "U+0042")
+
+        XCTAssertEqual(items[1].file, "juans/01.ctex")
+        XCTAssertEqual(items[1].font, "altfont")
+        XCTAssertEqual(items[1].kind, .missing)
+        XCTAssertEqual(items[1].codePoint, "U+E003")
     }
 
     func testSwitchProjectFileInSameDocument() throws {
@@ -127,10 +325,6 @@ final class CtexDocumentTests: XCTestCase {
         )
 
         let editorToolbar = EditorToolsBarView(
-            onSave: {},
-            onFind: {},
-            onUndo: {},
-            onRedo: {},
             onInsertSnippet: { _, _ in },
             onWrapSelection: { _, _ in },
             onToggleComment: {},
@@ -143,6 +337,24 @@ final class CtexDocumentTests: XCTestCase {
             splitVC.textItem.minimumThickness,
             editorToolbarMinNeeded,
             "Editor pane minimumThickness (\(splitVC.textItem.minimumThickness)) must fit EditorToolsBarView (\(editorToolbarMinNeeded))"
+        )
+
+        let inspectorFilterPicker = Picker("Filter", selection: .constant(GlyphInspectorFilter.all)) {
+            ForEach(GlyphInspectorFilter.allCases) { option in
+                Text(option.label).tag(option)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .controlSize(.small)
+        .fixedSize()
+        .padding(.horizontal, 10)
+        let inspectorFilterHost = NSHostingView(rootView: inspectorFilterPicker)
+        let inspectorFilterMinNeeded = inspectorFilterHost.fittingSize.width
+        XCTAssertGreaterThanOrEqual(
+            splitVC.sidebarItem.minimumThickness,
+            inspectorFilterMinNeeded,
+            "Sidebar minimumThickness (\(splitVC.sidebarItem.minimumThickness)) must fit 3-pill inspector filter (\(inspectorFilterMinNeeded))"
         )
     }
 
@@ -389,5 +601,120 @@ final class CtexDocumentTests: XCTestCase {
                 XCTAssertTrue(names.contains("PlangothicP2"), "Expected PlangothicP2 in cascadeList: \(names)")
             }
         }
+    }
+
+    func testNodePreviewRenderServiceRendersFolioWithNonVerticalTextNodes() async throws {
+        let service = NodePreviewRenderService()
+        let sampleRoot = URL(fileURLWithPath: "/Users/tyuukau/Developer/hieu/kanbun/chinese-book-layout-editor/sample-project")
+        let sampleMain = sampleRoot.appendingPathComponent("main.ctex")
+        if FileManager.default.fileExists(atPath: sampleMain.path) {
+            let source = try String(contentsOf: sampleMain, encoding: .utf8)
+            let output = try await service.render(
+                ctexSource: source,
+                activeFileURL: sampleMain,
+                projectRoot: sampleRoot
+            )
+            XCTAssertGreaterThan(output.pages.count, 1)
+            for page in output.pages {
+                XCTAssertTrue(page.svg.contains("<svg"), "Page \(page.index) should contain SVG markup")
+                XCTAssertFalse(page.svg.contains("undefined"), "Page \(page.index) SVG should not contain 'undefined'")
+            }
+        } else {
+            let sample = """
+            \\setup[layout][format:.folio; grid[cols:8; rows:18;];]
+            \\setup[banxin][width:30; ratios[top:0.25; middle:0.5; bottom:0.25;];]
+            \\startdocument
+            \\juan{射學入門}
+            夫射者，君子之事也。
+            \\stopdocument
+            """
+            let output = try await service.render(ctexSource: sample, activeFileURL: nil, projectRoot: nil)
+            XCTAssertGreaterThanOrEqual(output.pages.count, 1)
+            XCTAssertTrue(output.pages[0].svg.contains("<svg"))
+            XCTAssertFalse(output.pages[0].svg.contains("undefined"))
+        }
+    }
+
+    func testNodePreviewRenderServiceResolvesMarkAnchorAndSubstitutions() async throws {
+        let service = NodePreviewRenderService()
+        let sample = """
+        \\setup[font][main[installed:{Songti TC}; substitutions[{為}:{爲};];];]
+        \\setup[geometry][width:646; height:414;]
+        \\setup[layout][format:.page; grid[cols:8; rows:18;]; text[full[normal[font:.main;];];];]
+        \\begin{document}
+        為人也。
+        \\end{document}
+        """
+        let output = try await service.render(ctexSource: sample, activeFileURL: nil, projectRoot: nil)
+        XCTAssertEqual(output.pages.count, 1)
+        let svg = output.pages[0].svg
+        XCTAssertTrue(svg.contains("data-source-original=\"為\""), "Expected substituted char markup in SVG")
+        XCTAssertTrue(svg.contains("爲"), "Expected replacement glyph 爲 in SVG")
+        XCTAssertFalse(svg.contains("<svg x=\"0\" y=\"0\""), "Trailing punctuation SVG should be positioned via markAnchor, not stuck at (0,0)")
+        XCTAssertTrue(output.inspectorItems.contains { $0.kind == .substitution && $0.character == "為" && $0.displayCharacter == "爲" })
+    }
+
+    func testNodePreviewRenderServicePreviewsIndividualIncludedFile() async throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("ctex-individual-preview-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let fontsURL = tmpDir.appendingPathComponent("fonts.ctex")
+        let ch1URL = tmpDir.appendingPathComponent("ch1.ctex")
+        let ch2URL = tmpDir.appendingPathComponent("ch2.ctex")
+        let draftURL = tmpDir.appendingPathComponent("draft.ctex")
+        let mainURL = tmpDir.appendingPathComponent("main.ctex")
+
+        let fontsText = """
+        \\setup[font][main[installed:{Songti TC};];]
+        """
+        let ch1Text = """
+        \\juan{甲卷}
+        天地玄黃宇宙洪荒。
+        """
+        let ch2Text = """
+        \\juan{乙卷}
+        日月盈昃辰宿列張。
+        """
+        let draftText = """
+        \\juan{草稿}
+        寒來暑往秋收冬藏。
+        """
+        let mainText = """
+        \\input{fonts.ctex}
+        \\setup[geometry][width:646; height:414;]
+        \\setup[layout][format:.page; grid[cols:8; rows:18;]; text[full[normal[font:.main;];];];]
+        \\begin{document}
+        \\include{ch1.ctex}
+        \\include{ch2.ctex}
+        \\end{document}
+        """
+
+        try fontsText.write(to: fontsURL, atomically: true, encoding: .utf8)
+        try ch1Text.write(to: ch1URL, atomically: true, encoding: .utf8)
+        try ch2Text.write(to: ch2URL, atomically: true, encoding: .utf8)
+        try draftText.write(to: draftURL, atomically: true, encoding: .utf8)
+        try mainText.write(to: mainURL, atomically: true, encoding: .utf8)
+
+        let service = NodePreviewRenderService()
+
+        // 1. Full entry renders both chapters
+        let fullOutput = try await service.render(ctexSource: mainText, activeFileURL: mainURL, projectRoot: tmpDir)
+        XCTAssertEqual(fullOutput.pages.count, 2)
+
+        // 2. Included chapter renders only its own page(s)
+        let ch2Output = try await service.render(ctexSource: ch2Text, activeFileURL: ch2URL, projectRoot: tmpDir)
+        XCTAssertEqual(ch2Output.pages.count, 1)
+        XCTAssertTrue(ch2Output.pages[0].svg.contains("日"))
+        XCTAssertFalse(ch2Output.pages[0].svg.contains("玄"))
+
+        // 3. Standalone unincluded file inherits setup from main.ctex
+        let draftOutput = try await service.render(ctexSource: draftText, activeFileURL: draftURL, projectRoot: tmpDir)
+        XCTAssertEqual(draftOutput.pages.count, 1)
+        XCTAssertTrue(draftOutput.pages[0].svg.contains("寒"))
+
+        // 4. Configuration-only file previews the full project
+        let fontsOutput = try await service.render(ctexSource: fontsText, activeFileURL: fontsURL, projectRoot: tmpDir)
+        XCTAssertEqual(fontsOutput.pages.count, 2)
     }
 }

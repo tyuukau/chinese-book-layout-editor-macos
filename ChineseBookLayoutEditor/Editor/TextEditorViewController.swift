@@ -30,10 +30,6 @@ final class TextEditorViewController: NSSplitViewController {
         splitView.dividerStyle = .thin
 
         let toolsBarView = EditorToolsBarView(
-            onSave: { [weak self] in self?.document.save(nil) },
-            onFind: { [weak self] in self?.showFindBar() },
-            onUndo: { [weak self] in self?.performUndo() },
-            onRedo: { [weak self] in self?.performRedo() },
             onInsertSnippet: { [weak self] snippet, offset in
                 self?.editorTextViewController.insertSnippet(snippet, cursorOffsetFromEnd: offset)
             },
