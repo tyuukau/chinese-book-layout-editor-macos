@@ -5,6 +5,23 @@ import XCTest
 
 @MainActor
 final class CtexDocumentTests: XCTestCase {
+    func testOutlineExtractionMatchesCtexCommands() {
+        let sample = """
+        \\begin{titlepage}
+        \\topbox{書名}
+        \\end{titlepage}
+        \\sectionsetup[indent:2;]
+        \\juan[short:{序};]{弓譜射法扇序} % comment
+        \\section[indent:1;]{第一章}
+        \\subsection{第一節}
+        % \\juan{Commented Out}
+        """
+        let state = CtexDocumentState(text: sample)
+        XCTAssertEqual(state.outlineItems.map(\.title), ["Title Page", "弓譜射法扇序", "第一章", "第一節"])
+        XCTAssertEqual(state.outlineItems.map(\.level), [0, 0, 1, 2])
+        XCTAssertEqual(state.outlineItems.map(\.lineNumber), [1, 5, 6, 7])
+    }
+
     func testUTF8RoundTripAndMetrics() throws {
         let document = CtexDocument()
         let sample = "\\title{論語}\n子曰：「學而時習之，不亦說乎？」"
@@ -13,7 +30,7 @@ final class CtexDocumentTests: XCTestCase {
         try document.read(from: data, ofType: "com.tyuukau.ctex")
         XCTAssertEqual(document.state.text, sample)
         XCTAssertEqual(document.state.outlineItems.count, 1)
-        XCTAssertEqual(document.state.outlineItems.first?.title, "\\title{論語}")
+        XCTAssertEqual(document.state.outlineItems.first?.title, "論語")
         XCTAssertGreaterThan(document.state.cjkCharacterCount, 0)
 
         let written = try document.data(ofType: "com.tyuukau.ctex")

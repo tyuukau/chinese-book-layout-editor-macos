@@ -68,16 +68,19 @@ struct DocumentOutlineNSView: NSViewRepresentable {
 
         private static func buildTree(from items: [OutlineItem]) -> [OutlineItemNode] {
             var roots: [OutlineItemNode] = []
-            var currentLevel1: OutlineItemNode?
+            var stack: [OutlineItemNode] = []
 
             for item in items {
                 let node = OutlineItemNode(item: item)
-                if item.level <= 1 || currentLevel1 == nil {
-                    roots.append(node)
-                    currentLevel1 = node
-                } else {
-                    currentLevel1?.children.append(node)
+                while let last = stack.last, last.item.level >= item.level {
+                    stack.removeLast()
                 }
+                if let parent = stack.last {
+                    parent.children.append(node)
+                } else {
+                    roots.append(node)
+                }
+                stack.append(node)
             }
             return roots
         }

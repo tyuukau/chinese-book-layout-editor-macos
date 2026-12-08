@@ -113,20 +113,138 @@ final class CtexDocumentState {
     private func recomputeOutline() {
         var items: [OutlineItem] = []
         let lines = text.components(separatedBy: .newlines)
-        for (index, line) in lines.enumerated() {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("\\title{") || trimmed.hasPrefix("\\juan{") || trimmed.hasPrefix("\\chapter{") {
-                items.append(OutlineItem(id: index + 1, title: trimmed, lineNumber: index + 1, level: 1))
-            } else if trimmed.hasPrefix("\\section{") || trimmed.hasPrefix("\\subsection{") {
-                items.append(OutlineItem(id: index + 1, title: trimmed, lineNumber: index + 1, level: 2))
-            } else if trimmed.hasPrefix("% ---") || trimmed.hasPrefix("%% ") {
-                let label = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "%- "))
-                if !label.isEmpty {
-                    items.append(OutlineItem(id: index + 1, title: label, lineNumber: index + 1, level: 2))
+
+        for (index, rawLine) in lines.enumerated() {
+            let clean = Self.stripLineComment(rawLine)
+            let trimmed = clean.trimmingCharacters(in: .whitespaces)
+            let lineNumber = index + 1
+
+            if Self.matchesTitlePageBegin(trimmed) {
+                items.append(OutlineItem(id: lineNumber, title: "Title Page", lineNumber: lineNumber, level: 0))
+            } else if let heading = Self.parseHeadingCommand(in: trimmed) {
+                items.append(OutlineItem(id: lineNumber, title: heading.title, lineNumber: lineNumber, level: heading.level))
+            } else {
+                let rawTrimmed = rawLine.trimmingCharacters(in: .whitespaces)
+                if rawTrimmed.hasPrefix("% ---") || rawTrimmed.hasPrefix("%% ") {
+                    let label = rawTrimmed.trimmingCharacters(in: CharacterSet(charactersIn: "%- "))
+                    if !label.isEmpty {
+                        items.append(OutlineItem(id: lineNumber, title: label, lineNumber: lineNumber, level: 2))
+                    }
                 }
             }
         }
         outlineItems = items
+    }
+
+    private static func stripLineComment(_ line: String) -> String {
+        var result = ""
+        result.reserveCapacity(line.count)
+        var escaped = false
+        for ch in line {
+            if escaped {
+                result.append(ch)
+                escaped = false
+            } else if ch == "\\" {
+                result.append(ch)
+                escaped = true
+            } else if ch == "%" {
+                break
+            } else {
+                result.append(ch)
+            }
+        }
+        return result
+    }
+
+    private static func matchesTitlePageBegin(_ trimmed: String) -> Bool {
+        guard trimmed.hasPrefix("\\begin") else { return false }
+        let rest = String(trimmed.dropFirst("\\begin".count).drop(while: { $0.isWhitespace }))
+        guard rest.first == "{" else { return false }
+        let inner = extractBracedContent(from: rest, startIndex: rest.startIndex)
+        return inner?.trimmingCharacters(in: .whitespaces) == "titlepage"
+    }
+
+    private static func parseHeadingCommand(in trimmed: String) -> (title: String, level: Int)? {
+        let commands: [(name: String, level: Int)] = [
+            ("subsection", 2),
+            ("section", 1),
+            ("juan", 0),
+            ("chapter", 0),
+            ("title", 0)
+        ]
+
+        guard trimmed.first == "\\" else { return nil }
+        for command in commands {
+            let prefix = "\\\(command.name)"
+            guard trimmed.hasPrefix(prefix) else { continue }
+            let afterName = trimmed.index(trimmed.startIndex, offsetBy: prefix.count)
+            // Ensure word boundary (e.g. \section must not match \sectionsetup)
+            if afterName < trimmed.endIndex, trimmed[afterName].isLetter {
+                continue
+            }
+
+            var cursor = afterName
+            while cursor < trimmed.endIndex, trimmed[cursor].isWhitespace {
+                cursor = trimmed.index(after: cursor)
+            }
+
+            // Skip optional bracketed options such as [short:{序};]
+            if cursor < trimmed.endIndex, trimmed[cursor] == "[" {
+                var bracketDepth = 1
+                var escaped = false
+                cursor = trimmed.index(after: cursor)
+                while cursor < trimmed.endIndex, bracketDepth > 0 {
+                    let ch = trimmed[cursor]
+                    if escaped {
+                        escaped = false
+                    } else if ch == "\\" {
+                        escaped = true
+                    } else if ch == "[" {
+                        bracketDepth += 1
+                    } else if ch == "]" {
+                        bracketDepth -= 1
+                    }
+                    cursor = trimmed.index(after: cursor)
+                }
+                while cursor < trimmed.endIndex, trimmed[cursor].isWhitespace {
+                    cursor = trimmed.index(after: cursor)
+                }
+            }
+
+            let extracted = extractBracedContent(from: trimmed, startIndex: cursor)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let title = extracted.isEmpty ? command.name : extracted
+            return (title: title, level: command.level)
+        }
+        return nil
+    }
+
+    private static func extractBracedContent(from text: String, startIndex: String.Index) -> String? {
+        var depth = 0
+        var contentStart: String.Index?
+        var escaped = false
+        var cursor = startIndex
+
+        while cursor < text.endIndex {
+            let ch = text[cursor]
+            if escaped {
+                escaped = false
+            } else if ch == "\\" {
+                escaped = true
+            } else if ch == "{" {
+                if depth == 0 {
+                    contentStart = text.index(after: cursor)
+                }
+                depth += 1
+            } else if ch == "}" {
+                depth -= 1
+                if depth == 0, let start = contentStart {
+                    return String(text[start..<cursor])
+                }
+            }
+            cursor = text.index(after: cursor)
+        }
+        return nil
     }
 
     func recomputeProblems() {
