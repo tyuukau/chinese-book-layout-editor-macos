@@ -4,12 +4,29 @@ import WebKit
 
 private final class ZoomablePreviewWebView: WKWebView {
     var onZoomDelta: ((Double) -> Void)?
+    var onContextMenuGoToSource: (() -> Void)?
 
     override func magnify(with event: NSEvent) {
         let factor = 1.0 + Double(event.magnification)
         if factor.isFinite, factor > 0 {
             onZoomDelta?(factor)
         }
+    }
+
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        let goToSourceItem = NSMenuItem(
+            title: "Go to Source",
+            action: #selector(handleContextMenuGoToSource(_:)),
+            keyEquivalent: ""
+        )
+        goToSourceItem.target = self
+        menu.insertItem(NSMenuItem.separator(), at: 0)
+        menu.insertItem(goToSourceItem, at: 0)
+    }
+
+    @objc private func handleContextMenuGoToSource(_ sender: Any?) {
+        onContextMenuGoToSource?()
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -34,26 +51,34 @@ private final class ZoomablePreviewWebView: WKWebView {
 
 struct PreviewWebView: NSViewRepresentable {
     let pages: [PreviewPageSVG]
+    let syncGeometry: [PreviewSyncGeometryItem]
     let fontFaceCSS: String
+    let highlightFillCSS: String
+    let highlightOutlineCSS: String
     let zoom: Double
     let revision: Int
     let sourceKey: String
     let topInset: Double
     let requestedScrollPage: Int?
+    let highlightRequest: PreviewHighlightRequest?
     let onVisiblePageChanged: (Int) -> Void
     let onZoomChanged: (Double) -> Void
     let onHandledScrollRequest: () -> Void
+    let onHandledHighlightRequest: () -> Void
+    let onGoToSource: ([PreviewSyncTarget]) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
             onVisiblePageChanged: onVisiblePageChanged,
-            onZoomChanged: onZoomChanged
+            onZoomChanged: onZoomChanged,
+            onGoToSource: onGoToSource
         )
     }
 
     func makeNSView(context: Context) -> WKWebView {
         let contentController = WKUserContentController()
         contentController.add(context.coordinator, name: Coordinator.pageMessageName)
+        contentController.add(context.coordinator, name: Coordinator.goToSourceMessageName)
 
         let config = WKWebViewConfiguration()
         config.userContentController = contentController
@@ -65,12 +90,18 @@ struct PreviewWebView: NSViewRepresentable {
         webView.onZoomDelta = { [weak coordinator = context.coordinator] factor in
             coordinator?.handleInteractiveZoom(factor: factor)
         }
+        webView.onContextMenuGoToSource = { [weak webView] in
+            webView?.evaluateJavaScript("window.__triggerGoToSourceFromContextMenu && window.__triggerGoToSourceFromContextMenu();")
+        }
 
         context.coordinator.webView = webView
         context.coordinator.applyObscuredInsets(topInset, on: webView)
         context.coordinator.loadIfNeeded(
             pages: pages,
+            syncGeometry: syncGeometry,
             fontFaceCSS: fontFaceCSS,
+            highlightFillCSS: highlightFillCSS,
+            highlightOutlineCSS: highlightOutlineCSS,
             zoom: zoom,
             revision: revision,
             sourceKey: sourceKey,
@@ -82,9 +113,13 @@ struct PreviewWebView: NSViewRepresentable {
     func updateNSView(_ webView: WKWebView, context: Context) {
         context.coordinator.onVisiblePageChanged = onVisiblePageChanged
         context.coordinator.onZoomChanged = onZoomChanged
+        context.coordinator.onGoToSource = onGoToSource
         context.coordinator.loadIfNeeded(
             pages: pages,
+            syncGeometry: syncGeometry,
             fontFaceCSS: fontFaceCSS,
+            highlightFillCSS: highlightFillCSS,
+            highlightOutlineCSS: highlightOutlineCSS,
             zoom: zoom,
             revision: revision,
             sourceKey: sourceKey,
@@ -92,6 +127,7 @@ struct PreviewWebView: NSViewRepresentable {
         )
         context.coordinator.applyZoomIfNeeded(zoom)
         context.coordinator.applyTopInsetIfNeeded(topInset)
+        context.coordinator.applyHighlightColorsIfNeeded(fillCSS: highlightFillCSS, outlineCSS: highlightOutlineCSS)
 
         if let targetPage = requestedScrollPage {
             context.coordinator.scrollToPage(targetPage)
@@ -99,33 +135,49 @@ struct PreviewWebView: NSViewRepresentable {
                 onHandledScrollRequest()
             }
         }
+
+        if let request = highlightRequest {
+            context.coordinator.applyHighlight(request)
+            DispatchQueue.main.async {
+                onHandledHighlightRequest()
+            }
+        }
     }
 
     static func dismantleNSView(_ nsView: WKWebView, coordinator: Coordinator) {
         nsView.configuration.userContentController.removeScriptMessageHandler(forName: Coordinator.pageMessageName)
+        nsView.configuration.userContentController.removeScriptMessageHandler(forName: Coordinator.goToSourceMessageName)
     }
 
     @MainActor
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         static let pageMessageName = "previewPageChanged"
+        static let goToSourceMessageName = "previewGoToSource"
 
         var onVisiblePageChanged: (Int) -> Void
         var onZoomChanged: (Double) -> Void
+        var onGoToSource: ([PreviewSyncTarget]) -> Void
         weak var webView: WKWebView?
 
         private var lastLoadedRevision: Int = -1
         private var lastSourceKey: String = ""
         private var lastZoom: Double = 1.0
         private var lastTopInset: Double = 32.0
+        private var lastHighlightFillCSS: String = ""
+        private var lastHighlightOutlineCSS: String = ""
         private var savedScrollRatio: Double = 0.0
         private var isDocumentReady = false
+        private var lastHandledHighlightID: UUID?
+        private var deferredHighlightRequest: PreviewHighlightRequest?
 
         init(
             onVisiblePageChanged: @escaping (Int) -> Void,
-            onZoomChanged: @escaping (Double) -> Void
+            onZoomChanged: @escaping (Double) -> Void,
+            onGoToSource: @escaping ([PreviewSyncTarget]) -> Void
         ) {
             self.onVisiblePageChanged = onVisiblePageChanged
             self.onZoomChanged = onZoomChanged
+            self.onGoToSource = onGoToSource
         }
 
         func handleInteractiveZoom(factor: Double) {
@@ -140,7 +192,10 @@ struct PreviewWebView: NSViewRepresentable {
 
         func loadIfNeeded(
             pages: [PreviewPageSVG],
+            syncGeometry: [PreviewSyncGeometryItem],
             fontFaceCSS: String,
+            highlightFillCSS: String,
+            highlightOutlineCSS: String,
             zoom: Double,
             revision: Int,
             sourceKey: String,
@@ -152,11 +207,21 @@ struct PreviewWebView: NSViewRepresentable {
             lastSourceKey = sourceKey
             lastZoom = zoom
             lastTopInset = topInset
+            lastHighlightFillCSS = highlightFillCSS
+            lastHighlightOutlineCSS = highlightOutlineCSS
 
             if switchedSource {
                 savedScrollRatio = 0.0
                 isDocumentReady = false
-                let html = Self.buildHTML(pages: pages, fontFaceCSS: fontFaceCSS, zoom: zoom, topInset: topInset)
+                let html = Self.buildHTML(
+                    pages: pages,
+                    syncGeometry: syncGeometry,
+                    fontFaceCSS: fontFaceCSS,
+                    highlightFillCSS: highlightFillCSS,
+                    highlightOutlineCSS: highlightOutlineCSS,
+                    zoom: zoom,
+                    topInset: topInset
+                )
                 webView.loadHTMLString(html, baseURL: nil)
             } else if isDocumentReady {
                 webView.evaluateJavaScript(
@@ -168,13 +233,29 @@ struct PreviewWebView: NSViewRepresentable {
                             self.savedScrollRatio = max(0, min(1, ratio))
                         }
                         self.isDocumentReady = false
-                        let html = Self.buildHTML(pages: pages, fontFaceCSS: fontFaceCSS, zoom: zoom, topInset: self.lastTopInset)
+                        let html = Self.buildHTML(
+                            pages: pages,
+                            syncGeometry: syncGeometry,
+                            fontFaceCSS: fontFaceCSS,
+                            highlightFillCSS: self.lastHighlightFillCSS,
+                            highlightOutlineCSS: self.lastHighlightOutlineCSS,
+                            zoom: zoom,
+                            topInset: self.lastTopInset
+                        )
                         webView.loadHTMLString(html, baseURL: nil)
                     }
                 }
             } else {
                 isDocumentReady = false
-                let html = Self.buildHTML(pages: pages, fontFaceCSS: fontFaceCSS, zoom: zoom, topInset: topInset)
+                let html = Self.buildHTML(
+                    pages: pages,
+                    syncGeometry: syncGeometry,
+                    fontFaceCSS: fontFaceCSS,
+                    highlightFillCSS: highlightFillCSS,
+                    highlightOutlineCSS: highlightOutlineCSS,
+                    zoom: zoom,
+                    topInset: topInset
+                )
                 webView.loadHTMLString(html, baseURL: nil)
             }
         }
@@ -209,10 +290,47 @@ struct PreviewWebView: NSViewRepresentable {
             }
         }
 
+        func applyHighlightColorsIfNeeded(fillCSS: String, outlineCSS: String) {
+            guard fillCSS != lastHighlightFillCSS || outlineCSS != lastHighlightOutlineCSS, let webView else { return }
+            lastHighlightFillCSS = fillCSS
+            lastHighlightOutlineCSS = outlineCSS
+            guard isDocumentReady else { return }
+            let fillArg = (try? String(data: JSONEncoder().encode(fillCSS), encoding: .utf8)) ?? "\"rgba(10,132,255,0.24)\""
+            let outlineArg = (try? String(data: JSONEncoder().encode(outlineCSS), encoding: .utf8)) ?? "\"rgba(10,132,255,0.95)\""
+            webView.evaluateJavaScript("window.__applyHighlightColors && window.__applyHighlightColors(\(fillArg), \(outlineArg));")
+        }
+
         func scrollToPage(_ oneBasedPage: Int) {
             guard let webView, isDocumentReady else { return }
             let index = max(0, oneBasedPage - 1)
             webView.evaluateJavaScript("window.__scrollToPage && window.__scrollToPage(\(index));")
+        }
+
+        func applyHighlight(_ request: PreviewHighlightRequest) {
+            guard request.id != lastHandledHighlightID else { return }
+            lastHandledHighlightID = request.id
+            guard let webView, isDocumentReady else {
+                deferredHighlightRequest = request
+                return
+            }
+            executeHighlight(request, in: webView)
+        }
+
+        private func executeHighlight(_ request: PreviewHighlightRequest, in webView: WKWebView) {
+            guard let targetsData = try? JSONEncoder().encode(request.targets),
+                  let targetsJSON = String(data: targetsData, encoding: .utf8) else { return }
+            let activeFileLiteral: String
+            if let file = request.activeFile,
+               let fileData = try? JSONEncoder().encode(file),
+               let encodedFile = String(data: fileData, encoding: .utf8) {
+                activeFileLiteral = encodedFile
+            } else {
+                activeFileLiteral = "null"
+            }
+            let showOverlayLiteral = request.showOverlay ? "true" : "false"
+            webView.evaluateJavaScript(
+                "window.__highlightPreviewTargets && window.__highlightPreviewTargets(\(targetsJSON), \(activeFileLiteral), \(showOverlayLiteral));"
+            )
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -222,7 +340,10 @@ struct PreviewWebView: NSViewRepresentable {
                 webView.evaluateJavaScript("window.__applyTopInset && window.__applyTopInset(\(lastTopInset));")
             }
             webView.evaluateJavaScript("window.__applyZoom && window.__applyZoom(\(lastZoom));")
-            if savedScrollRatio > 0.001 {
+            if let deferred = deferredHighlightRequest {
+                deferredHighlightRequest = nil
+                executeHighlight(deferred, in: webView)
+            } else if savedScrollRatio > 0.001 {
                 let ratio = savedScrollRatio
                 webView.evaluateJavaScript(
                     "(() => { const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight); window.scrollTo(0, max * \(ratio)); })()"
@@ -231,15 +352,38 @@ struct PreviewWebView: NSViewRepresentable {
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.name == Self.pageMessageName else { return }
-            if let page = message.body as? Int, page >= 1 {
-                onVisiblePageChanged(page)
-            } else if let num = message.body as? NSNumber, num.intValue >= 1 {
-                onVisiblePageChanged(num.intValue)
+            if message.name == Self.pageMessageName {
+                if let page = message.body as? Int, page >= 1 {
+                    onVisiblePageChanged(page)
+                } else if let num = message.body as? NSNumber, num.intValue >= 1 {
+                    onVisiblePageChanged(num.intValue)
+                }
+            } else if message.name == Self.goToSourceMessageName {
+                if let json = message.body as? String,
+                   let data = json.data(using: .utf8),
+                   let targets = try? JSONDecoder().decode([PreviewSyncTarget].self, from: data),
+                   !targets.isEmpty {
+                    onGoToSource(targets)
+                }
             }
         }
 
-        private static func buildHTML(pages: [PreviewPageSVG], fontFaceCSS: String, zoom: Double, topInset: Double) -> String {
+        private static func buildHTML(
+            pages: [PreviewPageSVG],
+            syncGeometry: [PreviewSyncGeometryItem],
+            fontFaceCSS: String,
+            highlightFillCSS: String,
+            highlightOutlineCSS: String,
+            zoom: Double,
+            topInset: Double
+        ) -> String {
+            let syncGeometryJSON: String = {
+                guard let data = try? JSONEncoder().encode(syncGeometry),
+                      let str = String(data: data, encoding: .utf8) else {
+                    return "[]"
+                }
+                return str.replacingOccurrences(of: "</", with: "<\\/")
+            }()
             let shells = pages.map { page in
                 let w = max(1, page.width)
                 let h = max(1, page.height)
@@ -264,6 +408,8 @@ struct PreviewWebView: NSViewRepresentable {
             :root {
               color-scheme: light dark;
               --preview-top-inset: \(cssTopInset)px;
+              --preview-sync-fill: \(highlightFillCSS);
+              --preview-sync-outline: \(highlightOutlineCSS);
             }
             html {
               margin: 0;
@@ -370,6 +516,19 @@ struct PreviewWebView: NSViewRepresentable {
             .scene-missing-glyph {
               color: #d90000;
             }
+            .preview-sync-layer {
+              position: absolute;
+              inset: 0;
+              pointer-events: none;
+              z-index: 10;
+            }
+            .preview-sync-highlight {
+              position: absolute;
+              background: var(--preview-sync-fill);
+              outline: 1.5px solid var(--preview-sync-outline);
+              border-radius: 4px;
+              pointer-events: none;
+            }
             </style>
             </head>
             <body>
@@ -454,6 +613,10 @@ struct PreviewWebView: NSViewRepresentable {
               const inset = Math.max(0, Number(px) || 32);
               document.documentElement.style.setProperty('--preview-top-inset', inset + 'px');
             };
+            window.__applyHighlightColors = function(fill, outline) {
+              if (fill) document.documentElement.style.setProperty('--preview-sync-fill', fill);
+              if (outline) document.documentElement.style.setProperty('--preview-sync-outline', outline);
+            };
             window.__applyZoom = function(z) {
               const zoom = Math.max(0.05, Math.min(4.0, Number(z) || 1.0));
               document.querySelectorAll('.page-shell').forEach((el) => {
@@ -499,6 +662,339 @@ struct PreviewWebView: NSViewRepresentable {
               }, { threshold: [0, 0.1, 0.25, 0.5, 0.75, 1.0] });
               shells.forEach((s) => observer.observe(s));
             })();
+
+            // Bidirectional Editor <-> Preview sync (Go to Preview highlights & Go to Source hit-testing)
+            window.__syncGeometry = \(syncGeometryJSON);
+            window.__lastContextClientPoint = null;
+            document.addEventListener('contextmenu', (e) => {
+              window.__lastContextClientPoint = { x: e.clientX, y: e.clientY };
+            }, true);
+
+            window.__clearPreviewHighlights = function() {
+              document.querySelectorAll('.preview-sync-layer').forEach((el) => el.remove());
+            };
+
+            function __mergeSyncHighlightRects(items) {
+              if (!Array.isArray(items) || !items.length) return [];
+              const norm = items
+                .filter((item) => item && Number.isFinite(item.x) && Number.isFinite(item.y))
+                .map((item) => ({
+                  x: item.x,
+                  y: item.y,
+                  size: Number.isFinite(item.size) && item.size > 0 ? item.size : 20,
+                  scaleX: Number.isFinite(item.scaleX) && item.scaleX > 0 ? item.scaleX : 1,
+                }));
+              if (!norm.length) return [];
+
+              const colBuckets = [];
+              for (const item of norm) {
+                let bestBucket = null;
+                let bestDx = Infinity;
+                for (const bucket of colBuckets) {
+                  const minSize = Math.min(item.size, bucket.avgSize);
+                  const maxSize = Math.max(item.size, bucket.avgSize);
+                  const minW = Math.min(item.size * item.scaleX, bucket.avgWidth);
+                  if (maxSize / minSize > 1.25) continue;
+                  if (Math.max(item.scaleX, bucket.avgScaleX) / Math.min(item.scaleX, bucket.avgScaleX) > 1.35) continue;
+                  const dx = Math.abs(item.x - bucket.meanX);
+                  const xTol = Math.max(minW * 0.35, 3);
+                  if (dx <= xTol && dx < bestDx) {
+                    bestDx = dx;
+                    bestBucket = bucket;
+                  }
+                }
+                if (bestBucket) {
+                  const n = bestBucket.items.length;
+                  bestBucket.meanX = (bestBucket.meanX * n + item.x) / (n + 1);
+                  bestBucket.avgSize = (bestBucket.avgSize * n + item.size) / (n + 1);
+                  bestBucket.avgScaleX = (bestBucket.avgScaleX * n + item.scaleX) / (n + 1);
+                  bestBucket.avgWidth = bestBucket.avgSize * bestBucket.avgScaleX;
+                  bestBucket.items.push(item);
+                } else {
+                  colBuckets.push({
+                    meanX: item.x,
+                    avgSize: item.size,
+                    avgScaleX: item.scaleX,
+                    avgWidth: item.size * item.scaleX,
+                    items: [item],
+                  });
+                }
+              }
+
+              const multiSpans = [];
+              const singletons = [];
+              for (const bucket of colBuckets) {
+                bucket.items.sort((a, b) => a.y - b.y);
+                let current = [bucket.items[0]];
+                for (let i = 1; i < bucket.items.length; i += 1) {
+                  const prev = bucket.items[i - 1];
+                  const curr = bucket.items[i];
+                  if (curr.y - prev.y <= Math.max(prev.size, curr.size) * 1.75) {
+                    current.push(curr);
+                  } else {
+                    if (current.length > 1) multiSpans.push(current);
+                    else singletons.push(current[0]);
+                    current = [curr];
+                  }
+                }
+                if (current.length > 1) multiSpans.push(current);
+                else singletons.push(current[0]);
+              }
+
+              const rowBuckets = [];
+              for (const item of singletons) {
+                let bestBucket = null;
+                let bestDy = Infinity;
+                for (const bucket of rowBuckets) {
+                  const minSize = Math.min(item.size, bucket.avgSize);
+                  const maxSize = Math.max(item.size, bucket.avgSize);
+                  if (maxSize / minSize > 1.25) continue;
+                  const dy = Math.abs(item.y - bucket.meanY);
+                  if (dy <= Math.max(minSize * 0.28, 3) && dy < bestDy) {
+                    bestDy = dy;
+                    bestBucket = bucket;
+                  }
+                }
+                if (bestBucket) {
+                  const n = bestBucket.items.length;
+                  bestBucket.meanY = (bestBucket.meanY * n + item.y) / (n + 1);
+                  bestBucket.avgSize = (bestBucket.avgSize * n + item.size) / (n + 1);
+                  bestBucket.items.push(item);
+                } else {
+                  rowBuckets.push({ meanY: item.y, avgSize: item.size, items: [item] });
+                }
+              }
+
+              const allSpans = [...multiSpans];
+              for (const bucket of rowBuckets) {
+                bucket.items.sort((a, b) => a.x - b.x);
+                let current = [bucket.items[0]];
+                for (let i = 1; i < bucket.items.length; i += 1) {
+                  const prev = bucket.items[i - 1];
+                  const curr = bucket.items[i];
+                  const gapLimit = Math.max(prev.size * prev.scaleX, curr.size * curr.scaleX) * 1.75;
+                  if (curr.x - prev.x <= gapLimit) {
+                    current.push(curr);
+                  } else {
+                    allSpans.push(current);
+                    current = [curr];
+                  }
+                }
+                allSpans.push(current);
+              }
+
+              const rects = allSpans.map((span) => {
+                let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+                for (const item of span) {
+                  const halfW = item.size * item.scaleX * 0.54;
+                  const halfH = item.size * 0.54;
+                  if (item.x - halfW < left) left = item.x - halfW;
+                  if (item.x + halfW > right) right = item.x + halfW;
+                  if (item.y - halfH < top) top = item.y - halfH;
+                  if (item.y + halfH > bottom) bottom = item.y + halfH;
+                }
+                return { left, top, width: Math.max(1, right - left), height: Math.max(1, bottom - top) };
+              });
+
+              rects.sort((a, b) => {
+                const aCenterX = a.left + a.width / 2;
+                const bCenterX = b.left + b.width / 2;
+                if (Math.abs(aCenterX - bCenterX) > 4) return bCenterX - aCenterX;
+                return a.top - b.top;
+              });
+              return rects;
+            }
+
+            window.__highlightPreviewTargets = function(targets, activeFile, showOverlay) {
+              window.__clearPreviewHighlights();
+              const geometry = window.__syncGeometry || [];
+              if (!targets || !targets.length || !geometry.length) return false;
+
+              const targetKeys = new Set();
+              const fallbackKeys = new Set();
+              const lineWildcardFiles = new Set();
+              const lineWildcardFallback = new Set();
+              for (const t of targets) {
+                const f = t.file ?? activeFile ?? '';
+                if (t.charIndex == null) {
+                  lineWildcardFiles.add(f + ':' + t.line);
+                  lineWildcardFallback.add(String(t.line));
+                } else {
+                  targetKeys.add(f + ':' + t.line + ':' + t.charIndex);
+                  fallbackKeys.add(t.line + ':' + t.charIndex);
+                }
+              }
+
+              const matched = geometry.filter((item) => {
+                if (item.line == null) return false;
+                const itemFile = item.file ?? activeFile ?? '';
+                if (lineWildcardFiles.has(itemFile + ':' + item.line)) return true;
+                if (!item.file && lineWildcardFallback.has(String(item.line))) return true;
+                if (item.charIndex == null) return false;
+                if (targetKeys.has(itemFile + ':' + item.line + ':' + item.charIndex)) return true;
+                if (!item.file && fallbackKeys.has(item.line + ':' + item.charIndex)) return true;
+                return false;
+              });
+              if (!matched.length) return false;
+
+              const byPage = new Map();
+              for (const item of matched) {
+                if (!byPage.has(item.pageIndex)) byPage.set(item.pageIndex, []);
+                byPage.get(item.pageIndex).push(item);
+              }
+
+              let firstHighlightEl = null;
+              let firstShell = null;
+              for (const [pageIndex, items] of byPage.entries()) {
+                const pageShell = document.querySelector('.page-shell[data-page-index="' + pageIndex + '"]');
+                const scenePage = pageShell?.querySelector('.scene-page');
+                if (!pageShell || !scenePage) continue;
+                if (!firstShell) firstShell = pageShell;
+                if (showOverlay) {
+                  const layer = document.createElement('div');
+                  layer.className = 'preview-sync-layer';
+                  for (const rect of __mergeSyncHighlightRects(items)) {
+                    const box = document.createElement('div');
+                    box.className = 'preview-sync-highlight';
+                    box.style.left = rect.left + 'px';
+                    box.style.top = rect.top + 'px';
+                    box.style.width = rect.width + 'px';
+                    box.style.height = rect.height + 'px';
+                    layer.appendChild(box);
+                    if (!firstHighlightEl) firstHighlightEl = box;
+                  }
+                  scenePage.appendChild(layer);
+                }
+              }
+
+              const scrollTarget = firstHighlightEl || firstShell;
+              if (scrollTarget) {
+                __programmaticScrollUntil = Date.now() + 600;
+                scrollTarget.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+              }
+              return true;
+            };
+
+            function __resolveSourcesFromSelection() {
+              const sel = window.getSelection();
+              if (!sel || sel.isCollapsed || sel.rangeCount === 0) return [];
+              const range = sel.getRangeAt(0);
+              const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0.5 && r.height > 0.5);
+              if (!rects.length) return [];
+
+              const geometry = window.__syncGeometry || [];
+              const found = [];
+              const seen = new Set();
+              const shells = Array.from(document.querySelectorAll('.page-shell'));
+              for (const shell of shells) {
+                const pageIdx = Number(shell.dataset.pageIndex);
+                const scenePage = shell.querySelector('.scene-page');
+                if (!scenePage) continue;
+                const pageRect = scenePage.getBoundingClientRect();
+                const baseW = Number(shell.dataset.baseWidth) || 646;
+                const scale = pageRect.width / baseW;
+                if (!(scale > 0)) continue;
+
+                const pageRects = rects.filter((r) =>
+                  r.right >= pageRect.left && r.left <= pageRect.right &&
+                  r.bottom >= pageRect.top && r.top <= pageRect.bottom
+                );
+                if (!pageRects.length) continue;
+
+                for (const item of geometry) {
+                  if (item.pageIndex !== pageIdx || item.line == null) continue;
+                  const cx = pageRect.left + item.x * scale;
+                  const cy = pageRect.top + item.y * scale;
+                  const pad = (Number(item.size) || 20) * scale * 0.45;
+                  const hits = pageRects.some((r) =>
+                    cx >= r.left - pad && cx <= r.right + pad &&
+                    cy >= r.top - pad && cy <= r.bottom + pad
+                  );
+                  if (hits) {
+                    const key = (item.file ?? '') + ':' + item.line + ':' + (item.charIndex ?? '');
+                    if (!seen.has(key)) {
+                      seen.add(key);
+                      found.push({ file: item.file ?? null, line: item.line, charIndex: item.charIndex ?? null });
+                    }
+                  }
+                }
+              }
+              return found;
+            }
+
+            function __resolveSourcesAtPoint(clientX, clientY) {
+              const shells = Array.from(document.querySelectorAll('.page-shell'));
+              const geometry = window.__syncGeometry || [];
+              for (const shell of shells) {
+                const scenePage = shell.querySelector('.scene-page');
+                if (!scenePage) continue;
+                const rect = scenePage.getBoundingClientRect();
+                if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) continue;
+                const pageIdx = Number(shell.dataset.pageIndex);
+                const baseW = Number(shell.dataset.baseWidth) || 646;
+                const scale = rect.width / baseW;
+                if (!(scale > 0)) continue;
+                const px = (clientX - rect.left) / scale;
+                const py = (clientY - rect.top) / scale;
+
+                let best = null;
+                let bestDist = Infinity;
+                for (const item of geometry) {
+                  if (item.pageIndex !== pageIdx || item.line == null) continue;
+                  const dx = item.x - px;
+                  const dy = item.y - py;
+                  const dist = Math.hypot(dx, dy);
+                  const maxDist = Math.max((Number(item.size) || 20) * 1.15, 24);
+                  if (dist <= maxDist && dist < bestDist) {
+                    bestDist = dist;
+                    best = item;
+                  }
+                }
+                if (best) {
+                  return [{ file: best.file ?? null, line: best.line, charIndex: best.charIndex ?? null }];
+                }
+              }
+              return [];
+            }
+
+            function __postGoToSource(sources) {
+              if (!sources || !sources.length) return;
+              window.__clearPreviewHighlights();
+              window.webkit?.messageHandlers?.previewGoToSource?.postMessage(JSON.stringify(sources));
+            }
+
+            window.__triggerGoToSourceFromContextMenu = function() {
+              let sources = __resolveSourcesFromSelection();
+              if (!sources.length && window.__lastContextClientPoint) {
+                sources = __resolveSourcesAtPoint(window.__lastContextClientPoint.x, window.__lastContextClientPoint.y);
+              }
+              if (sources.length) {
+                window.getSelection()?.removeAllRanges();
+                __postGoToSource(sources);
+              }
+            };
+
+            document.addEventListener('dblclick', (e) => {
+              let sources = __resolveSourcesFromSelection();
+              if (!sources.length) {
+                sources = __resolveSourcesAtPoint(e.clientX, e.clientY);
+              }
+              if (sources.length) {
+                __postGoToSource(sources);
+              }
+            });
+
+            document.addEventListener('mousedown', (e) => {
+              if (e.button === 0) {
+                window.__clearPreviewHighlights();
+              }
+            });
+
+            document.addEventListener('keydown', (e) => {
+              if (e.key === 'Escape') {
+                window.__clearPreviewHighlights();
+              }
+            });
             </script>
             </body>
             </html>

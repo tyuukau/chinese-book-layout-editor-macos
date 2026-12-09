@@ -49,6 +49,8 @@ final class AppSettings {
         static let autoRenderPreview = "settings.preview.autoRender"
         static let renderDebounceMs = "settings.preview.debounceMs"
         static let defaultPreviewZoom = "settings.preview.defaultZoom"
+        static let previewHighlightFillHex = "settings.preview.highlightFillHex"
+        static let previewHighlightOutlineHex = "settings.preview.highlightOutlineHex"
     }
 
     var reopenLastProject: Bool {
@@ -159,6 +161,76 @@ final class AppSettings {
         didSet { UserDefaults.standard.set(defaultPreviewZoom, forKey: Keys.defaultPreviewZoom) }
     }
 
+    /// Empty string means macOS system accent color (with default translucent alpha).
+    var previewHighlightFillHex: String {
+        didSet { UserDefaults.standard.set(previewHighlightFillHex, forKey: Keys.previewHighlightFillHex) }
+    }
+
+    /// Empty string means macOS system accent color.
+    var previewHighlightOutlineHex: String {
+        didSet { UserDefaults.standard.set(previewHighlightOutlineHex, forKey: Keys.previewHighlightOutlineHex) }
+    }
+
+    var resolvedPreviewHighlightFillNSColor: NSColor {
+        if !previewHighlightFillHex.isEmpty, let custom = Self.nsColor(fromHex: previewHighlightFillHex) {
+            return custom
+        }
+        return NSColor.controlAccentColor.withAlphaComponent(0.24)
+    }
+
+    var resolvedPreviewHighlightOutlineNSColor: NSColor {
+        if !previewHighlightOutlineHex.isEmpty, let custom = Self.nsColor(fromHex: previewHighlightOutlineHex) {
+            return custom
+        }
+        return NSColor.controlAccentColor.withAlphaComponent(0.95)
+    }
+
+    var resolvedPreviewHighlightFillCSS: String {
+        Self.cssRGBA(from: resolvedPreviewHighlightFillNSColor)
+    }
+
+    var resolvedPreviewHighlightOutlineCSS: String {
+        Self.cssRGBA(from: resolvedPreviewHighlightOutlineNSColor)
+    }
+
+    static func hexString(from color: NSColor) -> String {
+        guard let srgb = color.usingColorSpace(.sRGB) else { return "#0A84FFFF" }
+        let r = Int(round(max(0, min(1, srgb.redComponent)) * 255))
+        let g = Int(round(max(0, min(1, srgb.greenComponent)) * 255))
+        let b = Int(round(max(0, min(1, srgb.blueComponent)) * 255))
+        let a = Int(round(max(0, min(1, srgb.alphaComponent)) * 255))
+        return String(format: "#%02X%02X%02X%02X", r, g, b, a)
+    }
+
+    static func nsColor(fromHex hex: String) -> NSColor? {
+        var cleaned = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.hasPrefix("#") { cleaned.removeFirst() }
+        guard cleaned.count == 6 || cleaned.count == 8, let value = UInt64(cleaned, radix: 16) else {
+            return nil
+        }
+        if cleaned.count == 6 {
+            let r = CGFloat((value >> 16) & 0xFF) / 255.0
+            let g = CGFloat((value >> 8) & 0xFF) / 255.0
+            let b = CGFloat(value & 0xFF) / 255.0
+            return NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0)
+        } else {
+            let r = CGFloat((value >> 24) & 0xFF) / 255.0
+            let g = CGFloat((value >> 16) & 0xFF) / 255.0
+            let b = CGFloat((value >> 8) & 0xFF) / 255.0
+            let a = CGFloat(value & 0xFF) / 255.0
+            return NSColor(srgbRed: r, green: g, blue: b, alpha: a)
+        }
+    }
+
+    static func cssRGBA(from color: NSColor) -> String {
+        guard let srgb = color.usingColorSpace(.sRGB) else { return "rgba(10, 132, 255, 0.24)" }
+        let r = Int(round(max(0, min(1, srgb.redComponent)) * 255))
+        let g = Int(round(max(0, min(1, srgb.greenComponent)) * 255))
+        let b = Int(round(max(0, min(1, srgb.blueComponent)) * 255))
+        let a = max(0, min(1, srgb.alphaComponent))
+        return String(format: "rgba(%d, %d, %d, %.3f)", r, g, b, a)
+    }
+
     private init() {
         let defaults = UserDefaults.standard
         defaults.register(defaults: [
@@ -179,7 +251,9 @@ final class AppSettings {
             Keys.pinsThemeAppearance: false,
             Keys.autoRenderPreview: true,
             Keys.renderDebounceMs: 350,
-            Keys.defaultPreviewZoom: 1.0
+            Keys.defaultPreviewZoom: 1.0,
+            Keys.previewHighlightFillHex: "",
+            Keys.previewHighlightOutlineHex: ""
         ])
 
         self.reopenLastProject = defaults.bool(forKey: Keys.reopenLastProject)
@@ -200,5 +274,7 @@ final class AppSettings {
         self.autoRenderPreview = defaults.bool(forKey: Keys.autoRenderPreview)
         self.renderDebounceMs = defaults.integer(forKey: Keys.renderDebounceMs)
         self.defaultPreviewZoom = defaults.double(forKey: Keys.defaultPreviewZoom)
+        self.previewHighlightFillHex = defaults.string(forKey: Keys.previewHighlightFillHex) ?? ""
+        self.previewHighlightOutlineHex = defaults.string(forKey: Keys.previewHighlightOutlineHex) ?? ""
     }
 }

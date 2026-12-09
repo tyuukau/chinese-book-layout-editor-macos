@@ -2,6 +2,8 @@ import SwiftUI
 
 struct PreviewCanvasView: View {
     @Bindable var state: CtexDocumentState
+    @Bindable private var settings = AppSettings.shared
+    var onGoToSource: ([PreviewSyncTarget]) -> Void = { _ in }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -11,12 +13,16 @@ struct PreviewCanvasView: View {
             } else {
                 PreviewWebView(
                     pages: state.previewPages,
+                    syncGeometry: state.previewSyncGeometry,
                     fontFaceCSS: state.previewFontFaceCSS,
+                    highlightFillCSS: settings.resolvedPreviewHighlightFillCSS,
+                    highlightOutlineCSS: settings.resolvedPreviewHighlightOutlineCSS,
                     zoom: state.previewZoom,
                     revision: state.previewRevision,
                     sourceKey: (state.previewAssetURL ?? state.fileURL)?.standardizedFileURL.path ?? "",
                     topInset: Double(state.previewTopSafeAreaInset) + 32,
                     requestedScrollPage: state.requestedScrollPage,
+                    highlightRequest: state.pendingPreviewHighlight,
                     onVisiblePageChanged: { page in
                         if state.currentPage != page {
                             state.currentPage = page
@@ -29,7 +35,11 @@ struct PreviewCanvasView: View {
                     },
                     onHandledScrollRequest: {
                         state.requestedScrollPage = nil
-                    }
+                    },
+                    onHandledHighlightRequest: {
+                        state.pendingPreviewHighlight = nil
+                    },
+                    onGoToSource: onGoToSource
                 )
                 .background(Color(nsColor: .textBackgroundColor))
             }

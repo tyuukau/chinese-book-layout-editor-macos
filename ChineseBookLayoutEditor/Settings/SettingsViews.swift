@@ -101,6 +101,66 @@ struct PreviewSettingsView: View {
                 .pickerStyle(.menu)
                 .fixedSize()
             }
+
+            Divider()
+                .gridCellUnsizedAxes(.horizontal)
+                .padding(.vertical, 2)
+
+            GridRow {
+                Text("Highlight fill:")
+                HStack(spacing: 8) {
+                    ColorPicker(
+                        "Highlight fill",
+                        selection: Binding(
+                            get: { Color(nsColor: settings.resolvedPreviewHighlightFillNSColor) },
+                            set: { newColor in
+                                settings.previewHighlightFillHex = AppSettings.hexString(from: NSColor(newColor))
+                            }
+                        ),
+                        supportsOpacity: true
+                    )
+                    .labelsHidden()
+
+                    if settings.previewHighlightFillHex.isEmpty {
+                        Text("Accent Color")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Button("Use Accent") {
+                            settings.previewHighlightFillHex = ""
+                        }
+                        .controlSize(.small)
+                    }
+                }
+            }
+
+            GridRow {
+                Text("Highlight outline:")
+                HStack(spacing: 8) {
+                    ColorPicker(
+                        "Highlight outline",
+                        selection: Binding(
+                            get: { Color(nsColor: settings.resolvedPreviewHighlightOutlineNSColor) },
+                            set: { newColor in
+                                settings.previewHighlightOutlineHex = AppSettings.hexString(from: NSColor(newColor))
+                            }
+                        ),
+                        supportsOpacity: true
+                    )
+                    .labelsHidden()
+
+                    if settings.previewHighlightOutlineHex.isEmpty {
+                        Text("Accent Color")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Button("Use Accent") {
+                            settings.previewHighlightOutlineHex = ""
+                        }
+                        .controlSize(.small)
+                    }
+                }
+            }
         }
         .padding(24)
         .fixedSize()
