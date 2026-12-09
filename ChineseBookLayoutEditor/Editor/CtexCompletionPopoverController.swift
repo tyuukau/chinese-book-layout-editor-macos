@@ -7,6 +7,7 @@ import SwiftUI
 private final class CtexCompletionViewModel {
     var items: [CtexCompletionItem] = []
     var selectedIndex: Int = 0
+    var theme: Theme = Theme()
 }
 
 private struct CtexCompletionListView: View {
@@ -15,16 +16,18 @@ private struct CtexCompletionListView: View {
     @State private var hoveredIndex: Int?
 
     var body: some View {
+        let theme = model.theme
         ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 1) {
                     ForEach(Array(model.items.enumerated()), id: \.element.id) { index, item in
-                        row(for: item, index: index)
+                        row(for: item, index: index, theme: theme)
                             .id(index)
                     }
                 }
                 .padding(4)
             }
+            .background(Color(nsColor: theme.background.color))
             .onChange(of: model.selectedIndex) { _, newIndex in
                 withAnimation(.easeOut(duration: 0.08)) {
                     proxy.scrollTo(newIndex, anchor: .center)
@@ -33,16 +36,25 @@ private struct CtexCompletionListView: View {
         }
     }
 
-    private func row(for item: CtexCompletionItem, index: Int) -> some View {
+    private func row(for item: CtexCompletionItem, index: Int, theme: Theme) -> some View {
         let isSelected = index == model.selectedIndex
         let isHovered = hoveredIndex == index
+        let primaryText = Color(nsColor: theme.text.color)
+        let secondaryText = Color(nsColor: theme.text.color.withAlphaComponent(0.62))
+        let rowFill: Color = if isSelected {
+            Color(nsColor: theme.selectionColor)
+        } else if isHovered {
+            Color(nsColor: theme.lineHighlight.color)
+        } else {
+            .clear
+        }
 
         return HStack(spacing: 8) {
-            kindBadge(for: item.kind, isSelected: isSelected)
+            kindBadge(for: item.kind, theme: theme)
 
             Text(item.label)
                 .font(.system(size: 12, weight: isSelected ? .semibold : .regular, design: .monospaced))
-                .foregroundStyle(isSelected ? Color.white : Color.primary)
+                .foregroundStyle(primaryText)
                 .lineLimit(1)
 
             Spacer(minLength: 8)
@@ -50,7 +62,7 @@ private struct CtexCompletionListView: View {
             if !item.detail.isEmpty {
                 Text(item.detail)
                     .font(.system(size: 11))
-                    .foregroundStyle(isSelected ? Color.white.opacity(0.85) : Color.secondary)
+                    .foregroundStyle(secondaryText)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
@@ -60,11 +72,7 @@ private struct CtexCompletionListView: View {
         .frame(height: 24)
         .background(
             RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .fill(
-                    isSelected
-                        ? Color.accentColor
-                        : (isHovered ? Color.primary.opacity(0.08) : Color.clear)
-                )
+                .fill(rowFill)
         )
         .contentShape(Rectangle())
         .onHover { hovering in
@@ -76,24 +84,25 @@ private struct CtexCompletionListView: View {
         }
     }
 
-    private func kindBadge(for kind: String, isSelected: Bool) -> some View {
-        let (letter, tint): (String, Color) = switch kind {
-        case "keyword": ("K", .purple)
-        case "property": ("P", .blue)
-        case "enum": ("E", .orange)
-        case "variable": ("V", .teal)
-        case "function": ("F", .pink)
-        case "file": ("D", .green)
-        default: ("C", .secondary)
+    private func kindBadge(for kind: String, theme: Theme) -> some View {
+        let (letter, nsTint): (String, NSColor) = switch kind {
+        case "keyword": ("K", theme.keywords.color)
+        case "property": ("P", theme.attributes.color)
+        case "enum": ("E", theme.types.color)
+        case "variable": ("V", theme.variables.color)
+        case "function": ("F", theme.commands.color)
+        case "file": ("D", theme.strings.color)
+        default: ("C", theme.text.color)
         }
+        let tint = Color(nsColor: nsTint)
 
         return Text(letter)
             .font(.system(size: 9.5, weight: .bold, design: .rounded))
-            .foregroundStyle(isSelected ? Color.white : tint)
+            .foregroundStyle(tint)
             .frame(width: 16, height: 16)
             .background(
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(isSelected ? Color.white.opacity(0.22) : tint.opacity(0.16))
+                    .fill(tint.opacity(theme.isDarkTheme ? 0.22 : 0.14))
             )
     }
 }
@@ -105,6 +114,7 @@ final class CtexCompletionPopoverController {
 
     private let model = CtexCompletionViewModel()
     private var panel: NSPanel?
+    private var containerView: NSView?
     private weak var parentWindow: NSWindow?
     private(set) var currentResult: CtexCompletionResult?
 
@@ -121,11 +131,20 @@ final class CtexCompletionPopoverController {
         return model.items[model.selectedIndex]
     }
 
+    func applyTheme(_ theme: Theme) {
+        model.theme = theme
+        panel?.appearance = NSAppearance(named: theme.isDarkTheme ? .darkAqua : .aqua)
+        containerView?.layer?.backgroundColor = theme.background.color.cgColor
+        containerView?.layer?.borderColor = theme.text.color
+            .withAlphaComponent(theme.isDarkTheme ? 0.18 : 0.16)
+            .cgColor
+    }
+
     func show(
         result: CtexCompletionResult,
         anchorRectInScreen: NSRect,
         in parentWindow: NSWindow,
-        appearance: NSAppearance?
+        theme: Theme
     ) {
         guard !result.items.isEmpty else {
             dismiss()
@@ -137,7 +156,7 @@ final class CtexCompletionPopoverController {
         model.selectedIndex = 0
 
         let panel = ensurePanel()
-        panel.appearance = appearance
+        applyTheme(theme)
 
         let rowHeight: CGFloat = 25
         let verticalPadding: CGFloat = 10
@@ -215,15 +234,13 @@ final class CtexCompletionPopoverController {
         panel.hasShadow = true
         panel.becomesKeyOnlyIfNeeded = true
 
-        let visualEffect = NSVisualEffectView()
-        visualEffect.material = .popover
-        visualEffect.blendingMode = .behindWindow
-        visualEffect.state = .active
-        visualEffect.wantsLayer = true
-        visualEffect.layer?.cornerRadius = 8
-        visualEffect.layer?.masksToBounds = true
-        visualEffect.layer?.borderWidth = 0.5
-        visualEffect.layer?.borderColor = NSColor.separatorColor.cgColor
+        let container = NSView()
+        container.wantsLayer = true
+        container.layer?.cornerRadius = 8
+        container.layer?.masksToBounds = true
+        container.layer?.borderWidth = 1
+        container.layer?.backgroundColor = model.theme.background.color.cgColor
+        container.layer?.borderColor = model.theme.text.color.withAlphaComponent(0.16).cgColor
 
         let listView = CtexCompletionListView(model: model) { [weak self] item in
             guard let self, let result = self.currentResult else { return }
@@ -232,15 +249,16 @@ final class CtexCompletionPopoverController {
         }
         let hostingView = NSHostingView(rootView: listView)
         hostingView.translatesAutoresizingMaskIntoConstraints = false
-        visualEffect.addSubview(hostingView)
+        container.addSubview(hostingView)
         NSLayoutConstraint.activate([
-            hostingView.topAnchor.constraint(equalTo: visualEffect.topAnchor),
-            hostingView.bottomAnchor.constraint(equalTo: visualEffect.bottomAnchor),
-            hostingView.leadingAnchor.constraint(equalTo: visualEffect.leadingAnchor),
-            hostingView.trailingAnchor.constraint(equalTo: visualEffect.trailingAnchor),
+            hostingView.topAnchor.constraint(equalTo: container.topAnchor),
+            hostingView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            hostingView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            hostingView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
         ])
 
-        panel.contentView = visualEffect
+        panel.contentView = container
+        self.containerView = container
         self.panel = panel
         return panel
     }

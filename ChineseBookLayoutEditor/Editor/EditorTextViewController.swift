@@ -175,6 +175,8 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
         textView.theme = theme
         lineNumberView?.theme = theme
         document.syntaxController.theme = theme
+        completionController.applyTheme(theme)
+        hoverController.applyTheme(theme)
     }
 
     func applyEditorSettings() {
@@ -629,7 +631,7 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
                     result: result,
                     anchorRectInScreen: anchorRect,
                     in: window,
-                    appearance: window.effectiveAppearance
+                    theme: self.textView.theme ?? Theme()
                 )
             }
         }
@@ -697,7 +699,7 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
                     info: info,
                     anchorRectInScreen: anchorRect,
                     in: window,
-                    appearance: window.effectiveAppearance
+                    theme: self.textView.theme ?? Theme()
                 )
             }
         }

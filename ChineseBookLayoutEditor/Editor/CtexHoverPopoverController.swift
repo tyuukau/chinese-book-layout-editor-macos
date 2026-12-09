@@ -54,37 +54,46 @@ enum CtexHoverMarkupParser {
         return segments
     }
 
-    static func highlightedCtex(_ text: String, fontSize: CGFloat = 11.5) -> AttributedString {
+    private static let structuralKeywords: Set<String> = [
+        "\\begin", "\\end", "\\setup", "\\include", "\\input",
+        "\\juan", "\\section", "\\subsection", "\\titlepage",
+        "\\topbox", "\\col", "\\useprofile", "\\parlayout",
+    ]
+
+    static func highlightedCtex(_ text: String, theme: Theme = Theme(), fontSize: CGFloat = 11.5) -> AttributedString {
         var result = AttributedString()
         let nsText = text as NSString
         let matches = ctexTokenRegex.matches(in: text, range: NSRange(location: 0, length: nsText.length))
         var lastLocation = 0
 
         let baseFont = Font.system(size: fontSize, design: .monospaced)
+        let primaryColor = Color(nsColor: theme.text.color)
+        let punctColor = Color(nsColor: theme.text.color.withAlphaComponent(0.55))
 
         for match in matches {
             if match.range.location > lastLocation {
                 var plain = AttributedString(nsText.substring(with: NSRange(location: lastLocation, length: match.range.location - lastLocation)))
                 plain.font = baseFont
-                plain.foregroundColor = .primary
+                plain.foregroundColor = primaryColor
                 result.append(plain)
             }
             let token = nsText.substring(with: match.range)
             var styled = AttributedString(token)
             styled.font = baseFont
             if token.hasPrefix("\\") {
-                styled.foregroundColor = .purple
+                let nsColor = structuralKeywords.contains(token) ? theme.keywords.color : theme.commands.color
+                styled.foregroundColor = Color(nsColor: nsColor)
                 styled.font = Font.system(size: fontSize, weight: .semibold, design: .monospaced)
             } else if token == "true" || token == "false" {
-                styled.foregroundColor = .orange
+                styled.foregroundColor = Color(nsColor: theme.values.color)
             } else if token.hasPrefix(".") {
-                styled.foregroundColor = .teal
+                styled.foregroundColor = Color(nsColor: theme.types.color)
             } else if token.first?.isNumber == true || token.hasPrefix("-") || token.hasPrefix("+") {
-                styled.foregroundColor = .blue
+                styled.foregroundColor = Color(nsColor: theme.numbers.color)
             } else if token.count == 1 && "[]{}();:|".contains(token) {
-                styled.foregroundColor = .secondary
+                styled.foregroundColor = punctColor
             } else {
-                styled.foregroundColor = .indigo
+                styled.foregroundColor = Color(nsColor: theme.attributes.color)
             }
             result.append(styled)
             lastLocation = NSMaxRange(match.range)
@@ -93,30 +102,32 @@ enum CtexHoverMarkupParser {
         if lastLocation < nsText.length {
             var tail = AttributedString(nsText.substring(from: lastLocation))
             tail.font = baseFont
-            tail.foregroundColor = .primary
+            tail.foregroundColor = primaryColor
             result.append(tail)
         }
         return result
     }
 
-    static func styledProse(_ text: String) -> AttributedString {
+    static func styledProse(_ text: String, theme: Theme = Theme()) -> AttributedString {
         var result = AttributedString()
         let nsText = text as NSString
         let matches = inlineCodeRegex.matches(in: text, range: NSRange(location: 0, length: nsText.length))
         var lastLocation = 0
+        let proseColor = Color(nsColor: theme.text.color.withAlphaComponent(0.82))
+        let inlineCodeBg = Color(nsColor: theme.lineHighlight.color)
 
         for match in matches {
             if match.range.location > lastLocation {
                 var plain = AttributedString(nsText.substring(with: NSRange(location: lastLocation, length: match.range.location - lastLocation)))
                 plain.font = .system(size: 11.5)
-                plain.foregroundColor = .secondary
+                plain.foregroundColor = proseColor
                 result.append(plain)
             }
             let codeRange = match.range(at: 1)
             if codeRange.location != NSNotFound {
                 let codeText = nsText.substring(with: codeRange)
-                var codeAttr = highlightedCtex(codeText, fontSize: 11)
-                codeAttr.backgroundColor = Color.primary.opacity(0.07)
+                var codeAttr = highlightedCtex(codeText, theme: theme, fontSize: 11)
+                codeAttr.backgroundColor = inlineCodeBg
                 result.append(codeAttr)
             }
             lastLocation = NSMaxRange(match.range)
@@ -125,7 +136,7 @@ enum CtexHoverMarkupParser {
         if lastLocation < nsText.length {
             var tail = AttributedString(nsText.substring(from: lastLocation))
             tail.font = .system(size: 11.5)
-            tail.foregroundColor = .secondary
+            tail.foregroundColor = proseColor
             result.append(tail)
         }
         return result
@@ -136,32 +147,36 @@ enum CtexHoverMarkupParser {
 @MainActor
 private final class CtexHoverViewModel {
     var info: CtexHoverInfo?
+    var theme: Theme = Theme()
 }
 
 private struct CtexHoverContentView: View {
     let model: CtexHoverViewModel
 
     var body: some View {
+        let theme = model.theme
         if let info = model.info {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(CtexHoverMarkupParser.highlightedCtex(info.syntax, fontSize: 12))
+                    Text(CtexHoverMarkupParser.highlightedCtex(info.syntax, theme: theme, fontSize: 12))
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
 
                     let segments = CtexHoverMarkupParser.parseBodySegments(info.body)
                     if !segments.isEmpty {
-                        Divider()
+                        Rectangle()
+                            .fill(Color(nsColor: theme.text.color.withAlphaComponent(0.14)))
+                            .frame(height: 1)
 
                         ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
                             switch segment {
                             case .prose(let text):
-                                Text(CtexHoverMarkupParser.styledProse(text))
+                                Text(CtexHoverMarkupParser.styledProse(text, theme: theme))
                                     .fixedSize(horizontal: false, vertical: true)
                                     .textSelection(.enabled)
                             case .codeBlock(let code):
                                 ScrollView(.horizontal, showsIndicators: false) {
-                                    Text(CtexHoverMarkupParser.highlightedCtex(code, fontSize: 11))
+                                    Text(CtexHoverMarkupParser.highlightedCtex(code, theme: theme, fontSize: 11))
                                         .fixedSize(horizontal: true, vertical: true)
                                         .textSelection(.enabled)
                                 }
@@ -169,7 +184,7 @@ private struct CtexHoverContentView: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(
                                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .fill(Color.primary.opacity(0.055))
+                                        .fill(Color(nsColor: theme.lineHighlight.color))
                                 )
                             }
                         }
@@ -177,6 +192,7 @@ private struct CtexHoverContentView: View {
                 }
                 .padding(10)
             }
+            .background(Color(nsColor: theme.background.color))
             .frame(maxWidth: 440, maxHeight: 280)
         }
     }
@@ -187,6 +203,7 @@ private struct CtexHoverContentView: View {
 final class CtexHoverPopoverController {
     private let model = CtexHoverViewModel()
     private var panel: NSPanel?
+    private var containerView: NSView?
     private weak var parentWindow: NSWindow?
     private(set) var currentInfo: CtexHoverInfo?
 
@@ -199,17 +216,26 @@ final class CtexHoverPopoverController {
         return panel.frame.insetBy(dx: -8, dy: -8).contains(NSEvent.mouseLocation)
     }
 
+    func applyTheme(_ theme: Theme) {
+        model.theme = theme
+        panel?.appearance = NSAppearance(named: theme.isDarkTheme ? .darkAqua : .aqua)
+        containerView?.layer?.backgroundColor = theme.background.color.cgColor
+        containerView?.layer?.borderColor = theme.text.color
+            .withAlphaComponent(theme.isDarkTheme ? 0.18 : 0.16)
+            .cgColor
+    }
+
     func show(
         info: CtexHoverInfo,
         anchorRectInScreen: NSRect,
         in parentWindow: NSWindow,
-        appearance: NSAppearance?
+        theme: Theme
     ) {
         currentInfo = info
         model.info = info
 
         let panel = ensurePanel()
-        panel.appearance = appearance
+        applyTheme(theme)
 
         let fittingSize: NSSize
         if let hosting = panel.contentView?.subviews.first as? NSHostingView<CtexHoverContentView> {
@@ -280,27 +306,26 @@ final class CtexHoverPopoverController {
         panel.hasShadow = true
         panel.becomesKeyOnlyIfNeeded = true
 
-        let visualEffect = NSVisualEffectView()
-        visualEffect.material = .popover
-        visualEffect.blendingMode = .behindWindow
-        visualEffect.state = .active
-        visualEffect.wantsLayer = true
-        visualEffect.layer?.cornerRadius = 8
-        visualEffect.layer?.masksToBounds = true
-        visualEffect.layer?.borderWidth = 0.5
-        visualEffect.layer?.borderColor = NSColor.separatorColor.cgColor
+        let container = NSView()
+        container.wantsLayer = true
+        container.layer?.cornerRadius = 8
+        container.layer?.masksToBounds = true
+        container.layer?.borderWidth = 1
+        container.layer?.backgroundColor = model.theme.background.color.cgColor
+        container.layer?.borderColor = model.theme.text.color.withAlphaComponent(0.16).cgColor
 
         let hostingView = NSHostingView(rootView: CtexHoverContentView(model: model))
         hostingView.translatesAutoresizingMaskIntoConstraints = false
-        visualEffect.addSubview(hostingView)
+        container.addSubview(hostingView)
         NSLayoutConstraint.activate([
-            hostingView.topAnchor.constraint(equalTo: visualEffect.topAnchor),
-            hostingView.bottomAnchor.constraint(equalTo: visualEffect.bottomAnchor),
-            hostingView.leadingAnchor.constraint(equalTo: visualEffect.leadingAnchor),
-            hostingView.trailingAnchor.constraint(equalTo: visualEffect.trailingAnchor),
+            hostingView.topAnchor.constraint(equalTo: container.topAnchor),
+            hostingView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            hostingView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            hostingView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
         ])
 
-        panel.contentView = visualEffect
+        panel.contentView = container
+        self.containerView = container
         self.panel = panel
         return panel
     }
