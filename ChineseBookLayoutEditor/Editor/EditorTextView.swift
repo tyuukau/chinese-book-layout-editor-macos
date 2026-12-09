@@ -31,7 +31,13 @@ final class EditorTextView: NSTextView {
     }
 
     var onGoToPreview: ((NSRange) -> Void)?
+    var onInterceptCommand: ((Selector) -> Bool)?
+    var onCompleteRequested: (() -> Void)?
+    var onMouseMovedAtPoint: ((NSPoint) -> Void)?
+    var onMouseExitedView: (() -> Void)?
+    var onWillLoseFocusOrMouseDown: (() -> Void)?
     private var contextMenuTargetRange: NSRange?
+    private var hoverTrackingArea: NSTrackingArea?
 
     init(frame frameRect: NSRect = .zero, textStorage: NSTextStorage) {
         let textContainer = NSTextContainer()
@@ -283,5 +289,122 @@ final class EditorTextView: NSTextView {
     @objc private func handleContextMenuGoToPreview(_ sender: Any?) {
         let range = contextMenuTargetRange ?? selectedRange()
         onGoToPreview?(range)
+    }
+
+    // MARK: - Autocomplete & Hover Support
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea {
+            removeTrackingArea(hoverTrackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        let point = convert(event.locationInWindow, from: nil)
+        onMouseMovedAtPoint?(point)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        onMouseExitedView?()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onWillLoseFocusOrMouseDown?()
+        super.mouseDown(with: event)
+    }
+
+    override func resignFirstResponder() -> Bool {
+        onWillLoseFocusOrMouseDown?()
+        return super.resignFirstResponder()
+    }
+
+    override func complete(_ sender: Any?) {
+        if let onCompleteRequested {
+            onCompleteRequested()
+        } else {
+            super.complete(sender)
+        }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        // Control+Space triggers explicit CTEX completion
+        if flags == .control && event.charactersIgnoringModifiers == " " {
+            onCompleteRequested?()
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    override func doCommand(by commandSelector: Selector) {
+        if onInterceptCommand?(commandSelector) == true {
+            return
+        }
+        super.doCommand(by: commandSelector)
+    }
+
+    /// Returns the UTF-16 character index strictly under `viewPoint`, or `nil` if the
+    /// pointer is over empty margin/whitespace past a line's last glyph.
+    func characterIndexUnderMouse(at viewPoint: NSPoint) -> Int? {
+        guard let layoutManager, let textContainer else { return nil }
+        let nsText = string as NSString
+        guard nsText.length > 0 else { return nil }
+
+        let containerPoint = NSPoint(
+            x: viewPoint.x - textContainerOrigin.x,
+            y: viewPoint.y - textContainerOrigin.y
+        )
+        guard containerPoint.x >= 0, containerPoint.y >= 0 else { return nil }
+
+        var fraction: CGFloat = 0
+        let glyphIndex = layoutManager.glyphIndex(
+            for: containerPoint,
+            in: textContainer,
+            fractionOfDistanceThroughGlyph: &fraction
+        )
+        guard glyphIndex < layoutManager.numberOfGlyphs else { return nil }
+
+        let glyphRect = layoutManager.boundingRect(
+            forGlyphRange: NSRange(location: glyphIndex, length: 1),
+            in: textContainer
+        )
+        guard glyphRect.insetBy(dx: -2, dy: -2).contains(containerPoint) else { return nil }
+
+        let charIndex = layoutManager.characterIndexForGlyph(at: glyphIndex)
+        guard charIndex < nsText.length else { return nil }
+        return charIndex
+    }
+
+    /// Applies `item` over `range` via `NSTextView` undo-aware replacement and selects
+    /// the snippet's first placeholder range (if any).
+    @discardableResult
+    func applyCompletion(_ item: CtexCompletionItem, replacing range: NSRange) -> Bool {
+        let nsText = string as NSString
+        let safeLoc = max(0, min(nsText.length, range.location))
+        let safeLen = max(0, min(nsText.length - safeLoc, range.length))
+        let safeRange = NSRange(location: safeLoc, length: safeLen)
+
+        guard shouldChangeText(in: safeRange, replacementString: item.insertText) else {
+            return false
+        }
+        replaceCharacters(in: safeRange, with: item.insertText)
+        didChangeText()
+
+        let updatedLength = (string as NSString).length
+        let targetLoc = max(0, min(updatedLength, safeLoc + item.selectionOffset))
+        let targetLen = max(0, min(updatedLength - targetLoc, item.selectionLength))
+        setSelectedRange(NSRange(location: targetLoc, length: targetLen))
+        return true
     }
 }

@@ -254,6 +254,55 @@ actor WoodblockJSEngine {
         return fn.call(withArguments: [sourceText])?.toBool() ?? false
     }
 
+    func completions(
+        docText: String,
+        pos: Int,
+        explicit: Bool = false,
+        extraSources: [String] = [],
+        projectFiles: [String] = []
+    ) throws -> CtexCompletionResult? {
+        let ctx = try ensureContext()
+        guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
+              let fn = engineObj.objectForKeyedSubscript("getCompletions"),
+              !fn.isUndefined else {
+            return nil
+        }
+        let extraJSON = (try? JSONEncoder().encode(extraSources)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+        let filesJSON = (try? JSONEncoder().encode(projectFiles)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+        let result = fn.call(withArguments: [docText, pos, explicit, extraJSON, filesJSON])
+        guard let json = result?.toString(),
+              json != "null",
+              json != "undefined",
+              let data = json.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode(CtexCompletionResult.self, from: data),
+              !decoded.items.isEmpty else {
+            return nil
+        }
+        return decoded
+    }
+
+    func hoverInfo(
+        docText: String,
+        pos: Int,
+        extraSources: [String] = []
+    ) throws -> CtexHoverInfo? {
+        let ctx = try ensureContext()
+        guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
+              let fn = engineObj.objectForKeyedSubscript("getHoverInfo"),
+              !fn.isUndefined else {
+            return nil
+        }
+        let extraJSON = (try? JSONEncoder().encode(extraSources)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+        let result = fn.call(withArguments: [docText, pos, extraJSON])
+        guard let json = result?.toString(),
+              json != "null",
+              json != "undefined",
+              let data = json.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode(CtexHoverInfo.self, from: data) else {
+            return nil
+        }
+        return decoded
+    }
     private func invoke(
         method: String,
         payloadJSON: String,

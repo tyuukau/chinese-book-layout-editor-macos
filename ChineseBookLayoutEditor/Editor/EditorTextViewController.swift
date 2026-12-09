@@ -8,6 +8,15 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
     private(set) var scrollView: NSScrollView!
     private var lineNumberView: LineNumberView?
     private var appearanceObservation: NSKeyValueObservation?
+    private var scrollBoundsObserver: NSObjectProtocol?
+
+    private let completionController = CtexCompletionPopoverController()
+    private let hoverController = CtexHoverPopoverController()
+    private var completionTask: Task<Void, Never>?
+    private var completionRequestID: UInt64 = 0
+    private var hoverDwellTask: Task<Void, Never>?
+    private var hoverRequestID: UInt64 = 0
+    private var isApplyingCompletion = false
 
     init(document: CtexDocument) {
         self.document = document
@@ -20,6 +29,13 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
     }
 
     isolated deinit {
+        completionTask?.cancel()
+        hoverDwellTask?.cancel()
+        completionController.dismiss()
+        hoverController.dismiss()
+        if let scrollBoundsObserver {
+            NotificationCenter.default.removeObserver(scrollBoundsObserver)
+        }
         guard isViewLoaded else { return }
         if let textStorage = textView.textStorage, let layoutManager = textView.layoutManager {
             textStorage.removeLayoutManager(layoutManager)
@@ -55,6 +71,8 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
         self.scrollView = scrollView
         self.textView = textView
         self.lineNumberView = ruler
+
+        wireCompletionAndHover()
     }
 
     override func viewDidLoad() {
@@ -74,6 +92,11 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
         applyAppearanceAndTheme()
         document.syntaxController.highlightAll()
         lineNumberView?.updateThickness()
+    }
+
+    override func viewWillDisappear() {
+        super.viewWillDisappear()
+        dismissEditorPopovers()
     }
 
     override func viewDidLayout() {
@@ -406,10 +429,22 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
         document.syntaxController.scheduleHighlight()
         lineNumberView?.updateThickness()
         updateCursorPosition()
+
+        hoverDwellTask?.cancel()
+        hoverController.dismiss()
+        if !isApplyingCompletion {
+            maybeTriggerAutoCompletion()
+        }
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
         updateCursorPosition()
+        if !isApplyingCompletion, let active = completionController.currentResult {
+            let sel = textView.selectedRange()
+            if sel.length > 0 || sel.location < active.from || sel.location > active.to + 1 {
+                completionController.dismiss()
+            }
+        }
     }
 
     private func updateCursorPosition() {
@@ -420,5 +455,296 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
         let lines = prefix.components(separatedBy: "\n")
         document.state.cursorLine = max(1, lines.count)
         document.state.cursorColumn = (lines.last?.count ?? 0) + 1
+    }
+
+    // MARK: - Autocomplete & Hover
+
+    private func wireCompletionAndHover() {
+        completionController.onCommit = { [weak self] item, result in
+            guard let self else { return }
+            self.isApplyingCompletion = true
+            _ = self.textView.applyCompletion(item, replacing: result.replacementRange)
+            self.isApplyingCompletion = false
+            self.updateCursorPosition()
+        }
+
+        textView.onCompleteRequested = { [weak self] in
+            guard let self, self.document.state.isActiveFileCtex else { return }
+            self.hoverDwellTask?.cancel()
+            self.hoverController.dismiss()
+            self.requestCompletions(explicit: true)
+        }
+
+        textView.onInterceptCommand = { [weak self] selector in
+            guard let self else { return false }
+            if self.completionController.isVisible {
+                switch selector {
+                case #selector(NSResponder.moveDown(_:)):
+                    self.completionController.moveSelection(by: 1)
+                    return true
+                case #selector(NSResponder.moveUp(_:)):
+                    self.completionController.moveSelection(by: -1)
+                    return true
+                case #selector(NSResponder.insertNewline(_:)),
+                     #selector(NSResponder.insertTab(_:)):
+                    return self.completionController.commitSelected()
+                case #selector(NSResponder.cancelOperation(_:)):
+                    self.completionController.dismiss()
+                    return true
+                default:
+                    return false
+                }
+            }
+            if self.hoverController.isVisible && selector == #selector(NSResponder.cancelOperation(_:)) {
+                self.hoverController.dismiss()
+                return true
+            }
+            return false
+        }
+
+        textView.onMouseMovedAtPoint = { [weak self] point in
+            self?.handleMouseMoved(at: point)
+        }
+
+        textView.onMouseExitedView = { [weak self] in
+            guard let self else { return }
+            self.hoverDwellTask?.cancel()
+            if self.hoverController.isVisible && !self.hoverController.isMouseInsidePanel {
+                self.hoverController.dismiss()
+            }
+        }
+
+        textView.onWillLoseFocusOrMouseDown = { [weak self] in
+            self?.dismissEditorPopovers()
+        }
+
+        scrollBoundsObserver = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification,
+            object: scrollView.contentView,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.dismissEditorPopovers()
+            }
+        }
+    }
+
+    private func dismissEditorPopovers() {
+        completionTask?.cancel()
+        hoverDwellTask?.cancel()
+        completionController.dismiss()
+        hoverController.dismiss()
+    }
+
+    private func maybeTriggerAutoCompletion() {
+        guard document.state.isActiveFileCtex else {
+            completionController.dismiss()
+            return
+        }
+        let sel = textView.selectedRange()
+        guard sel.length == 0 else {
+            completionController.dismiss()
+            return
+        }
+        let nsText = textView.string as NSString
+        guard sel.location > 0, sel.location <= nsText.length else {
+            completionController.dismiss()
+            return
+        }
+
+        let prevScalar = nsText.character(at: sel.location - 1)
+        let triggerChars: Set<unichar> = [
+            0x5C, // \
+            0x5B, // [
+            0x2E, // .
+            0x3A, // :
+            0x2C, // ,
+            0x7B, // {
+        ]
+        let isTrigger = triggerChars.contains(prevScalar)
+        let isIdentifierChar = CharacterSet.alphanumerics.contains(UnicodeScalar(prevScalar) ?? UnicodeScalar(0x20)!)
+            || prevScalar == 0x2D // -
+            || prevScalar == 0x5F // _
+            || prevScalar == 0x2F // /
+
+        if isTrigger {
+            // Triggering right after `[`, `:`, `,`, `{` should act like explicit completion
+            let explicit = prevScalar == 0x5B || prevScalar == 0x3A || prevScalar == 0x2C || prevScalar == 0x7B
+            requestCompletions(explicit: explicit)
+        } else if completionController.isVisible && isIdentifierChar {
+            requestCompletions(explicit: false)
+        } else if isIdentifierChar && isTypingCommandPrefix(in: nsText, before: sel.location) {
+            requestCompletions(explicit: false)
+        } else {
+            completionController.dismiss()
+        }
+    }
+
+    private func isTypingCommandPrefix(in nsText: NSString, before location: Int) -> Bool {
+        var idx = location
+        while idx > 0 {
+            let ch = nsText.character(at: idx - 1)
+            if (ch >= 0x41 && ch <= 0x5A) || (ch >= 0x61 && ch <= 0x7A) {
+                idx -= 1
+            } else {
+                return ch == 0x5C // '\'
+            }
+        }
+        return false
+    }
+
+    private func requestCompletions(explicit: Bool) {
+        guard let window = view.window else { return }
+        let docText = textView.string
+        let pos = textView.selectedRange().location
+        let context = collectProjectContext()
+
+        completionRequestID &+= 1
+        let requestID = completionRequestID
+        completionTask?.cancel()
+
+        completionTask = Task { [weak self] in
+            let result = try? await WoodblockJSEngine.shared.completions(
+                docText: docText,
+                pos: pos,
+                explicit: explicit,
+                extraSources: context.extraSources,
+                projectFiles: context.projectFiles
+            )
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self,
+                      self.completionRequestID == requestID,
+                      self.textView.string == docText,
+                      self.textView.selectedRange().location == pos else {
+                    return
+                }
+                guard let result, !result.items.isEmpty else {
+                    self.completionController.dismiss()
+                    return
+                }
+                let anchorRange = NSRange(location: min(result.from, (docText as NSString).length), length: 0)
+                let anchorRect = self.textView.firstRect(forCharacterRange: anchorRange, actualRange: nil)
+                self.completionController.show(
+                    result: result,
+                    anchorRectInScreen: anchorRect,
+                    in: window,
+                    appearance: window.effectiveAppearance
+                )
+            }
+        }
+    }
+
+    private func handleMouseMoved(at viewPoint: NSPoint) {
+        guard document.state.isActiveFileCtex, !completionController.isVisible else {
+            hoverDwellTask?.cancel()
+            hoverController.dismiss()
+            return
+        }
+
+        guard let charIndex = textView.characterIndexUnderMouse(at: viewPoint) else {
+            hoverDwellTask?.cancel()
+            if hoverController.isVisible && !hoverController.isMouseInsidePanel {
+                hoverController.dismiss()
+            }
+            return
+        }
+
+        if let current = hoverController.currentInfo,
+           hoverController.isVisible,
+           charIndex >= current.from,
+           charIndex < current.to {
+            return
+        }
+
+        hoverDwellTask?.cancel()
+        hoverRequestID &+= 1
+        let requestID = hoverRequestID
+        let docText = textView.string
+
+        hoverDwellTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            let extraSources = await MainActor.run { self?.collectProjectContext().extraSources ?? [] }
+            let info = try? await WoodblockJSEngine.shared.hoverInfo(
+                docText: docText,
+                pos: charIndex,
+                extraSources: extraSources
+            )
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self,
+                      self.hoverRequestID == requestID,
+                      !self.completionController.isVisible,
+                      self.textView.string == docText,
+                      let window = self.view.window else {
+                    return
+                }
+                guard let info else {
+                    if !self.hoverController.isMouseInsidePanel {
+                        self.hoverController.dismiss()
+                    }
+                    return
+                }
+                let nsLen = (docText as NSString).length
+                let safeLoc = max(0, min(nsLen, info.from))
+                let safeLen = max(1, min(nsLen - safeLoc, max(1, info.to - info.from)))
+                let anchorRect = self.textView.firstRect(
+                    forCharacterRange: NSRange(location: safeLoc, length: safeLen),
+                    actualRange: nil
+                )
+                self.hoverController.show(
+                    info: info,
+                    anchorRectInScreen: anchorRect,
+                    in: window,
+                    appearance: window.effectiveAppearance
+                )
+            }
+        }
+    }
+
+    private func collectProjectContext() -> (extraSources: [String], projectFiles: [String]) {
+        guard let root = document.state.projectRootURL?.standardizedFileURL else {
+            return ([], [])
+        }
+        let activePath = document.state.fileURL?.standardizedFileURL.path
+        let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+
+        var relativePaths: [String] = []
+        var ctexURLs: [URL] = []
+
+        func walk(_ nodes: [ProjectFileNode]) {
+            for node in nodes {
+                if node.isDirectory {
+                    if let children = node.children {
+                        walk(children)
+                    }
+                } else {
+                    let stdPath = node.url.standardizedFileURL.path
+                    if stdPath.hasPrefix(rootPrefix) {
+                        let rel = String(stdPath.dropFirst(rootPrefix.count))
+                        relativePaths.append(rel)
+                    }
+                    if node.url.pathExtension.lowercased() == "ctex" && stdPath != activePath {
+                        ctexURLs.append(node.url)
+                    }
+                }
+            }
+        }
+        walk(document.state.projectFiles)
+
+        var extraSources: [String] = []
+        var totalBytes = 0
+        let maxFiles = 20
+        let maxBytes = 512 * 1024
+        for url in ctexURLs.prefix(maxFiles) {
+            guard totalBytes < maxBytes else { break }
+            if let text = try? String(contentsOf: url, encoding: .utf8) {
+                totalBytes += text.utf8.count
+                extraSources.append(text)
+            }
+        }
+
+        return (extraSources, relativePaths)
     }
 }
