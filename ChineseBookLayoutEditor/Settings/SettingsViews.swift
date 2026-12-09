@@ -106,30 +106,3 @@ struct PreviewSettingsView: View {
         .fixedSize()
     }
 }
-
-struct EngineSettingsView: View {
-    @Bindable var settings: AppSettings
-
-    var body: some View {
-        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 14) {
-            GridRow {
-                Text("Node.js:")
-                    .gridColumnAlignment(.trailing)
-                TextField("Node.js", text: $settings.nodeExecutablePath)
-                    .labelsHidden()
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 280)
-            }
-
-            GridRow {
-                Text("uv (Python):")
-                TextField("uv (Python)", text: $settings.uvExecutablePath)
-                    .labelsHidden()
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 280)
-            }
-        }
-        .padding(24)
-        .fixedSize()
-    }
-}

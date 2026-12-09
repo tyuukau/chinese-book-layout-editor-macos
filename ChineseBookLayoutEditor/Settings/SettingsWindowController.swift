@@ -112,13 +112,6 @@ final class SettingsWindowController: NSWindowController {
                 rootView: PreviewSettingsView(settings: settings)
             )
         )
-        tabViewController.addTabViewItem(
-            Self.makeTabItem(
-                label: "Engine",
-                symbolName: "cpu",
-                rootView: EngineSettingsView(settings: settings)
-            )
-        )
 
         let window = NSWindow(contentViewController: tabViewController)
         window.title = "General"

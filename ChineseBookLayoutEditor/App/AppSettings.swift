@@ -49,8 +49,6 @@ final class AppSettings {
         static let autoRenderPreview = "settings.preview.autoRender"
         static let renderDebounceMs = "settings.preview.debounceMs"
         static let defaultPreviewZoom = "settings.preview.defaultZoom"
-        static let nodeExecutablePath = "settings.engine.nodePath"
-        static let uvExecutablePath = "settings.engine.uvPath"
     }
 
     var reopenLastProject: Bool {
@@ -161,14 +159,6 @@ final class AppSettings {
         didSet { UserDefaults.standard.set(defaultPreviewZoom, forKey: Keys.defaultPreviewZoom) }
     }
 
-    var nodeExecutablePath: String {
-        didSet { UserDefaults.standard.set(nodeExecutablePath, forKey: Keys.nodeExecutablePath) }
-    }
-
-    var uvExecutablePath: String {
-        didSet { UserDefaults.standard.set(uvExecutablePath, forKey: Keys.uvExecutablePath) }
-    }
-
     private init() {
         let defaults = UserDefaults.standard
         defaults.register(defaults: [
@@ -189,9 +179,7 @@ final class AppSettings {
             Keys.pinsThemeAppearance: false,
             Keys.autoRenderPreview: true,
             Keys.renderDebounceMs: 350,
-            Keys.defaultPreviewZoom: 1.0,
-            Keys.nodeExecutablePath: "/opt/homebrew/bin/node",
-            Keys.uvExecutablePath: "/opt/homebrew/bin/uv"
+            Keys.defaultPreviewZoom: 1.0
         ])
 
         self.reopenLastProject = defaults.bool(forKey: Keys.reopenLastProject)
@@ -212,7 +200,5 @@ final class AppSettings {
         self.autoRenderPreview = defaults.bool(forKey: Keys.autoRenderPreview)
         self.renderDebounceMs = defaults.integer(forKey: Keys.renderDebounceMs)
         self.defaultPreviewZoom = defaults.double(forKey: Keys.defaultPreviewZoom)
-        self.nodeExecutablePath = defaults.string(forKey: Keys.nodeExecutablePath) ?? "/opt/homebrew/bin/node"
-        self.uvExecutablePath = defaults.string(forKey: Keys.uvExecutablePath) ?? "/opt/homebrew/bin/uv"
     }
 }

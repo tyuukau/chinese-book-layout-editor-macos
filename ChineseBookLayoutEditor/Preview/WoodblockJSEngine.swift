@@ -1,0 +1,233 @@
+import Foundation
+@preconcurrency import JavaScriptCore
+import os
+
+enum WoodblockJSEngineError: LocalizedError {
+    case bundleNotFound
+    case contextInitializationFailed(String)
+    case jsException(String)
+    case invalidResult
+
+    var errorDescription: String? {
+        switch self {
+        case .bundleNotFound:
+            "Woodblock JS engine bundle (woodblock-engine.js) was not found."
+        case .contextInitializationFailed(let detail):
+            "Failed to initialize JavaScriptCore engine: \(detail)"
+        case .jsException(let message):
+            message
+        case .invalidResult:
+            "JavaScriptCore engine returned an empty or invalid response."
+        }
+    }
+}
+
+/// In-process JavaScriptCore runner for the bundled `woodblock-engine.js`.
+/// Replaces all Node.js subprocesses for live preview, scene generation, and diagnostics.
+actor WoodblockJSEngine {
+    static let shared = WoodblockJSEngine()
+
+    private var vm: JSVirtualMachine?
+    private var context: JSContext?
+
+    private static let minimalURLShim = """
+    if (typeof globalThis.URL === "undefined") {
+      globalThis.URL = class URL {
+        constructor(input, base) {
+          const s = String(input ?? "");
+          if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(s) || !base) {
+            this.href = s;
+          } else {
+            const b = String(base).replace(/[^/]*$/, "");
+            this.href = b + s;
+          }
+        }
+        toString() { return this.href; }
+      };
+    }
+    """
+
+    static func resolveBundleURL() -> URL? {
+        if let bundled = Bundle.main.url(forResource: "woodblock-engine", withExtension: "js") {
+            return bundled
+        }
+        // Fallback to source tree during unit tests
+        let sourceBundle = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // Preview
+            .deletingLastPathComponent() // ChineseBookLayoutEditor
+            .appendingPathComponent("Resources/woodblock-engine.js")
+        if FileManager.default.fileExists(atPath: sourceBundle.path) {
+            return sourceBundle
+        }
+        return nil
+    }
+
+    private func ensureContext() throws -> JSContext {
+        if let existing = context {
+            return existing
+        }
+        guard let bundleURL = Self.resolveBundleURL() else {
+            throw WoodblockJSEngineError.bundleNotFound
+        }
+        let source = try String(contentsOf: bundleURL, encoding: .utf8)
+
+        let virtualMachine = JSVirtualMachine()!
+        let ctx = JSContext(virtualMachine: virtualMachine)!
+        var initException: String?
+        ctx.exceptionHandler = { _, exception in
+            initException = exception?.toString() ?? "Unknown JavaScript exception"
+        }
+
+        ctx.evaluateScript(Self.minimalURLShim)
+        if let err = initException {
+            throw WoodblockJSEngineError.contextInitializationFailed(err)
+        }
+
+        ctx.evaluateScript(source, withSourceURL: bundleURL)
+        if let err = initException {
+            throw WoodblockJSEngineError.contextInitializationFailed(err)
+        }
+
+        guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
+              !engineObj.isUndefined else {
+            throw WoodblockJSEngineError.contextInitializationFailed("Global WoodblockEngine object was not defined.")
+        }
+
+        self.vm = virtualMachine
+        self.context = ctx
+        return ctx
+    }
+
+    func render(
+        payloadJSON: String,
+        projectRoot: URL?,
+        engineRoot: URL?
+    ) async throws -> Data {
+        try await invoke(
+            method: "render",
+            payloadJSON: payloadJSON,
+            projectRoot: projectRoot,
+            engineRoot: engineRoot
+        )
+    }
+
+    func diagnose(
+        payloadJSON: String,
+        projectRoot: URL?
+    ) async throws -> Data {
+        try await invoke(
+            method: "diagnose",
+            payloadJSON: payloadJSON,
+            projectRoot: projectRoot,
+            engineRoot: nil
+        )
+    }
+
+    private func invoke(
+        method: String,
+        payloadJSON: String,
+        projectRoot: URL?,
+        engineRoot: URL?
+    ) async throws -> Data {
+        let ctx = try ensureContext()
+
+        let normalizedRoot = projectRoot?.standardizedFileURL
+        let resolvedEngineRoot = engineRoot ?? CtexDiagnosticsService.resolveEngineRootURL()
+
+        return try await withCheckedThrowingContinuation { continuation in
+            let resumed = OSAllocatedUnfairLock(initialState: false)
+            let resumeOnce: @Sendable (Result<Data, Error>) -> Void = { result in
+                let shouldResume = resumed.withLock { alreadyResumed -> Bool in
+                    if alreadyResumed { return false }
+                    alreadyResumed = true
+                    return true
+                }
+                guard shouldResume else { return }
+                continuation.resume(with: result)
+            }
+
+            ctx.exceptionHandler = { _, exception in
+                let msg = exception?.toString() ?? "Unknown JavaScript exception"
+                resumeOnce(.failure(WoodblockJSEngineError.jsException(msg)))
+            }
+
+            let readFileBlock: @convention(block) (String) -> [String: Any] = { relPath in
+                guard let root = normalizedRoot else {
+                    return [
+                        "ok": false,
+                        "error": "Included file \"\(relPath)\" could not be loaded without a project folder."
+                    ]
+                }
+                let candidate = root.appendingPathComponent(relPath).standardizedFileURL
+                let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+                guard candidate.path.hasPrefix(rootPrefix) || candidate.path == root.path else {
+                    return [
+                        "ok": false,
+                        "error": "Included file \"\(relPath)\" escapes the project folder."
+                    ]
+                }
+                do {
+                    let content = try String(contentsOf: candidate, encoding: .utf8)
+                    return ["ok": true, "content": content]
+                } catch {
+                    return [
+                        "ok": false,
+                        "error": "Included file \"\(relPath)\" was not found."
+                    ]
+                }
+            }
+
+            let computeBoundsBlock: @convention(block) (String, String) -> String = { queriesJSON, fontDefsJSON in
+                guard let qData = queriesJSON.data(using: .utf8),
+                      let queries = try? JSONDecoder().decode([FontBoundsQuery].self, from: qData) else {
+                    return "{\"fonts\":null,\"warnings\":[]}"
+                }
+                var fontDefs: [String: FontDefinitionInput]?
+                if let fData = fontDefsJSON.data(using: .utf8),
+                   fontDefsJSON != "null" {
+                    fontDefs = try? JSONDecoder().decode([String: FontDefinitionInput].self, from: fData)
+                }
+                do {
+                    let bounds = try NativeFontBoundsService.shared.computeBounds(
+                        queries: queries,
+                        fontDefinitions: fontDefs,
+                        projectRoot: normalizedRoot,
+                        engineRoot: resolvedEngineRoot
+                    )
+                    let encoded = try JSONEncoder().encode(bounds)
+                    return String(data: encoded, encoding: .utf8) ?? "{\"fonts\":null,\"warnings\":[]}"
+                } catch {
+                    return "{\"fonts\":null,\"warnings\":[]}"
+                }
+            }
+
+            let onSuccessBlock: @convention(block) (String) -> Void = { jsonString in
+                if let data = jsonString.data(using: .utf8) {
+                    resumeOnce(.success(data))
+                } else {
+                    resumeOnce(.failure(WoodblockJSEngineError.invalidResult))
+                }
+            }
+
+            let onErrorBlock: @convention(block) (String) -> Void = { errorMessage in
+                resumeOnce(.failure(WoodblockJSEngineError.jsException(errorMessage)))
+            }
+
+            guard let host = JSValue(newObjectIn: ctx),
+                  let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
+                  let fn = engineObj.objectForKeyedSubscript(method),
+                  !fn.isUndefined else {
+                resumeOnce(.failure(WoodblockJSEngineError.contextInitializationFailed("Missing WoodblockEngine.\(method)")))
+                return
+            }
+
+            host.setObject(unsafeBitCast(readFileBlock, to: AnyObject.self), forKeyedSubscript: "readFile" as NSString)
+            host.setObject(unsafeBitCast(computeBoundsBlock, to: AnyObject.self), forKeyedSubscript: "computeBounds" as NSString)
+
+            let onSuccessVal = JSValue(object: unsafeBitCast(onSuccessBlock, to: AnyObject.self), in: ctx)!
+            let onErrorVal = JSValue(object: unsafeBitCast(onErrorBlock, to: AnyObject.self), in: ctx)!
+
+            _ = fn.call(withArguments: [payloadJSON, host, onSuccessVal, onErrorVal])
+        }
+    }
+}

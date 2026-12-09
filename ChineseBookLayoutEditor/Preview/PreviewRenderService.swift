@@ -34,15 +34,12 @@ struct PreviewRenderOutput: Sendable {
 
 enum PreviewRenderError: LocalizedError {
     case engineNotFound
-    case nodeNotFound
     case renderFailed(String)
 
     var errorDescription: String? {
         switch self {
         case .engineNotFound:
-            "Could not locate the chinese-book-layout-editor engine."
-        case .nodeNotFound:
-            "Node.js executable was not found. Configure it in Settings → Engine."
+            "Could not locate the Woodblock JS engine bundle."
         case .renderFailed(let message):
             message
         }
@@ -69,11 +66,11 @@ struct StubPreviewRenderService: PreviewRenderService {
 
 struct NodePreviewRenderService: PreviewRenderService {
     private struct RenderInputPayload: Encodable {
-        let engineRoot: String
-        let projectRoot: String?
+        let hasProjectRoot: Bool
         let entryPath: String
         let activePath: String
         let activeText: String
+        let sceneOnly: Bool
     }
 
     private struct RenderOutputPayload: Decodable {
@@ -117,12 +114,25 @@ struct NodePreviewRenderService: PreviewRenderService {
     ) async throws -> PreviewRenderOutput {
         let startTime = CFAbsoluteTimeGetCurrent()
 
-        guard let engineRoot = CtexDiagnosticsService.resolveEngineRootURL() else {
-            throw PreviewRenderError.engineNotFound
+        if let fileURL = activeFileURL {
+            let ext = fileURL.pathExtension.lowercased()
+            if ext == "svg" {
+                let page = try Self.renderSVGAsset(svgText: ctexSource)
+                let durationMs = (CFAbsoluteTimeGetCurrent() - startTime) * 1000.0
+                return PreviewRenderOutput(pages: [page], renderDurationMs: durationMs)
+            }
+            if CtexDocumentState.rasterImageExtensions.contains(ext) {
+                let page = try Self.renderRasterImageAsset(at: fileURL, fileExtension: ext)
+                let durationMs = (CFAbsoluteTimeGetCurrent() - startTime) * 1000.0
+                return PreviewRenderOutput(pages: [page], renderDurationMs: durationMs)
+            }
+            if ext != "ctex" {
+                let durationMs = (CFAbsoluteTimeGetCurrent() - startTime) * 1000.0
+                return PreviewRenderOutput(pages: [], renderDurationMs: durationMs)
+            }
         }
-        guard let nodePath = resolveNodePath() else {
-            throw PreviewRenderError.nodeNotFound
-        }
+
+        let engineRoot = CtexDiagnosticsService.resolveEngineRootURL()
 
         let relActive = relativePath(for: activeFileURL, root: projectRoot) ?? "main.ctex"
         let entryPath: String = {
@@ -134,15 +144,15 @@ struct NodePreviewRenderService: PreviewRenderService {
         }()
 
         let payload = RenderInputPayload(
-            engineRoot: engineRoot.path,
-            projectRoot: projectRoot?.standardizedFileURL.path,
+            hasProjectRoot: projectRoot != nil,
             entryPath: entryPath,
             activePath: relActive,
-            activeText: ctexSource
+            activeText: ctexSource,
+            sceneOnly: false
         )
 
-        let decoded = try await runNodeRender(
-            nodePath: nodePath,
+        let (decoded, _) = try await runJSRender(
+            projectRoot: projectRoot,
             engineRoot: engineRoot,
             payload: payload
         )
@@ -186,15 +196,122 @@ struct NodePreviewRenderService: PreviewRenderService {
         )
     }
 
-    private func resolveNodePath() -> String? {
-        let configured = UserDefaults.standard.string(forKey: "settings.engine.nodePath")
-        let candidates = [
-            configured,
-            "/opt/homebrew/bin/node",
-            "/usr/local/bin/node",
-            "/usr/bin/node"
-        ].compactMap { $0 }
-        return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
+    private static func renderSVGAsset(svgText: String) throws -> PreviewPageSVG {
+        let nsText = svgText as NSString
+        guard let svgTagRegex = try? NSRegularExpression(pattern: "<svg\\b([^>]*)>", options: [.caseInsensitive, .dotMatchesLineSeparators]),
+              let match = svgTagRegex.firstMatch(in: svgText, range: NSRange(location: 0, length: nsText.length)) else {
+            throw PreviewRenderError.renderFailed("Invalid SVG file: missing <svg> root element.")
+        }
+
+        let attrs = nsText.substring(with: match.range(at: 1))
+        var width: Double = 600
+        var height: Double = 600
+        var viewBoxString: String?
+
+        if let vbRegex = try? NSRegularExpression(pattern: "\\bviewBox\\s*=\\s*[\"']([^\"']+)[\"']", options: [.caseInsensitive]),
+           let vbMatch = vbRegex.firstMatch(in: attrs, range: NSRange(location: 0, length: (attrs as NSString).length)) {
+            let rawVB = (attrs as NSString).substring(with: vbMatch.range(at: 1))
+            let parts = rawVB
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .components(separatedBy: CharacterSet(charactersIn: " ,\t\r\n"))
+                .filter { !$0.isEmpty }
+                .compactMap(Double.init)
+            if parts.count == 4, parts[2] > 0, parts[3] > 0 {
+                width = parts[2]
+                height = parts[3]
+                viewBoxString = "\(parts[0]) \(parts[1]) \(parts[2]) \(parts[3])"
+            }
+        }
+
+        if viewBoxString == nil {
+            let attrNS = attrs as NSString
+            let wRegex = try? NSRegularExpression(pattern: "\\bwidth\\s*=\\s*[\"']\\s*([0-9.]+)", options: [.caseInsensitive])
+            let hRegex = try? NSRegularExpression(pattern: "\\bheight\\s*=\\s*[\"']\\s*([0-9.]+)", options: [.caseInsensitive])
+            if let wm = wRegex?.firstMatch(in: attrs, range: NSRange(location: 0, length: attrNS.length)),
+               let hm = hRegex?.firstMatch(in: attrs, range: NSRange(location: 0, length: attrNS.length)),
+               let w = Double(attrNS.substring(with: wm.range(at: 1))),
+               let h = Double(attrNS.substring(with: hm.range(at: 1))),
+               w > 0, h > 0 {
+                width = w
+                height = h
+            }
+            viewBoxString = "0 0 \(width) \(height)"
+        }
+
+        let start = match.range.location + match.range.length
+        let endRange = nsText.range(of: "</svg>", options: [.backwards, .caseInsensitive])
+        let innerMarkup: String
+        if endRange.location != NSNotFound && endRange.location >= start {
+            innerMarkup = nsText.substring(with: NSRange(location: start, length: endRange.location - start))
+        } else {
+            innerMarkup = nsText.substring(from: start)
+        }
+
+        let normalizedSVG = """
+        <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="\(viewBoxString ?? "0 0 \(width) \(height)")" width="\(width)" height="\(height)">\(innerMarkup)</svg>
+        """
+        return PreviewPageSVG(index: 0, width: width, height: height, svg: normalizedSVG)
+    }
+
+    private static func renderRasterImageAsset(at url: URL, fileExtension ext: String) throws -> PreviewPageSVG {
+        let rawData: Data
+        do {
+            rawData = try Data(contentsOf: url)
+        } catch {
+            throw PreviewRenderError.renderFailed("Could not read image \(url.lastPathComponent): \(error.localizedDescription)")
+        }
+
+        guard let image = NSImage(data: rawData) else {
+            throw PreviewRenderError.renderFailed("Unsupported or corrupted image: \(url.lastPathComponent)")
+        }
+
+        let bitmapRep = NSBitmapImageRep(data: rawData)
+        let pixelWidth: Double
+        let pixelHeight: Double
+        if let rep = bitmapRep, rep.pixelsWide > 0, rep.pixelsHigh > 0 {
+            pixelWidth = Double(rep.pixelsWide)
+            pixelHeight = Double(rep.pixelsHigh)
+        } else if image.size.width > 0, image.size.height > 0 {
+            pixelWidth = Double(image.size.width)
+            pixelHeight = Double(image.size.height)
+        } else {
+            pixelWidth = 600
+            pixelHeight = 600
+        }
+
+        let mimeType: String
+        let encodedData: Data
+        switch ext {
+        case "png":
+            mimeType = "image/png"
+            encodedData = rawData
+        case "jpg", "jpeg":
+            mimeType = "image/jpeg"
+            encodedData = rawData
+        case "webp":
+            mimeType = "image/webp"
+            encodedData = rawData
+        case "gif":
+            mimeType = "image/gif"
+            encodedData = rawData
+        default:
+            if let png = bitmapRep?.representation(using: .png, properties: [:]) {
+                mimeType = "image/png"
+                encodedData = png
+            } else if let tiff = image.tiffRepresentation,
+                      let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                mimeType = "image/png"
+                encodedData = png
+            } else {
+                throw PreviewRenderError.renderFailed("Could not convert image \(url.lastPathComponent) for preview.")
+            }
+        }
+
+        let base64 = encodedData.base64EncodedString()
+        let svg = """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 \(pixelWidth) \(pixelHeight)" width="\(pixelWidth)" height="\(pixelHeight)"><image href="data:\(mimeType);base64,\(base64)" x="0" y="0" width="\(pixelWidth)" height="\(pixelHeight)" preserveAspectRatio="xMidYMid meet"/></svg>
+        """
+        return PreviewPageSVG(index: 0, width: pixelWidth, height: pixelHeight, svg: svg)
     }
 
     private func relativePath(for fileURL: URL?, root: URL?) -> String? {
@@ -241,329 +358,145 @@ struct NodePreviewRenderService: PreviewRenderService {
         return rules.joined(separator: "\n")
     }
 
-    private func runNodeRender(
-        nodePath: String,
-        engineRoot: URL,
+    func exportPDF(
+        ctexSource: String,
+        activeFileURL: URL?,
+        projectRoot: URL?,
+        outputURL: URL
+    ) async throws {
+        let engineRoot = CtexDiagnosticsService.resolveEngineRootURL()
+        guard NativeRenderWorkerClient.isAvailable(engineRoot: engineRoot) else {
+            throw NativeRenderWorkerError.workerBinaryNotFound(engineRoot?.path ?? "Woodblock.app/Contents/Helpers")
+        }
+
+        let relActive = relativePath(for: activeFileURL, root: projectRoot) ?? "main.ctex"
+        let entryPath: String = {
+            if let root = projectRoot,
+               FileManager.default.fileExists(atPath: root.appendingPathComponent("main.ctex").path) {
+                return "main.ctex"
+            }
+            return relActive
+        }()
+
+        // PDF export always renders the project entry (main.ctex when present)
+        let payload = RenderInputPayload(
+            hasProjectRoot: projectRoot != nil,
+            entryPath: entryPath,
+            activePath: entryPath,
+            activeText: entryPath == relActive ? ctexSource : (try? String(contentsOf: (projectRoot ?? URL(fileURLWithPath: "/")).appendingPathComponent(entryPath), encoding: .utf8)) ?? ctexSource,
+            sceneOnly: true
+        )
+
+        let (decoded, rawSceneData) = try await runJSRender(
+            projectRoot: projectRoot,
+            engineRoot: engineRoot,
+            payload: payload
+        )
+
+        if let errorMessage = decoded.error, !errorMessage.isEmpty {
+            throw PreviewRenderError.renderFailed(errorMessage)
+        }
+        guard let sceneData = rawSceneData else {
+            throw PreviewRenderError.renderFailed("Scene payload missing for PDF export.")
+        }
+
+        let resolvedFonts = try resolveFontsForScene(sceneData: sceneData, projectRoot: projectRoot, engineRoot: engineRoot)
+        try await NativeRenderWorkerClient.shared.exportPDF(
+            sceneData: sceneData,
+            fonts: resolvedFonts,
+            outputURL: outputURL,
+            engineRoot: engineRoot
+        )
+    }
+
+    private func resolveFontsForScene(
+        sceneData: Data,
+        projectRoot: URL?,
+        engineRoot: URL?
+    ) throws -> [String: ResolvedFontSpec] {
+        guard let sceneDict = try JSONSerialization.jsonObject(with: sceneData) as? [String: Any] else {
+            throw PreviewRenderError.renderFailed("Invalid scene object.")
+        }
+        let fontNames = (sceneDict["fonts"] as? [String]) ?? []
+        var fontDefinitions: [String: FontDefinitionInput]?
+        if let rawDefs = sceneDict["fontDefinitions"],
+           JSONSerialization.isValidJSONObject(rawDefs) {
+            let data = try JSONSerialization.data(withJSONObject: rawDefs)
+            fontDefinitions = try JSONDecoder().decode([String: FontDefinitionInput].self, from: data)
+        }
+        let (resolved, _) = try NativeFontCatalog.shared.resolve(
+            names: fontNames,
+            definitions: fontDefinitions,
+            projectRoot: projectRoot,
+            engineRoot: engineRoot
+        )
+        return resolved
+    }
+
+    private func renderPagesWithNativeWorker(
+        sceneData: Data,
+        projectRoot: URL?,
+        engineRoot: URL
+    ) async throws -> [PreviewPageSVG] {
+        let resolvedFonts = try resolveFontsForScene(sceneData: sceneData, projectRoot: projectRoot, engineRoot: engineRoot)
+        let sceneDict = (try? JSONSerialization.jsonObject(with: sceneData) as? [String: Any]) ?? [:]
+        let rawPages = (sceneDict["pages"] as? [[String: Any]]) ?? []
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("ctex-svg-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let pageSpecs: [(pageIndex: Int, outputURL: URL)] = rawPages.enumerated().map { idx, _ in
+            (pageIndex: idx, outputURL: tmpDir.appendingPathComponent("page-\(idx).svg"))
+        }
+        try await NativeRenderWorkerClient.shared.exportSVG(
+            sceneData: sceneData,
+            fonts: resolvedFonts,
+            pages: pageSpecs,
+            background: "#ffffff",
+            engineRoot: engineRoot
+        )
+
+        return try rawPages.enumerated().map { idx, pageDict in
+            let w = (pageDict["width"] as? NSNumber)?.doubleValue ?? 646
+            let h = (pageDict["height"] as? NSNumber)?.doubleValue ?? 460
+            let svg = try String(contentsOf: pageSpecs[idx].outputURL, encoding: .utf8)
+            return PreviewPageSVG(index: idx, width: w, height: h, svg: svg)
+        }
+    }
+
+    private func runJSRender(
+        projectRoot: URL?,
+        engineRoot: URL?,
         payload: RenderInputPayload
-    ) async throws -> RenderOutputPayload {
-        try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let inputData: Data
-                do {
-                    inputData = try JSONEncoder().encode(payload)
-                } catch {
-                    continuation.resume(throwing: error)
-                    return
-                }
+    ) async throws -> (RenderOutputPayload, Data?) {
+        let inputData = try JSONEncoder().encode(payload)
+        guard let payloadJSON = String(data: inputData, encoding: .utf8) else {
+            throw PreviewRenderError.renderFailed("Failed to encode render payload.")
+        }
 
-                let svgLoaderPath = engineRoot.appendingPathComponent("scripts/register-svg-loader.js").path
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: nodePath)
-                if FileManager.default.fileExists(atPath: svgLoaderPath) {
-                    process.arguments = ["--import", svgLoaderPath, "--input-type=module", "-e", Self.nodeRenderScript]
-                } else {
-                    process.arguments = ["--input-type=module", "-e", Self.nodeRenderScript]
-                }
+        let outputData: Data
+        do {
+            outputData = try await WoodblockJSEngine.shared.render(
+                payloadJSON: payloadJSON,
+                projectRoot: projectRoot,
+                engineRoot: engineRoot
+            )
+        } catch {
+            throw PreviewRenderError.renderFailed(error.localizedDescription)
+        }
 
-                let stdinPipe = Pipe()
-                let stdoutPipe = Pipe()
-                let stderrPipe = Pipe()
-                process.standardInput = stdinPipe
-                process.standardOutput = stdoutPipe
-                process.standardError = stderrPipe
-
-                do {
-                    try process.run()
-                } catch {
-                    continuation.resume(throwing: error)
-                    return
-                }
-
-                stdinPipe.fileHandleForWriting.write(inputData)
-                try? stdinPipe.fileHandleForWriting.close()
-
-                let outputData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-                let errorData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-                process.waitUntilExit()
-
-                guard process.terminationStatus == 0 else {
-                    let stderrText = String(data: errorData, encoding: .utf8)?
-                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? "Preview render process failed."
-                    continuation.resume(throwing: PreviewRenderError.renderFailed(stderrText))
-                    return
-                }
-
-                do {
-                    let decoded = try JSONDecoder().decode(RenderOutputPayload.self, from: outputData)
-                    continuation.resume(returning: decoded)
-                } catch {
-                    let raw = String(data: outputData, encoding: .utf8)?.prefix(300) ?? ""
-                    continuation.resume(throwing: PreviewRenderError.renderFailed("Invalid preview output: \(raw)"))
-                }
+        do {
+            let decoded = try JSONDecoder().decode(RenderOutputPayload.self, from: outputData)
+            var sceneData: Data?
+            if let rawObj = try? JSONSerialization.jsonObject(with: outputData) as? [String: Any],
+               let sceneObj = rawObj["scene"],
+               JSONSerialization.isValidJSONObject(sceneObj) {
+                sceneData = try? JSONSerialization.data(withJSONObject: sceneObj)
             }
+            return (decoded, sceneData)
+        } catch {
+            let raw = String(data: outputData, encoding: .utf8)?.prefix(300) ?? ""
+            throw PreviewRenderError.renderFailed("Invalid preview output: \(raw)")
         }
     }
-
-    private static let nodeRenderScript = #"""
-    import { execFileSync } from "node:child_process";
-    import fs from "node:fs";
-    import fsp from "node:fs/promises";
-    import os from "node:os";
-    import path from "node:path";
-    import { pathToFileURL } from "node:url";
-
-    // Route engine console logs to stderr so stdout stays pure JSON
-    console.log = (...args) => console.error(...args);
-    console.time = () => {};
-    console.timeEnd = () => {};
-
-    let rawInput = "";
-    for await (const chunk of process.stdin) {
-      rawInput += chunk;
-    }
-    const input = JSON.parse(rawInput);
-    const engineRoot = input.engineRoot;
-    const projectRoot = input.projectRoot;
-    const entryPath = input.entryPath || "main.ctex";
-    const activePath = input.activePath || entryPath;
-    const activeText = input.activeText ?? "";
-
-    const loadModule = (rel) => import(pathToFileURL(path.join(engineRoot, rel)).href);
-
-    function parseSvgImageAsset(svgText) {
-      const svgMatch = String(svgText).match(/<svg\b([^>]*)>/iu);
-      if (!svgMatch) throw new Error("Not a valid SVG file.");
-      const attrs = svgMatch[1];
-      let viewBox = null;
-      const vbMatch = attrs.match(/\bviewBox\s*=\s*["']([^"']+)["']/iu);
-      if (vbMatch) {
-        const nums = vbMatch[1].trim().split(/[\s,]+/u).map(Number);
-        if (nums.length === 4 && nums.every(Number.isFinite) && nums[2] > 0 && nums[3] > 0) {
-          viewBox = nums;
-        }
-      }
-      if (!viewBox) {
-        const w = Number(attrs.match(/\bwidth\s*=\s*["']\s*([0-9.]+)/iu)?.[1] ?? 0);
-        const h = Number(attrs.match(/\bheight\s*=\s*["']\s*([0-9.]+)/iu)?.[1] ?? 0);
-        if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) {
-          viewBox = [0, 0, w, h];
-        }
-      }
-      if (!viewBox) throw new Error("SVG is missing a valid viewBox or width/height.");
-      const start = svgMatch.index + svgMatch[0].length;
-      const end = svgText.lastIndexOf("</svg>");
-      const markup = end > start ? svgText.slice(start, end) : svgText;
-      return { viewBox, markup };
-    }
-
-    try {
-      const { prepareProjectPreview } = await loadModule("web/js/project/preview.js");
-      const { resolveDocumentImages } = await loadModule("web/js/project/images.js");
-      const { parseTextCommandDocument } = await loadModule("engine/language/parser.js");
-      const { createLayoutContext } = await loadModule("engine/layout/context.js");
-      const { resolveLayoutContext } = await loadModule("engine/layout/runtime.js");
-      const { layoutDocument } = await loadModule("engine/layout/layout.js");
-      const { buildScene } = await loadModule("engine/scene/build.js");
-      const { scenePageSvg } = await loadModule("engine/scene/svg.js");
-      const { collectSceneInspectorItems } = await loadModule("engine/scene/inspector.js");
-
-      const loadFile = async (relPath) => {
-        const normalized = String(relPath).replaceAll("\\", "/");
-        if (normalized === activePath) return activeText;
-        if (!projectRoot) throw new Error(`Included file "${normalized}" could not be loaded without a project folder.`);
-        return await fsp.readFile(path.join(projectRoot, normalized), "utf8");
-      };
-
-      const prepared = await prepareProjectPreview({
-        entryPath: projectRoot ? entryPath : null,
-        sourcePath: activePath,
-        sourceText: activeText,
-        loadFile,
-      });
-
-      const documentModel = parseTextCommandDocument(
-        prepared.sourceText ?? activeText,
-        prepared.inheritedSetup ?? null,
-        {
-          sourceMap: prepared.sourceMap,
-        }
-      );
-
-      await resolveDocumentImages(documentModel, {
-        sourcePath: prepared.previewPath ?? activePath,
-        loadImage: async (relPath) => {
-          const svgText = await loadFile(relPath);
-          return { path: relPath, ...parseSvgImageAsset(svgText) };
-        },
-      });
-
-      const { context, mode, borderFromReserveRows } = resolveLayoutContext(
-        documentModel,
-        null,
-        "folio",
-        createLayoutContext()
-      );
-
-      const layoutModel = layoutDocument(documentModel, mode, {
-        context,
-        previewFile: prepared.previewFile ?? null,
-        borderFromReserveRows,
-      });
-
-      const scene = buildScene(layoutModel, {
-        plainText: true,
-        borderMode: true,
-        debug: false,
-        borderFromReserveRows,
-        displayOptions: {},
-        geometry: documentModel.geometry ?? null,
-      });
-
-      // Check if native render-worker + Python helper are available for vector outline SVG export
-      const workerBin = path.join(engineRoot, "server/native/build/render-worker");
-      const helperPy = path.join(engineRoot, ".venv/bin/python");
-      const helperScript = path.join(engineRoot, "scripts/cli_export_helper.py");
-      const canUseNative = fs.existsSync(workerBin) && fs.existsSync(helperScript);
-
-      if (canUseNative) {
-        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctex-preview-"));
-        try {
-          const pagesSpec = scene.pages.map((_, idx) => ({
-            pageIndex: idx,
-            output: path.join(tmpDir, `page-${idx}.svg`),
-          }));
-          const pythonBin = fs.existsSync(helperPy) ? helperPy : "python3";
-          execFileSync(pythonBin, [helperScript], {
-            cwd: engineRoot,
-            input: JSON.stringify({
-              op: "export_svg",
-              scene,
-              projectRoot,
-              pages: pagesSpec,
-              background: "#ffffff",
-            }),
-            encoding: "utf8",
-            maxBuffer: 128 * 1024 * 1024,
-          });
-          const pages = scene.pages.map((p, idx) => ({
-            index: idx,
-            width: p.width,
-            height: p.height,
-            svg: fs.readFileSync(pagesSpec[idx].output, "utf8"),
-          }));
-          process.stdout.write(JSON.stringify({ pages, fonts: [], inspectorItems: [] }));
-          process.exit(0);
-        } finally {
-          fs.rmSync(tmpDir, { recursive: true, force: true });
-        }
-      }
-
-      // Fast pure-Node browserText SVG mode (uses native macOS fonts in WKWebView)
-      const fontDefs = scene.fontDefinitions ?? {};
-      const fonts = [];
-      for (const [alias, def] of Object.entries(fontDefs)) {
-        if (def?.installed) {
-          fonts.push({
-            alias,
-            browserFamily: `ctex-font-${alias}`,
-            installed: def.installed,
-          });
-        }
-      }
-      const utf8Encoder = new TextEncoder();
-      const resolveTextNode = (n) => {
-        if (fontDefs[n.font]?.installed) {
-          n.browserFamily = `ctex-font-${n.font}`;
-        }
-        if (n.scaleX == null) n.scaleX = 1;
-        if (n.correction == null) n.correction = 0;
-        const subMap = fontDefs[n.font]?.substitutions;
-        if (subMap && !n.substitutions?.length && typeof n.text === "string") {
-          const subs = [];
-          let byteOffset = 0;
-          for (const ch of n.text) {
-            const target = Object.hasOwn(subMap, ch) ? subMap[ch] : null;
-            if (target) {
-              const fromCp = ch.codePointAt(0);
-              const toCp = target.codePointAt(0);
-              if (fromCp != null && toCp != null && fromCp !== toCp) {
-                subs.push({ cluster: byteOffset, from: fromCp, to: toCp });
-              }
-            }
-            byteOffset += utf8Encoder.encode(ch).length;
-          }
-          if (subs.length) n.substitutions = subs;
-        }
-        if (!Array.isArray(n.baseline)) {
-          const size = Number.isFinite(n.size) ? n.size : 16;
-          const sx = Number.isFinite(n.scaleX) ? n.scaleX : 1;
-          const nx = Number.isFinite(n.x) ? n.x : 0;
-          const ny = Number.isFinite(n.y) ? n.y : 0;
-          if (n.placement === "baseline" || n.direction === "ttb") {
-            n.baseline = [nx, ny];
-          } else if (n.placement === "trailing") {
-            n.baseline = [nx - size * sx, ny];
-          } else {
-            const chars = Array.from(String(n.text ?? "")).length || 1;
-            const midRatio = n.baselineMode === "bounds-center" ? (n.boundsMidRatio ?? 0.35) : 0.35;
-            n.baseline = [nx - (chars * size * sx) / 2 + n.correction, ny + midRatio * size];
-          }
-        }
-      };
-
-      const assignFamilies = (nodes) => {
-        for (const n of nodes ?? []) {
-          if (n.markAnchor && Array.isArray(n.children)) {
-            const anchor = n.markAnchor;
-            const bottom = Number(anchor.bottom) || 0;
-            const hasCenter = anchor.centerX != null;
-            let right = hasCenter ? Number(anchor.centerX) : Number(anchor.right ?? 0);
-            const gap = Number(anchor.gap ?? 0);
-            for (let i = 0; i < n.children.length; i++) {
-              const child = n.children[i];
-              if (child.type === "svg") {
-                const w = Number(child.width) || 0;
-                const h = Number(child.height) || 0;
-                child.x = (hasCenter && i === 0) ? (right - w * 0.5) : (right - w);
-                child.y = bottom - h;
-                right = child.x;
-              } else if (child.type === "text") {
-                const size = Number.isFinite(child.size) ? child.size : 16;
-                const sx = Number.isFinite(child.scaleX) ? child.scaleX : 1;
-                const w = size * sx;
-                const left = (hasCenter && i === 0) ? (right - w * 0.5) : (right - w);
-                child.x = left;
-                child.y = bottom;
-                child.baseline = [left, bottom];
-                resolveTextNode(child);
-                right = left;
-              }
-              right -= gap;
-            }
-          } else if (n.children?.length) {
-            assignFamilies(n.children);
-          }
-          if (n.type === "text") {
-            resolveTextNode(n);
-          }
-        }
-      };
-      for (const p of scene.pages) {
-        assignFamilies(p.children);
-      }
-
-      const pages = scene.pages.map((page, idx) => ({
-        index: idx,
-        width: page.width,
-        height: page.height,
-        svg: scenePageSvg(page, new Map(), `page-${idx}`, null, { browserText: true }),
-      }));
-      const inspectorItems = collectSceneInspectorItems(scene);
-
-      process.stdout.write(JSON.stringify({ pages, fonts, inspectorItems }));
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      process.stdout.write(JSON.stringify({ pages: [], fonts: [], inspectorItems: [], error: msg }));
-    }
-    """#
 }

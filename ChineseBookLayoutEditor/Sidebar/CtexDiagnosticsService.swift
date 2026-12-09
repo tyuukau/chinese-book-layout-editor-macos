@@ -26,8 +26,7 @@ struct ProblemGroup: Identifiable, Hashable, Sendable {
 
 enum CtexDiagnosticsService {
     private struct EngineInputPayload: Encodable {
-        let engineRoot: String
-        let projectRoot: String?
+        let hasProjectRoot: Bool
         let entryPath: String
         let activePath: String
         let activeText: String
@@ -99,7 +98,7 @@ enum CtexDiagnosticsService {
         return deduplicate(results)
     }
 
-    /// Runs the full `chinese-book-layout-editor` Node.js parser/include/layout engine
+    /// Runs the full in-process JavaScriptCore parser/include/layout engine
     /// combined with setup-only missing-installed-font warnings.
     static func diagnose(
         text: String,
@@ -114,15 +113,6 @@ enum CtexDiagnosticsService {
             projectRootURL: projectRootURL
         )
 
-        let resolvedNode = nodeExecutablePath ?? resolveNodeExecutablePath()
-        let resolvedEngine = engineRootURL ?? resolveEngineRootURL()
-
-        guard let nodePath = resolvedNode,
-              FileManager.default.isExecutableFile(atPath: nodePath),
-              let engineRoot = resolvedEngine else {
-            return quickDiagnose(text: text, fileURL: fileURL, projectRootURL: projectRootURL)
-        }
-
         let relActive = relativePath(for: fileURL, root: projectRootURL) ?? "main.ctex"
         let entryPath: String = {
             if let root = projectRootURL,
@@ -133,14 +123,13 @@ enum CtexDiagnosticsService {
         }()
 
         let payload = EngineInputPayload(
-            engineRoot: engineRoot.path,
-            projectRoot: projectRootURL?.standardizedFileURL.path,
+            hasProjectRoot: projectRootURL != nil,
             entryPath: entryPath,
             activePath: relActive,
             activeText: text
         )
 
-        let engineProblems = await runNodeDiagnostics(nodePath: nodePath, payload: payload)
+        let engineProblems = await runJSDiagnostics(payload: payload, projectRootURL: projectRootURL)
         guard let engineProblems else {
             return quickDiagnose(text: text, fileURL: fileURL, projectRootURL: projectRootURL)
         }
@@ -148,19 +137,7 @@ enum CtexDiagnosticsService {
         return deduplicate(engineProblems + fontSetupWarnings)
     }
 
-    // MARK: - Node.js Engine Bridge
-
-    private static func resolveNodeExecutablePath() -> String? {
-        let configured = UserDefaults.standard.string(forKey: "settings.engine.nodePath")
-        let candidates = [
-            configured,
-            "/opt/homebrew/bin/node",
-            "/usr/local/bin/node",
-            "/usr/bin/node"
-        ].compactMap { $0 }
-
-        return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
-    }
+    // MARK: - Engine Resource & JavaScriptCore Bridge
 
     static func resolveEngineRootURL() -> URL? {
         var candidates: [URL] = []
@@ -195,221 +172,35 @@ enum CtexDiagnosticsService {
         return nil
     }
 
-    private static func runNodeDiagnostics(
-        nodePath: String,
-        payload: EngineInputPayload
+    private static func runJSDiagnostics(
+        payload: EngineInputPayload,
+        projectRootURL: URL?
     ) async -> [CtexProblem]? {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                guard let inputData = try? JSONEncoder().encode(payload) else {
-                    continuation.resume(returning: nil)
-                    return
-                }
+        guard let inputData = try? JSONEncoder().encode(payload),
+              let payloadJSON = String(data: inputData, encoding: .utf8) else {
+            return nil
+        }
 
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: nodePath)
-                process.arguments = ["--input-type=module", "-e", nodeDiagnosticScript]
+        guard let outputData = try? await WoodblockJSEngine.shared.diagnose(
+            payloadJSON: payloadJSON,
+            projectRoot: projectRootURL
+        ),
+              let decoded = try? JSONDecoder().decode(EngineOutputPayload.self, from: outputData) else {
+            return nil
+        }
 
-                let stdinPipe = Pipe()
-                let stdoutPipe = Pipe()
-                let stderrPipe = Pipe()
-                process.standardInput = stdinPipe
-                process.standardOutput = stdoutPipe
-                process.standardError = stderrPipe
-
-                do {
-                    try process.run()
-                } catch {
-                    continuation.resume(returning: nil)
-                    return
-                }
-
-                stdinPipe.fileHandleForWriting.write(inputData)
-                try? stdinPipe.fileHandleForWriting.close()
-
-                let outputData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-                process.waitUntilExit()
-
-                guard process.terminationStatus == 0,
-                      let decoded = try? JSONDecoder().decode(EngineOutputPayload.self, from: outputData) else {
-                    continuation.resume(returning: nil)
-                    return
-                }
-
-                let mapped = decoded.problems.enumerated().map { idx, raw in
-                    CtexProblem(
-                        id: "\(raw.level)|\(raw.source ?? "")|\(raw.file ?? "")|\(raw.line ?? 0)|\(idx)|\(raw.message)",
-                        severity: raw.level == "warning" ? .warning : .error,
-                        source: raw.source,
-                        file: raw.file,
-                        lineNumber: raw.line,
-                        column: nil,
-                        message: raw.message
-                    )
-                }
-                continuation.resume(returning: mapped)
-            }
+        return decoded.problems.enumerated().map { idx, raw in
+            CtexProblem(
+                id: "\(raw.level)|\(raw.source ?? "")|\(raw.file ?? "")|\(raw.line ?? 0)|\(idx)|\(raw.message)",
+                severity: raw.level == "warning" ? .warning : .error,
+                source: raw.source,
+                file: raw.file,
+                lineNumber: raw.line,
+                column: nil,
+                message: raw.message
+            )
         }
     }
-
-    private static let nodeDiagnosticScript = #"""
-    import fs from "node:fs/promises";
-    import path from "node:path";
-    import { pathToFileURL } from "node:url";
-
-    let rawInput = "";
-    for await (const chunk of process.stdin) {
-      rawInput += chunk;
-    }
-    const input = JSON.parse(rawInput);
-    const engineRoot = input.engineRoot;
-    const projectRoot = input.projectRoot;
-    const entryPath = input.entryPath || "main.ctex";
-    const activePath = input.activePath || entryPath;
-    const activeText = input.activeText ?? "";
-
-    const loadModule = (rel) => import(pathToFileURL(path.join(engineRoot, rel)).href);
-
-    const { resolveProjectIncludes } = await loadModule("web/js/project/includes.js");
-    const { resolveDocumentImages } = await loadModule("web/js/project/images.js");
-    const { parseTextCommandDocument } = await loadModule("engine/language/parser.js");
-    const { createLayoutContext, setFrameMetrics } = await loadModule("engine/layout/context.js");
-    const { layoutDocument } = await loadModule("engine/layout/layout.js");
-
-    function parseSvgImageAsset(svgText) {
-      const svgMatch = String(svgText).match(/<svg\b([^>]*)>/iu);
-      if (!svgMatch) throw new Error("Not a valid SVG file.");
-      const attrs = svgMatch[1];
-      const vbMatch = attrs.match(/\bviewBox\s*=\s*["']([^"']+)["']/iu);
-      if (vbMatch) {
-        const nums = vbMatch[1].trim().split(/[\s,]+/u).map(Number);
-        if (nums.length === 4 && nums.every(Number.isFinite) && nums[2] > 0 && nums[3] > 0) {
-          return { viewBox: nums, markup: svgText };
-        }
-      }
-      const wMatch = attrs.match(/\bwidth\s*=\s*["']\s*([0-9.]+)/iu);
-      const hMatch = attrs.match(/\bheight\s*=\s*["']\s*([0-9.]+)/iu);
-      if (wMatch && hMatch) {
-        const w = Number(wMatch[1]);
-        const h = Number(hMatch[1]);
-        if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) {
-          return { viewBox: [0, 0, w, h], markup: svgText };
-        }
-      }
-      throw new Error("SVG is missing a valid viewBox or width/height.");
-    }
-
-    function inferErrorSource(error) {
-      if (error?.name === "IncludeResolutionError") return "include";
-      if (error?.name === "SyntaxError") return "parser";
-      if (error?.name === "LayoutError") return "layout";
-      return "render";
-    }
-
-    function resolveLocation(origin, lineNumber, sourceMap, fallbackFile) {
-      if (origin?.file && Number.isInteger(origin.line) && origin.line > 0) {
-        return { file: origin.file, line: origin.line };
-      }
-      if (Number.isInteger(lineNumber) && lineNumber > 0) {
-        const mapped = sourceMap?.[lineNumber - 1];
-        if (mapped?.file && Number.isInteger(mapped.line) && mapped.line > 0) {
-          return { file: mapped.file, line: mapped.line };
-        }
-        return { file: fallbackFile, line: lineNumber };
-      }
-      return { file: fallbackFile, line: null };
-    }
-
-    function parseIncludeLocation(message, fallbackFile) {
-      const m = String(message).match(/^([^:\n]+\.ctex):(\d+):\s*(.*)$/u);
-      if (m) {
-        return { file: m[1], line: Number.parseInt(m[2], 10), message: m[3] };
-      }
-      return { file: fallbackFile, line: null, message: String(message) };
-    }
-
-    const problems = [];
-    let sourceMap = null;
-
-    try {
-      const loadFile = async (relPath) => {
-        const normalized = String(relPath).replaceAll("\\", "/");
-        if (normalized === activePath) {
-          return activeText;
-        }
-        if (!projectRoot) {
-          throw new Error(`Included file "${normalized}" could not be loaded without a project folder.`);
-        }
-        const fullPath = path.join(projectRoot, normalized);
-        try {
-          return await fs.readFile(fullPath, "utf8");
-        } catch {
-          throw new Error(`Included file "${normalized}" was not found.`);
-        }
-      };
-
-      const entrySource = entryPath === activePath ? activeText : await loadFile(entryPath);
-      const expanded = await resolveProjectIncludes({
-        entryPath,
-        sourceText: entrySource,
-        loadFile,
-      });
-      sourceMap = expanded.sourceMap ?? null;
-
-      const context = createLayoutContext();
-      const documentModel = parseTextCommandDocument(expanded.sourceText ?? entrySource, null, {
-        sourceMap,
-        reserveRows: context.grid.reserveRows,
-      });
-
-      await resolveDocumentImages(documentModel, {
-        sourcePath: entryPath,
-        loadImage: async (relPath) => {
-          const svgText = await loadFile(relPath);
-          return parseSvgImageAsset(svgText);
-        },
-      });
-
-      setFrameMetrics(context, documentModel.geometry?.frame ?? {});
-      const pageMode = documentModel.banxinSetup ? "folio" : (documentModel.layoutSetup?.format ?? "page");
-      const layoutModel = layoutDocument(documentModel, pageMode, { context });
-
-      for (const w of layoutModel?.warnings ?? []) {
-        const loc = resolveLocation(w?.origin ?? null, w?.lineNumber ?? w?.line ?? null, sourceMap, entryPath);
-        problems.push({
-          level: w?.level === "error" ? "error" : "warning",
-          source: w?.source ?? "layout",
-          file: loc.file,
-          line: loc.line,
-          message: String(w?.message ?? w),
-        });
-      }
-    } catch (error) {
-      const source = inferErrorSource(error);
-      const rawMessage = error instanceof Error ? error.message : String(error);
-      const parsedPrefix = parseIncludeLocation(rawMessage, entryPath);
-      if (parsedPrefix.line !== null) {
-        problems.push({
-          level: "error",
-          source: source === "render" && rawMessage.includes("Image ") ? "image" : source,
-          file: parsedPrefix.file,
-          line: parsedPrefix.line,
-          message: parsedPrefix.message,
-        });
-      } else {
-        const loc = resolveLocation(error?.origin ?? null, error?.lineNumber ?? null, sourceMap, entryPath);
-        problems.push({
-          level: "error",
-          source,
-          file: loc.file,
-          line: loc.line,
-          message: rawMessage,
-        });
-      }
-    }
-
-    process.stdout.write(JSON.stringify({ problems }));
-    """#
 
     // MARK: - Native Setup & Fallback Checks
 
