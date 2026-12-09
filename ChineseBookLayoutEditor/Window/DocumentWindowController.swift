@@ -18,6 +18,33 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         static let togglePreview = NSToolbarItem.Identifier("togglePreview")
     }
 
+    private static let toolbarSymbolNames: [NSToolbarItem.Identifier: String] = [
+        ToolbarItemID.toggleSidebar: "sidebar.left",
+        ToolbarItemID.saveDocument: "square.and.arrow.down",
+        ToolbarItemID.findInDocument: "magnifyingglass",
+        ToolbarItemID.undoEdit: "arrow.uturn.backward",
+        ToolbarItemID.redoEdit: "arrow.uturn.forward",
+        ToolbarItemID.renderPreview: "play.fill",
+        ToolbarItemID.exportPDF: "arrow.down.doc",
+        ToolbarItemID.togglePreview: "rectangle.split.2x1",
+    ]
+
+    private static let compactSymbolConfig = NSImage.SymbolConfiguration(scale: .small)
+
+    private static func toolbarImage(
+        symbolName: String,
+        accessibilityDescription: String,
+        style: WindowToolbarStyle
+    ) -> NSImage? {
+        let base = NSImage(systemSymbolName: symbolName, accessibilityDescription: accessibilityDescription)
+        switch style {
+        case .unified:
+            return base
+        case .unifiedCompact:
+            return base?.withSymbolConfiguration(compactSymbolConfig)
+        }
+    }
+
     init(document: CtexDocument) {
         self.ctexDocument = document
         self.splitViewController = MainSplitViewController(document: document)
@@ -31,7 +58,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         window.minSize = NSSize(width: 780, height: 480)
         window.title = document.displayName
         window.titlebarAppearsTransparent = true
-        window.toolbarStyle = .unified
+        window.toolbarStyle = AppSettings.shared.windowToolbarStyle.nsToolbarStyle
         window.center()
 
         super.init(window: window)
@@ -48,6 +75,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
 
         updateWindowTitle()
         observeProjectRoot()
+        observeToolbarStyle()
     }
 
     @available(*, unavailable)
@@ -57,6 +85,9 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
 
     override func windowTitle(forDocumentDisplayName displayName: String) -> String {
         if let projectName = ctexDocument.state.projectRootURL?.lastPathComponent, !projectName.isEmpty {
+            if AppSettings.shared.windowToolbarStyle == .unifiedCompact {
+                return "\(projectName) — \(displayName)"
+            }
             return projectName
         }
         return displayName
@@ -64,7 +95,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
 
     private func updateWindowTitle() {
         synchronizeWindowTitleWithDocumentName()
-        if ctexDocument.state.projectRootURL != nil {
+        if ctexDocument.state.projectRootURL != nil && AppSettings.shared.windowToolbarStyle != .unifiedCompact {
             window?.subtitle = ctexDocument.displayName
         } else {
             window?.subtitle = ""
@@ -80,6 +111,41 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
                 self?.updateWindowTitle()
                 self?.observeProjectRoot()
             }
+        }
+    }
+
+    private func observeToolbarStyle() {
+        withObservationTracking {
+            _ = AppSettings.shared.windowToolbarStyle
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.applyToolbarStyle()
+                self.observeToolbarStyle()
+            }
+        }
+    }
+
+    private func applyToolbarStyle() {
+        let targetStyle = AppSettings.shared.windowToolbarStyle.nsToolbarStyle
+        if let window, window.toolbarStyle != targetStyle {
+            window.toolbarStyle = targetStyle
+            window.contentView?.needsLayout = true
+            window.contentView?.layoutSubtreeIfNeeded()
+        }
+        updateToolbarItemImages()
+        updateWindowTitle()
+    }
+
+    private func updateToolbarItemImages() {
+        let style = AppSettings.shared.windowToolbarStyle
+        for item in window?.toolbar?.items ?? [] {
+            guard let symbolName = Self.toolbarSymbolNames[item.itemIdentifier] else { continue }
+            item.image = Self.toolbarImage(
+                symbolName: symbolName,
+                accessibilityDescription: item.paletteLabel,
+                style: style
+            )
         }
     }
 
@@ -317,7 +383,11 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         item.label = label
         item.paletteLabel = paletteLabel
         item.toolTip = toolTip
-        item.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: paletteLabel)
+        item.image = Self.toolbarImage(
+            symbolName: symbolName,
+            accessibilityDescription: paletteLabel,
+            style: AppSettings.shared.windowToolbarStyle
+        )
         item.target = self
         item.action = action
         return item

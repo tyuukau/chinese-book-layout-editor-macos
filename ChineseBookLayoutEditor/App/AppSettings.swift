@@ -24,6 +24,25 @@ enum AppearanceMode: String, CaseIterable, Sendable {
     }
 }
 
+enum WindowToolbarStyle: String, CaseIterable, Sendable {
+    case unified
+    case unifiedCompact
+
+    var label: String {
+        switch self {
+        case .unified: "Unified"
+        case .unifiedCompact: "Compact"
+        }
+    }
+
+    var nsToolbarStyle: NSWindow.ToolbarStyle {
+        switch self {
+        case .unified: .unified
+        case .unifiedCompact: .unifiedCompact
+        }
+    }
+}
+
 @Observable
 @MainActor
 final class AppSettings {
@@ -44,6 +63,7 @@ final class AppSettings {
         static let showsLineNumbers = "settings.editor.showsLineNumbers"
         static let highlightsCurrentLine = "settings.editor.highlightsCurrentLine"
         static let appearanceMode = "settings.appearance.mode"
+        static let windowToolbarStyle = "settings.appearance.toolbarStyle"
         static let themeName = "settings.appearance.themeName"
         static let pinsThemeAppearance = "settings.appearance.pinsThemeAppearance"
         static let autoRenderPreview = "settings.preview.autoRender"
@@ -106,6 +126,10 @@ final class AppSettings {
             UserDefaults.standard.set(appearanceMode.rawValue, forKey: Keys.appearanceMode)
             NSApp?.appearance = appearanceMode.nsAppearance
         }
+    }
+
+    var windowToolbarStyle: WindowToolbarStyle {
+        didSet { UserDefaults.standard.set(windowToolbarStyle.rawValue, forKey: Keys.windowToolbarStyle) }
     }
 
     var themeName: String {
@@ -247,6 +271,7 @@ final class AppSettings {
             Keys.showsLineNumbers: true,
             Keys.highlightsCurrentLine: true,
             Keys.appearanceMode: AppearanceMode.system.rawValue,
+            Keys.windowToolbarStyle: WindowToolbarStyle.unified.rawValue,
             Keys.themeName: "Classic",
             Keys.pinsThemeAppearance: false,
             Keys.autoRenderPreview: true,
@@ -269,6 +294,7 @@ final class AppSettings {
         self.showsLineNumbers = defaults.bool(forKey: Keys.showsLineNumbers)
         self.highlightsCurrentLine = defaults.bool(forKey: Keys.highlightsCurrentLine)
         self.appearanceMode = AppearanceMode(rawValue: defaults.string(forKey: Keys.appearanceMode) ?? "") ?? .system
+        self.windowToolbarStyle = WindowToolbarStyle(rawValue: defaults.string(forKey: Keys.windowToolbarStyle) ?? "") ?? .unified
         self.themeName = defaults.string(forKey: Keys.themeName) ?? "Classic"
         self.pinsThemeAppearance = defaults.bool(forKey: Keys.pinsThemeAppearance)
         self.autoRenderPreview = defaults.bool(forKey: Keys.autoRenderPreview)

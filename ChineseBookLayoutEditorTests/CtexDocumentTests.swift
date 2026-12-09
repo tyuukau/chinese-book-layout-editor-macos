@@ -56,13 +56,20 @@ final class CtexDocumentTests: XCTestCase {
     }
 
     func testWindowTitleShowsProjectFolder() {
+        let previousStyle = AppSettings.shared.windowToolbarStyle
+        defer { AppSettings.shared.windowToolbarStyle = previousStyle }
+
         let document = CtexDocument()
         let windowController = DocumentWindowController(document: document)
         let projectURL = URL(fileURLWithPath: "/tmp/the_way_of_archery", isDirectory: true)
 
         document.state.setProjectRoot(projectURL)
 
+        AppSettings.shared.windowToolbarStyle = .unified
         XCTAssertEqual(windowController.windowTitle(forDocumentDisplayName: "main.ctex"), "the_way_of_archery")
+
+        AppSettings.shared.windowToolbarStyle = .unifiedCompact
+        XCTAssertEqual(windowController.windowTitle(forDocumentDisplayName: "main.ctex"), "the_way_of_archery — main.ctex")
     }
 
     func testProblemDetectionForUnmatchedBraces() {
@@ -577,7 +584,7 @@ final class CtexDocumentTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(settingsWindow.contentMinSize.width, AppearanceSettingsView.minimumWidth)
 
         let tabVC = try XCTUnwrap(settingsWindow.contentViewController as? NSTabViewController)
-        XCTAssertEqual(tabVC.tabViewItems.map(\.label), ["General", "Editor", "Appearance", "Preview"])
+        XCTAssertEqual(tabVC.tabViewItems.map(\.label), ["General", "Appearance", "Editor", "Preview"])
         for item in tabVC.tabViewItems {
             let paneView = try XCTUnwrap(item.viewController?.view)
             paneView.layoutSubtreeIfNeeded()
@@ -1142,5 +1149,39 @@ final class CtexDocumentTests: XCTestCase {
             let missing = NativeFontCatalog.shared.missingCharacters(in: sample, postscriptName: first.postscriptName)
             XCTAssertTrue(missing.contains("\u{F0000}"))
         }
+    }
+
+    @MainActor
+    func testWindowToolbarStyleSettingAndSettingsTabOrder() async throws {
+        XCTAssertEqual(WindowToolbarStyle.unified.nsToolbarStyle, .unified)
+        XCTAssertEqual(WindowToolbarStyle.unifiedCompact.nsToolbarStyle, .unifiedCompact)
+
+        let settings = AppSettings.shared
+        let previous = settings.windowToolbarStyle
+        defer { settings.windowToolbarStyle = previous }
+
+        settings.windowToolbarStyle = .unified
+        let doc = CtexDocument()
+        doc.state.setProjectRoot(URL(fileURLWithPath: "/tmp/the_way_of_archery", isDirectory: true))
+        let windowController = DocumentWindowController(document: doc)
+        XCTAssertEqual(windowController.window?.toolbarStyle, .unified)
+        XCTAssertEqual(windowController.windowTitle(forDocumentDisplayName: "main.ctex"), "the_way_of_archery")
+        let saveItem = try XCTUnwrap(windowController.window?.toolbar?.items.first(where: { $0.itemIdentifier.rawValue == "saveDocument" }))
+        let unifiedImageSize = try XCTUnwrap(saveItem.image?.size)
+
+        settings.windowToolbarStyle = .unifiedCompact
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(windowController.window?.toolbarStyle, .unifiedCompact)
+        XCTAssertEqual(windowController.windowTitle(forDocumentDisplayName: "main.ctex"), "the_way_of_archery — main.ctex")
+        XCTAssertEqual(windowController.window?.subtitle, "")
+        let compactImageSize = try XCTUnwrap(saveItem.image?.size)
+        XCTAssertLessThan(compactImageSize.height, unifiedImageSize.height)
+        XCTAssertEqual(
+            UserDefaults.standard.string(forKey: "settings.appearance.toolbarStyle"),
+            WindowToolbarStyle.unifiedCompact.rawValue
+        )
+
+        let tabController = try XCTUnwrap(SettingsWindowController.shared.contentViewController as? NSTabViewController)
+        XCTAssertEqual(tabController.tabViewItems.map(\.label), ["General", "Appearance", "Editor", "Preview"])
     }
 }

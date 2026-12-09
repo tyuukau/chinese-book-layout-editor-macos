@@ -106,6 +106,18 @@ struct AppearanceSettingsView: View {
                     .pickerStyle(.radioGroup)
                     .horizontalRadioGroupLayout()
                 }
+
+                GridRow {
+                    Text("Toolbar:")
+                    Picker("Toolbar", selection: $settings.windowToolbarStyle) {
+                        ForEach(WindowToolbarStyle.allCases, id: \.self) { style in
+                            Text(style.label).tag(style)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.radioGroup)
+                    .horizontalRadioGroupLayout()
+                }
             }
 
             ThemeView(settings: settings)
