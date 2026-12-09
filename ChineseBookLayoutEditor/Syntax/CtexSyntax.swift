@@ -50,10 +50,10 @@ enum CtexSyntax {
             pattern: #"\b(?:true|false)\b|(?<=\d)(?:pt|mm|cm|px)\b"#
         ),
 
-        // Numeric literals
+        // Numeric literals (including values immediately followed by length units like 3.5pt)
         SyntaxHighlightRule(
             type: .numbers,
-            pattern: #"\b\d+(?:\.\d+)?\b"#
+            pattern: #"\b\d+(?:\.\d+)?(?=(?:pt|mm|cm|px)\b|\b)"#
         ),
     ]
 

@@ -208,4 +208,20 @@ final class CtexCompletionHoverTests: XCTestCase {
         textView.undoManager?.undo()
         XCTAssertEqual(textView.string, "\\se")
     }
+
+    func testSyntaxHighlightingParsesNumberBeforeLengthUnit() {
+        let source = "width:3.5pt; height:10mm; id:ch1;"
+        let tokens = CtexSyntax.parser.parseHighlights(in: source)
+        let nsSource = source as NSString
+
+        let numberTokens = tokens
+            .filter { $0.type == .numbers }
+            .map { nsSource.substring(with: $0.range) }
+        let valueTokens = tokens
+            .filter { $0.type == .values }
+            .map { nsSource.substring(with: $0.range) }
+
+        XCTAssertEqual(numberTokens, ["3.5", "10"])
+        XCTAssertEqual(valueTokens, ["pt", "mm"])
+    }
 }
