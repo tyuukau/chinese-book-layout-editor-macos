@@ -504,7 +504,7 @@ final class CtexDocumentTests: XCTestCase {
 
         let splitVC = try XCTUnwrap(window.contentViewController as? MainSplitViewController)
         let editorSplitVC = splitVC.textEditorViewController
-        XCTAssertEqual(editorSplitVC.splitViewItems.count, 3)
+        XCTAssertEqual(editorSplitVC.splitViewItems.count, 2)
 
         let textView = editorSplitVC.textView
         let scrollView = try XCTUnwrap(editorSplitVC.editorTextViewController.scrollView)
@@ -574,6 +574,7 @@ final class CtexDocumentTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(settingsWindow.contentMinSize.width, AppearanceSettingsView.minimumWidth)
 
         let tabVC = try XCTUnwrap(settingsWindow.contentViewController as? NSTabViewController)
+        XCTAssertEqual(tabVC.tabViewItems.map(\.label), ["General", "Editor", "Appearance", "Preview"])
         for item in tabVC.tabViewItems {
             let paneView = try XCTUnwrap(item.viewController?.view)
             paneView.layoutSubtreeIfNeeded()
@@ -716,5 +717,139 @@ final class CtexDocumentTests: XCTestCase {
         // 4. Configuration-only file previews the full project
         let fontsOutput = try await service.render(ctexSource: fontsText, activeFileURL: fontsURL, projectRoot: tmpDir)
         XCTAssertEqual(fontsOutput.pages.count, 2)
+    }
+
+    func testNodePreviewRenderServicePreviewsSVGAndRasterImages() async throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("ctex-asset-preview-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let service = NodePreviewRenderService()
+
+        // 1. SVG file renders itself directly
+        let svgURL = tmpDir.appendingPathComponent("diagram.svg")
+        let svgContent = """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 240">
+          <circle cx="160" cy="120" r="80" fill="#224466"/>
+        </svg>
+        """
+        let svgOutput = try await service.render(ctexSource: svgContent, activeFileURL: svgURL, projectRoot: tmpDir)
+        XCTAssertEqual(svgOutput.pages.count, 1)
+        XCTAssertEqual(svgOutput.pages[0].width, 320, accuracy: 0.01)
+        XCTAssertEqual(svgOutput.pages[0].height, 240, accuracy: 0.01)
+        XCTAssertTrue(svgOutput.pages[0].svg.contains("<circle"))
+
+        // 2. PNG raster image renders itself as an embedded SVG image sheet
+        let pngURL = tmpDir.appendingPathComponent("sample.png")
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 120,
+            pixelsHigh: 90,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ))
+        let pngData = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        try pngData.write(to: pngURL)
+
+        let pngOutput = try await service.render(ctexSource: "", activeFileURL: pngURL, projectRoot: tmpDir)
+        XCTAssertEqual(pngOutput.pages.count, 1)
+        XCTAssertEqual(pngOutput.pages[0].width, 120, accuracy: 0.01)
+        XCTAssertEqual(pngOutput.pages[0].height, 90, accuracy: 0.01)
+        XCTAssertTrue(pngOutput.pages[0].svg.contains("data:image/png;base64,"))
+    }
+
+    func testNativeFontCatalogAndBoundsServiceWithCoreText() throws {
+        let engineRoot = try XCTUnwrap(CtexDiagnosticsService.resolveEngineRootURL())
+        let defs: [String: FontDefinitionInput] = [
+            "song": FontDefinitionInput(
+                file: nil,
+                installed: "Songti TC",
+                face: nil,
+                opticalCorrection: true,
+                substitutions: ["為": "爲"]
+            )
+        ]
+
+        let (resolved, _) = try NativeFontCatalog.shared.resolve(
+            names: ["ouyang", "song"],
+            definitions: defs,
+            projectRoot: nil,
+            engineRoot: engineRoot
+        )
+        let ouyang = try XCTUnwrap(resolved["ouyang"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: ouyang.path))
+        XCTAssertTrue(ouyang.identity.contains(":"))
+
+        let song = try XCTUnwrap(resolved["song"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: song.path))
+        XCTAssertTrue(song.identity.contains(":"))
+
+        let boundsResponse = try NativeFontBoundsService.shared.computeBounds(
+            queries: [FontBoundsQuery(font: "song", chars: "射學", runs: ["射學"])],
+            fontDefinitions: defs,
+            projectRoot: nil,
+            engineRoot: engineRoot
+        )
+        let songBounds = try XCTUnwrap(boundsResponse.fonts["song"])
+        XCTAssertGreaterThan(songBounds.unitsPerEm, 0)
+        let glyphBounds = try XCTUnwrap(songBounds.glyphs["射"] ?? nil)
+        XCTAssertLessThan(glyphBounds.yMin, glyphBounds.yMax)
+        let runAdvances = try XCTUnwrap(songBounds.runs["射學"])
+        XCTAssertEqual(runAdvances.count, 2)
+        XCTAssertTrue(runAdvances.allSatisfy { $0 > 0 })
+    }
+
+    func testNodePreviewRenderServiceWithCoreTextBoundsSpacing() async throws {
+        let sample = """
+        \\setup[font][main[installed:{Songti TC};];]
+        \\setup[geometry][width:646; height:414;]
+        \\setup[layout][format:.page; grid[cols:8; rows:18;]; text[full[normal[font:.main;];];];]
+        \\setup[titlepage][
+          ratios: 1, 2.5, 1;
+          col[2][valign:.center; font:.main; size:42pt; spacing:.bounds;];
+        ]
+        \\begin{document}
+        \\begin{titlepage}
+        \\col[2]{射學入門}
+        \\end{titlepage}
+        天地玄黃。
+        \\end{document}
+        """
+        let service = NodePreviewRenderService()
+        let output = try await service.render(ctexSource: sample, activeFileURL: nil, projectRoot: nil)
+        XCTAssertGreaterThanOrEqual(output.pages.count, 2)
+        XCTAssertTrue(output.pages[0].svg.contains("<svg"))
+    }
+
+    func testExportPDFWithNativeRenderWorker() async throws {
+        let engineRoot = try XCTUnwrap(CtexDiagnosticsService.resolveEngineRootURL())
+        try XCTSkipUnless(
+            NativeRenderWorkerClient.isAvailable(engineRoot: engineRoot),
+            "render-worker binary not built"
+        )
+
+        let sample = """
+        \\setup[font][main[installed:{Songti TC};];]
+        \\setup[geometry][width:646; height:414;]
+        \\setup[layout][format:.page; grid[cols:8; rows:18;]; text[full[normal[font:.main;];];];]
+        \\begin{document}
+        天地玄黃，宇宙洪荒。
+        \\end{document}
+        """
+        let outputURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("woodblock-test-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: outputURL) }
+
+        let service = NodePreviewRenderService()
+        try await service.exportPDF(ctexSource: sample, activeFileURL: nil, projectRoot: nil, outputURL: outputURL)
+
+        let pdfData = try Data(contentsOf: outputURL)
+        XCTAssertGreaterThan(pdfData.count, 500)
+        XCTAssertEqual(String(data: pdfData.prefix(5), encoding: .ascii), "%PDF-")
     }
 }
