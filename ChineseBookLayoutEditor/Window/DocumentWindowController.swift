@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 @MainActor
 final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSMenuItemValidation {
@@ -29,7 +30,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         )
         window.minSize = NSSize(width: 780, height: 480)
         window.title = document.displayName
-        window.titlebarAppearsTransparent = false
+        window.titlebarAppearsTransparent = true
         window.toolbarStyle = .unified
         window.center()
 
@@ -113,7 +114,44 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
     }
 
     @objc func exportPDF(_ sender: Any?) {
-        // Placeholder hook for CBLE PDF export integration
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.canCreateDirectories = true
+        let defaultBaseName = ctexDocument.state.projectRootURL?.lastPathComponent
+            ?? ctexDocument.fileURL?.deletingPathExtension().lastPathComponent
+            ?? "book"
+        panel.nameFieldStringValue = "\(defaultBaseName).pdf"
+
+        let handleSave: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard response == .OK, let outputURL = panel.url, let self else { return }
+            let source = self.ctexDocument.state.text
+            let activeURL = self.ctexDocument.state.fileURL
+            let projectRoot = self.ctexDocument.state.projectRootURL
+            Task { @MainActor in
+                do {
+                    try await NodePreviewRenderService().exportPDF(
+                        ctexSource: source,
+                        activeFileURL: activeURL,
+                        projectRoot: projectRoot,
+                        outputURL: outputURL
+                    )
+                    NSWorkspace.shared.activateFileViewerSelecting([outputURL])
+                } catch {
+                    let alert = NSAlert(error: error)
+                    if let window = self.window {
+                        _ = await alert.beginSheetModal(for: window)
+                    } else {
+                        alert.runModal()
+                    }
+                }
+            }
+        }
+
+        if let window {
+            panel.beginSheetModal(for: window, completionHandler: handleSave)
+        } else {
+            handleSave(panel.runModal())
+        }
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
