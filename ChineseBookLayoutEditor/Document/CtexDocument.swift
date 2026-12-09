@@ -514,4 +514,64 @@ final class CtexDocument: NSDocument {
         syntaxController.highlightAll()
         updateChangeCount(.changeCleared)
     }
+
+    @MainActor
+    func handleMovedProjectItem(from oldURL: URL, to newURL: URL) {
+        if let activeURL = state.fileURL ?? fileURL,
+           let rewritten = ProjectFileService.rewrittenURL(activeURL, movingFrom: oldURL, to: newURL) {
+            fileURL = rewritten
+            state.fileURL = rewritten
+        }
+        if let assetURL = state.previewAssetURL,
+           let rewrittenAsset = ProjectFileService.rewrittenURL(assetURL, movingFrom: oldURL, to: newURL) {
+            state.previewAssetURL = rewrittenAsset
+        }
+        state.reloadProjectFiles()
+        state.recomputeGlyphInspector()
+        state.scheduleDiagnostics()
+    }
+
+    @MainActor
+    func handleTrashedProjectItem(at trashedURL: URL) {
+        state.reloadProjectFiles()
+
+        if let assetURL = state.previewAssetURL,
+           ProjectFileService.isSameOrDescendant(assetURL, of: trashedURL) {
+            state.previewAssetURL = nil
+        }
+
+        if let activeURL = state.fileURL ?? fileURL,
+           ProjectFileService.isSameOrDescendant(activeURL, of: trashedURL) {
+            fileURL = nil
+            state.fileURL = nil
+            updateChangeCount(.changeCleared)
+
+            if let fallback = firstFallbackCtexURL(in: state.projectFiles) {
+                try? switchToProjectFile(at: fallback)
+            } else {
+                state.updateText("")
+                replaceTextStorageContent(with: "")
+                syntaxController.highlightAll()
+            }
+        }
+
+        state.recomputeGlyphInspector()
+        state.scheduleDiagnostics()
+    }
+
+    @MainActor
+    private func firstFallbackCtexURL(in nodes: [ProjectFileNode]) -> URL? {
+        if let mainFile = nodes.first(where: { !$0.isDirectory && $0.name.lowercased() == "main.ctex" }) {
+            return mainFile.url
+        }
+        for node in nodes {
+            if !node.isDirectory && node.url.pathExtension.lowercased() == "ctex" {
+                return node.url
+            }
+            if let children = node.children, let nested = firstFallbackCtexURL(in: children) {
+                return nested
+            }
+        }
+        return nil
+    }
 }

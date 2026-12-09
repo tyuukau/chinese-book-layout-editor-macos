@@ -22,8 +22,10 @@ struct SidebarView: View {
     let onOpenFile: (URL) -> Void
     let onOpenFileAtLine: (URL, Int) -> Void
     let onJumpToLine: (Int) -> Void
+    var fileActions: ProjectFileActions = ProjectFileActions()
 
     @State private var selectedTab: SidebarTab = .files
+    @State private var selectedNodeURL: URL?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -73,7 +75,7 @@ struct SidebarView: View {
     private var filesAndOutlineSplit: some View {
         VSplitView {
             VStack(spacing: 0) {
-                sectionHeader("FILES")
+                filesSectionHeader
                 filesList
             }
             .frame(minHeight: 120)
@@ -85,6 +87,53 @@ struct SidebarView: View {
             .frame(minHeight: 100)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var targetDirectoryForHeaderCreate: URL? {
+        guard let root = state.projectRootURL else { return nil }
+        if let selected = selectedNodeURL,
+           ProjectFileService.isInsideProject(selected, projectRoot: root) {
+            let isDir = (try? selected.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            return isDir ? selected : selected.deletingLastPathComponent()
+        }
+        if let active = state.fileURL,
+           ProjectFileService.isInsideProject(active, projectRoot: root) {
+            return active.deletingLastPathComponent()
+        }
+        return root
+    }
+
+    private var filesSectionHeader: some View {
+        HStack(spacing: 4) {
+            Text("FILES")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+            Spacer()
+            if let targetDir = targetDirectoryForHeaderCreate {
+                Button {
+                    fileActions.onNewFile(targetDir)
+                } label: {
+                    Image(systemName: "doc.badge.plus")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help("New File")
+
+                Button {
+                    fileActions.onNewFolder(targetDir)
+                } label: {
+                    Image(systemName: "folder.badge.plus")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help("New Folder")
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 6)
+        .padding(.bottom, 0)
     }
 
     private func sectionHeader(_ title: String) -> some View {
@@ -101,18 +150,28 @@ struct SidebarView: View {
 
     @ViewBuilder
     private var filesList: some View {
-        if state.projectFiles.isEmpty {
+        if state.projectRootURL == nil {
             ContentUnavailableView(
                 "No Project Folder",
                 systemImage: "folder.badge.questionmark",
                 description: Text("Open a .ctex project folder (⇧⌘O) or a file inside a project.")
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if state.projectFiles.isEmpty {
+            ContentUnavailableView(
+                "Empty Project Folder",
+                systemImage: "folder",
+                description: Text("Use the New File or New Folder buttons above to add files.")
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ProjectFilesOutlineView(
                 nodes: state.projectFiles,
+                projectRootURL: state.projectRootURL,
                 activeFileURL: state.previewAssetURL ?? state.fileURL,
-                onOpenFile: onOpenFile
+                onOpenFile: onOpenFile,
+                onSelectNode: { selectedNodeURL = $0 },
+                actions: fileActions
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
