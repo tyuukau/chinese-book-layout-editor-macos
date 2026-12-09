@@ -208,6 +208,71 @@ final class CtexDocumentState {
         projectFiles = Self.scanDirectory(at: root)
     }
 
+    func projectSVGFiles() -> [ProjectSVGFile] {
+        guard let root = projectRootURL?.standardizedFileURL else { return [] }
+        let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+        var out: [ProjectSVGFile] = []
+
+        func collect(from nodes: [ProjectFileNode]) {
+            for node in nodes {
+                if node.isDirectory {
+                    collect(from: node.children ?? [])
+                } else if node.url.pathExtension.lowercased() == "svg" {
+                    let stdPath = node.url.standardizedFileURL.path
+                    let relPath = stdPath.hasPrefix(rootPrefix)
+                        ? String(stdPath.dropFirst(rootPrefix.count))
+                        : node.name
+                    out.append(ProjectSVGFile(name: node.name, relativePath: relPath, url: node.url))
+                }
+            }
+        }
+
+        collect(from: projectFiles)
+        return out.sorted {
+            $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending
+        }
+    }
+
+    func projectCtexFileURLs() -> [URL] {
+        guard let root = projectRootURL?.standardizedFileURL else {
+            if let fileURL, fileURL.pathExtension.lowercased() == "ctex" {
+                return [fileURL]
+            }
+            return []
+        }
+        let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+        var entries: [(url: URL, relPath: String)] = []
+
+        func collect(from nodes: [ProjectFileNode]) {
+            for node in nodes {
+                if node.isDirectory {
+                    collect(from: node.children ?? [])
+                } else if node.url.pathExtension.lowercased() == "ctex" {
+                    let stdPath = node.url.standardizedFileURL.path
+                    let relPath = stdPath.hasPrefix(rootPrefix)
+                        ? String(stdPath.dropFirst(rootPrefix.count))
+                        : node.name
+                    entries.append((node.url, relPath))
+                }
+            }
+        }
+
+        collect(from: projectFiles)
+
+        func priority(for relPath: String) -> Int {
+            if relPath.hasSuffix("fonts.ctex") { return 0 }
+            if relPath == "main.ctex" { return 1 }
+            return 2
+        }
+
+        return entries.sorted { lhs, rhs in
+            let lp = priority(for: lhs.relPath)
+            let rp = priority(for: rhs.relPath)
+            if lp != rp { return lp < rp }
+            return lhs.relPath.localizedStandardCompare(rhs.relPath) == .orderedAscending
+        }.map(\.url)
+    }
+
     private func recomputeMetrics() {
         totalCharacterCount = text.count
         cjkCharacterCount = text.unicodeScalars.reduce(into: 0) { count, scalar in

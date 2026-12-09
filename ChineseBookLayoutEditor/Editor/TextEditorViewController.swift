@@ -51,7 +51,15 @@ final class TextEditorViewController: NSSplitViewController {
                 self?.editorTextViewController.wrapSelection(prefix: prefix, suffix: suffix)
             },
             onToggleComment: { [weak self] in self?.editorTextViewController.toggleLineComment() },
-            onOpenFontPicker: { [weak self] in self?.editorTextViewController.openNativeFontPicker() }
+            svgFilesProvider: { [weak self] in
+                self?.document.state.projectSVGFiles() ?? []
+            },
+            configuredFontsProvider: { [weak self] in
+                await self?.editorTextViewController.configuredInstalledFonts() ?? [:]
+            },
+            onSelectFont: { [weak self] font in
+                self?.editorTextViewController.applyFontSetupSelection(font)
+            }
         )
         let toolsBarController = NSHostingController(rootView: toolsBarView)
         toolsBarController.sizingOptions = []

@@ -7,6 +7,8 @@ private enum EditorPopoverKind: Hashable {
     case scopes
     case annotation
     case flow
+    case image
+    case font
 }
 
 @MainActor
@@ -74,7 +76,9 @@ struct EditorToolsBarView: View {
     let onInsertSnippet: (String, Int) -> Void
     let onWrapSelection: (String, String) -> Void
     let onToggleComment: () -> Void
-    let onOpenFontPicker: () -> Void
+    let svgFilesProvider: () -> [ProjectSVGFile]
+    let configuredFontsProvider: @MainActor @Sendable () async -> [String: String]
+    let onSelectFont: (InstalledCJKFont) -> Void
     var scrollable: Bool = true
 
     @State private var popoverController = InstantPopoverController()
@@ -193,19 +197,26 @@ struct EditorToolsBarView: View {
                 .buttonStyle(ToolbarButtonStyle())
                 .help("Toggle comment (%)")
 
-                Button {
-                    onInsertSnippet("\\image{}", 1)
-                } label: {
-                    Image(systemName: "photo")
+                popoverButton(kind: .image, systemImage: "photo", help: "Insert column image (\\image)") {
+                    ImagePickerPopoverView(
+                        svgFiles: svgFilesProvider(),
+                        onSelectPath: { relativePath in
+                            onInsertSnippet("\\image{\(relativePath)}", 0)
+                        },
+                        onInsertEmpty: {
+                            onInsertSnippet("\\image{}", 1)
+                        },
+                        onDismiss: { popoverController.close() }
+                    )
                 }
-                .buttonStyle(ToolbarButtonStyle())
-                .help("Insert column image (\\image)")
 
-                Button(action: onOpenFontPicker) {
-                    Image(systemName: "textformat")
+                popoverButton(kind: .font, systemImage: "textformat", help: "Insert font into \\setup[font]") {
+                    FontSetupPickerPopoverView(
+                        configuredFontsProvider: configuredFontsProvider,
+                        onSelectFont: onSelectFont,
+                        onDismiss: { popoverController.close() }
+                    )
                 }
-                .buttonStyle(ToolbarButtonStyle())
-                .help("Choose font (NSFontPanel)")
             }
         }
         .foregroundStyle(.primary)

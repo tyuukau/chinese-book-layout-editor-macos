@@ -27,6 +27,26 @@ struct FontCatalogWarning: Encodable, Sendable {
     let message: String
 }
 
+struct InstalledCJKFont: Identifiable, Hashable, Sendable {
+    var id: String { postscriptName }
+    let postscriptName: String
+    let englishName: String
+    let chineseName: String
+    let isUserFont: Bool
+    let hasExtBPlus: Bool
+
+    var displayTitle: String {
+        let zh = chineseName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let en = englishName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !zh.isEmpty && !en.isEmpty && zh != en {
+            return "\(zh) (\(en))"
+        }
+        if !zh.isEmpty { return zh }
+        if !en.isEmpty { return en }
+        return postscriptName
+    }
+}
+
 enum NativeFontCatalogError: LocalizedError {
     case invalidRegistration(String)
     case fontNotFound(String)
@@ -57,6 +77,7 @@ final class NativeFontCatalog: @unchecked Sendable {
 
     private let lock = NSLock()
     private var digestCache: [String: (stamp: FileStamp, digest: String)] = [:]
+    private var cachedInstalledCJKFonts: [InstalledCJKFont]?
 
     func resolve(
         names: [String],
@@ -185,6 +206,194 @@ final class NativeFontCatalog: @unchecked Sendable {
         var glyphs = [CGGlyph](repeating: 0, count: utf16.count)
         let mapped = CTFontGetGlyphsForCharacters(font, &utf16, &glyphs, utf16.count)
         return mapped && glyphs.first != 0
+    }
+
+    // MARK: - Installed CJK Font Enumeration
+
+    /// Enumerates installed macOS font faces with CJK coverage (BMP or Ext-B+),
+    /// extracting localized Chinese/English display names and exact PostScript names.
+    func installedCJKFonts(forceRefresh: Bool = false) -> [InstalledCJKFont] {
+        lock.lock()
+        if !forceRefresh, let cached = cachedInstalledCJKFonts {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+
+        let collection = CTFontCollectionCreateFromAvailableFonts(nil)
+        let descriptors = (CTFontCollectionCreateMatchingFontDescriptors(collection) as? [CTFontDescriptor]) ?? []
+
+        // Representative BMP CJK ideographs used as a fast coverage probe.
+        let bmpProbeScalars: [UTF32Char] = [
+            0x5929, // 天
+            0x5730, // 地
+            0x4EBA, // 人
+            0x4E2D, // 中
+            0x6587, // 文
+            0x4E00, // 一
+            0x65E5, // 日
+            0x6708, // 月
+            0x66F8, // 書
+            0x5B78  // 學
+        ]
+
+        var seenPostScript = Set<String>()
+        var results: [InstalledCJKFont] = []
+        results.reserveCapacity(256)
+
+        for descriptor in descriptors {
+            guard let postscriptName = CTFontDescriptorCopyAttribute(descriptor, kCTFontNameAttribute) as? String,
+                  !postscriptName.isEmpty,
+                  !postscriptName.hasPrefix("."),
+                  postscriptName != "LastResort",
+                  seenPostScript.insert(postscriptName).inserted else {
+                continue
+            }
+
+            let ctFont = CTFontCreateWithFontDescriptor(descriptor, 16, nil)
+            let charSet = CTFontCopyCharacterSet(ctFont)
+
+            var bmpHits = 0
+            for cp in bmpProbeScalars where CFCharacterSetIsLongCharacterMember(charSet, cp) {
+                bmpHits += 1
+            }
+            let hasExtBPlus = CFCharacterSetHasMemberInPlane(charSet, 2) || CFCharacterSetHasMemberInPlane(charSet, 3)
+
+            // Require either solid BMP CJK coverage or Supplementary Ideographic Plane (Ext-B+) coverage.
+            guard bmpHits >= 5 || hasExtBPlus else { continue }
+
+            let parsedNames = extractOpenTypeLocalizedNames(from: ctFont)
+            let fallbackDisplay = (CTFontDescriptorCopyAttribute(descriptor, kCTFontDisplayNameAttribute) as? String)
+                ?? (CTFontCopyFullName(ctFont) as String)
+            let englishName = parsedNames.english.isEmpty ? fallbackDisplay : parsedNames.english
+            let chineseName = parsedNames.chinese
+
+            let fontURL = CTFontDescriptorCopyAttribute(descriptor, kCTFontURLAttribute) as? URL
+            let isUserFont = !(fontURL?.path.hasPrefix("/System/Library/Fonts/") ?? false)
+
+            results.append(InstalledCJKFont(
+                postscriptName: postscriptName,
+                englishName: englishName,
+                chineseName: chineseName,
+                isUserFont: isUserFont,
+                hasExtBPlus: hasExtBPlus
+            ))
+        }
+
+        results.sort { lhs, rhs in
+            if lhs.isUserFont != rhs.isUserFont {
+                return lhs.isUserFont && !rhs.isUserFont
+            }
+            return lhs.displayTitle.localizedStandardCompare(rhs.displayTitle) == .orderedAscending
+        }
+
+        lock.lock()
+        cachedInstalledCJKFonts = results
+        lock.unlock()
+        return results
+    }
+
+    /// Returns the set of characters from `sampleText` that lack a glyph in the given installed PostScript font.
+    func missingCharacters(in sampleText: String, postscriptName: String) -> Set<Character> {
+        guard !sampleText.isEmpty, !postscriptName.isEmpty else { return [] }
+        let descriptor = CTFontDescriptorCreateWithNameAndSize(postscriptName as CFString, 16)
+        let ctFont = CTFontCreateWithFontDescriptor(descriptor, 16, nil)
+        let actualPS = CTFontCopyPostScriptName(ctFont) as String
+        // Guard against CoreText silently substituting the system fallback font when PS name is unknown.
+        if actualPS != postscriptName {
+            let resolved = try? resolveInstalledFont(postScriptName: postscriptName, alias: postscriptName)
+            guard let resolved, let exactFont = makeCTFont(at: resolved.url, index: resolved.index, size: 16) else {
+                return []
+            }
+            return findMissingCharacters(in: sampleText, font: exactFont)
+        }
+        return findMissingCharacters(in: sampleText, font: ctFont)
+    }
+
+    private func findMissingCharacters(in sampleText: String, font: CTFont) -> Set<Character> {
+        var missing = Set<Character>()
+        for ch in sampleText {
+            if ch.unicodeScalars.allSatisfy({ CharacterSet.whitespacesAndNewlines.contains($0) }) {
+                continue
+            }
+            for scalar in ch.unicodeScalars {
+                if !fontContainsScalar(font, scalar: scalar) {
+                    missing.insert(ch)
+                    break
+                }
+            }
+        }
+        return missing
+    }
+
+    /// Reads English and Chinese full/family names from the OpenType `name` table,
+    /// mirroring `server/font_sources.py` so Chinese names show even on English macOS locales.
+    private func extractOpenTypeLocalizedNames(from font: CTFont) -> (english: String, chinese: String) {
+        guard let cfData = CTFontCopyTable(font, CTFontTableTag(kCTFontTableName), []) else {
+            return ("", "")
+        }
+        let data = cfData as Data
+        guard data.count >= 6 else { return ("", "") }
+
+        func readUInt16(_ offset: Int) -> UInt16 {
+            (UInt16(data[offset]) << 8) | UInt16(data[offset + 1])
+        }
+
+        let count = Int(readUInt16(2))
+        let stringOffset = Int(readUInt16(4))
+        guard stringOffset <= data.count else { return ("", "") }
+
+        var en = ""
+        var zhTC = ""
+        var zhSC = ""
+        var zhAny = ""
+
+        let tcLangIDs: Set<UInt16> = [0x0404, 0x0C04, 0x1404]
+        let scLangIDs: Set<UInt16> = [0x0804, 0x1004]
+        let otherZhLangIDs: Set<UInt16> = [0x0013, 0x0021]
+
+        for i in 0..<count {
+            let recOffset = 6 + i * 12
+            guard recOffset + 12 <= data.count else { break }
+
+            let platformID = readUInt16(recOffset)
+            let encodingID = readUInt16(recOffset + 2)
+            let languageID = readUInt16(recOffset + 4)
+            let nameID = readUInt16(recOffset + 6)
+            let length = Int(readUInt16(recOffset + 8))
+            let offset = Int(readUInt16(recOffset + 10))
+
+            guard nameID == 1 || nameID == 4 else { continue }
+            let start = stringOffset + offset
+            let end = start + length
+            guard start >= 0, end <= data.count, length > 0 else { continue }
+
+            let slice = data[start..<end]
+            let decoded: String?
+            if platformID == 3 || platformID == 0 {
+                decoded = String(data: slice, encoding: .utf16BigEndian)
+            } else if platformID == 1 && encodingID == 0 {
+                decoded = String(data: slice, encoding: .macOSRoman)
+            } else {
+                decoded = nil
+            }
+            guard let text = decoded?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+                continue
+            }
+
+            if languageID == 0x0409 || (platformID == 1 && languageID == 0) {
+                if nameID == 4 || en.isEmpty { en = text }
+            } else if tcLangIDs.contains(languageID) {
+                if nameID == 4 || zhTC.isEmpty { zhTC = text }
+            } else if scLangIDs.contains(languageID) {
+                if nameID == 4 || zhSC.isEmpty { zhSC = text }
+            } else if otherZhLangIDs.contains(languageID) {
+                if nameID == 4 || zhAny.isEmpty { zhAny = text }
+            }
+        }
+
+        let chinese = !zhTC.isEmpty ? zhTC : (!zhSC.isEmpty ? zhSC : zhAny)
+        return (en, chinese)
     }
 
     // MARK: - Private Resolution

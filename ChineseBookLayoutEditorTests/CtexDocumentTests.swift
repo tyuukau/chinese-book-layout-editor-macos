@@ -329,7 +329,9 @@ final class CtexDocumentTests: XCTestCase {
             onInsertSnippet: { _, _ in },
             onWrapSelection: { _, _ in },
             onToggleComment: {},
-            onOpenFontPicker: {},
+            svgFilesProvider: { [] },
+            configuredFontsProvider: { [:] },
+            onSelectFont: { _ in },
             scrollable: false
         )
         let editorToolbarHost = NSHostingView(rootView: editorToolbar)
@@ -1045,5 +1047,100 @@ final class CtexDocumentTests: XCTestCase {
         XCTAssertTrue(allCopied.contains("天地玄黃宇宙洪荒"), "Expected reading-order vertical + dcol text, got: \(allCopied)")
         XCTAssertFalse(allCopied.contains("黄"), "Expected original Unicode 黃, got: \(allCopied)")
         XCTAssertTrue(allCopied.contains("\n日月盈昃"), "Expected paragraph break, got: \(allCopied)")
+    }
+
+    func testFontSetupUpsertCreatesAndAppendsEntries() async throws {
+        let initial = """
+        % Leading comment
+        \\begin{document}
+        天地玄黃
+        \\end{document}
+        """
+        let fontInfo = FontSetupFontInfo(
+            postscriptName: "SongtiTC-Regular",
+            chineseName: "宋體-繁",
+            englishName: "Songti TC Regular"
+        )
+
+        let created = try await WoodblockJSEngine.shared.upsertFontSetupEntry(
+            sourceText: initial,
+            fontInfo: fontInfo
+        )
+        XCTAssertTrue(created.createdBlock)
+        XCTAssertEqual(created.alias, "songtitc-regular")
+        XCTAssertTrue(created.nextText.hasPrefix("% Leading comment\n\\setup[font][\n"))
+        XCTAssertTrue(created.nextText.contains("installed:{SongtiTC-Regular};"))
+
+        let createdNS = created.nextText as NSString
+        let createdRange = NSRange(location: created.aliasFrom, length: created.aliasTo - created.aliasFrom)
+        XCTAssertEqual(createdNS.substring(with: createdRange), created.alias)
+
+        let appended = try await WoodblockJSEngine.shared.upsertFontSetupEntry(
+            sourceText: created.nextText,
+            fontInfo: fontInfo
+        )
+        XCTAssertFalse(appended.createdBlock)
+        XCTAssertEqual(appended.alias, "songtitc-regular-2")
+
+        let appendedNS = appended.nextText as NSString
+        let appendedRange = NSRange(location: appended.aliasFrom, length: appended.aliasTo - appended.aliasFrom)
+        XCTAssertEqual(appendedNS.substring(with: appendedRange), appended.alias)
+    }
+
+    func testConfiguredInstalledFontsParsing() async throws {
+        let sample = """
+        \\setup[font][
+          % commented[installed:{IgnoredFont};];
+          bodyfont[
+            installed:{STSongti-TC-Regular};
+          ];
+          notefont[
+            installed:{KaitiTC-Regular};
+          ];
+        ]
+        """
+        let hasBlock = try await WoodblockJSEngine.shared.hasFontSetupBlock(in: sample)
+        XCTAssertTrue(hasBlock)
+
+        let configured = try await WoodblockJSEngine.shared.configuredInstalledFonts(in: sample)
+        XCTAssertEqual(configured["STSongti-TC-Regular"], "bodyfont")
+        XCTAssertEqual(configured["KaitiTC-Regular"], "notefont")
+        XCTAssertNil(configured["IgnoredFont"])
+
+        let noBlock = try await WoodblockJSEngine.shared.hasFontSetupBlock(in: "\\begin{document}Hi\\end{document}")
+        XCTAssertFalse(noBlock)
+    }
+
+    func testProjectSVGFileDiscovery() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let imagesDir = tempDir.appendingPathComponent("images", isDirectory: true)
+        try FileManager.default.createDirectory(at: imagesDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let rootSVG = tempDir.appendingPathComponent("seal.svg")
+        let nestedSVG = imagesDir.appendingPathComponent("diagram.svg")
+        let nonSVG = imagesDir.appendingPathComponent("photo.png")
+        try "<svg viewBox=\"0 0 10 10\"></svg>".write(to: rootSVG, atomically: true, encoding: .utf8)
+        try "<svg viewBox=\"0 0 10 10\"></svg>".write(to: nestedSVG, atomically: true, encoding: .utf8)
+        try Data().write(to: nonSVG)
+
+        let state = CtexDocumentState(text: "")
+        state.setProjectRoot(tempDir)
+        let svgs = state.projectSVGFiles()
+        XCTAssertEqual(svgs.map(\.relativePath), ["images/diagram.svg", "seal.svg"])
+        XCTAssertEqual(svgs.map(\.name), ["diagram.svg", "seal.svg"])
+    }
+
+    func testInstalledCJKFontCatalogAndMissingGlyphs() {
+        let fonts = NativeFontCatalog.shared.installedCJKFonts()
+        XCTAssertFalse(fonts.isEmpty, "macOS should expose installed CJK fonts")
+        XCTAssertTrue(fonts.allSatisfy { !$0.postscriptName.isEmpty && !$0.postscriptName.hasPrefix(".") })
+
+        if let first = fonts.first {
+            // Private Use Area codepoint should be missing from standard CJK fonts
+            let sample = "天\u{F0000}"
+            let missing = NativeFontCatalog.shared.missingCharacters(in: sample, postscriptName: first.postscriptName)
+            XCTAssertTrue(missing.contains("\u{F0000}"))
+        }
     }
 }

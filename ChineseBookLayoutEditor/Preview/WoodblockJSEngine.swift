@@ -2,6 +2,20 @@ import Foundation
 @preconcurrency import JavaScriptCore
 import os
 
+struct FontSetupFontInfo: Encodable, Sendable {
+    let postscriptName: String
+    let chineseName: String
+    let englishName: String
+}
+
+struct FontSetupUpsertResult: Decodable, Equatable, Sendable {
+    let nextText: String
+    let alias: String
+    let aliasFrom: Int
+    let aliasTo: Int
+    let createdBlock: Bool
+}
+
 enum WoodblockJSEngineError: LocalizedError {
     case bundleNotFound
     case contextInitializationFailed(String)
@@ -191,6 +205,53 @@ actor WoodblockJSEngine {
         let entriesJSON = String(data: encoded, encoding: .utf8) ?? "[]"
         let result = fn.call(withArguments: [entriesJSON, startIndex, startOffset, endIndex, endOffset])
         return result?.toString() ?? ""
+    }
+
+    func upsertFontSetupEntry(
+        sourceText: String,
+        fontInfo: FontSetupFontInfo
+    ) throws -> FontSetupUpsertResult {
+        let ctx = try ensureContext()
+        guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
+              let fn = engineObj.objectForKeyedSubscript("upsertFontSetupEntry"),
+              !fn.isUndefined else {
+            throw WoodblockJSEngineError.contextInitializationFailed("Missing WoodblockEngine.upsertFontSetupEntry")
+        }
+        let encoded = try JSONEncoder().encode(fontInfo)
+        let fontInfoJSON = String(data: encoded, encoding: .utf8) ?? "{}"
+        let result = fn.call(withArguments: [sourceText, fontInfoJSON])
+        guard let json = result?.toString(),
+              let data = json.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode(FontSetupUpsertResult.self, from: data) else {
+            throw WoodblockJSEngineError.invalidResult
+        }
+        return decoded
+    }
+
+    func configuredInstalledFonts(in sourceText: String) throws -> [String: String] {
+        let ctx = try ensureContext()
+        guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
+              let fn = engineObj.objectForKeyedSubscript("getConfiguredInstalledFonts"),
+              !fn.isUndefined else {
+            return [:]
+        }
+        let result = fn.call(withArguments: [sourceText])
+        guard let json = result?.toString(),
+              let data = json.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode([String: String].self, from: data) else {
+            return [:]
+        }
+        return decoded
+    }
+
+    func hasFontSetupBlock(in sourceText: String) throws -> Bool {
+        let ctx = try ensureContext()
+        guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
+              let fn = engineObj.objectForKeyedSubscript("hasFontSetupBlock"),
+              !fn.isUndefined else {
+            return false
+        }
+        return fn.call(withArguments: [sourceText])?.toBool() ?? false
     }
 
     private func invoke(

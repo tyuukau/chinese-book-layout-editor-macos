@@ -251,19 +251,88 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
         return rect
     }
 
-    func openNativeFontPicker() {
-        let fontManager = NSFontManager.shared
-        fontManager.target = self
-        fontManager.action = #selector(insertSelectedFontFromPanel(_:))
-        fontManager.orderFrontFontPanel(self)
+    func configuredInstalledFonts() async -> [String: String] {
+        var merged: [String: String] = [:]
+        if document.state.isActiveFileCtex {
+            if let activeConfigured = try? await WoodblockJSEngine.shared.configuredInstalledFonts(in: textView.string) {
+                for (ps, alias) in activeConfigured {
+                    merged[ps] = alias
+                }
+            }
+        }
+        let activeURL = document.state.fileURL?.standardizedFileURL
+        for url in document.state.projectCtexFileURLs() {
+            if url.standardizedFileURL == activeURL { continue }
+            guard let content = try? String(contentsOf: url, encoding: .utf8),
+                  let configured = try? await WoodblockJSEngine.shared.configuredInstalledFonts(in: content) else {
+                continue
+            }
+            for (ps, alias) in configured where merged[ps] == nil {
+                merged[ps] = alias
+            }
+        }
+        return merged
     }
 
-    @objc private func insertSelectedFontFromPanel(_ sender: Any?) {
-        let baseFont = NSFontManager.shared.selectedFont ?? NSFont.systemFont(ofSize: 16)
-        let manager = (sender as? NSFontManager) ?? NSFontManager.shared
-        let converted = manager.convert(baseFont)
-        let fontName = converted.familyName ?? converted.fontName
-        insertSnippet(fontName, cursorOffsetFromEnd: 0)
+    func applyFontSetupSelection(_ font: InstalledCJKFont) {
+        let fontInfo = FontSetupFontInfo(
+            postscriptName: font.postscriptName,
+            chineseName: font.chineseName,
+            englishName: font.englishName
+        )
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let targetURL = await self.resolveFontSetupTargetURL()
+            if let targetURL,
+               targetURL.standardizedFileURL != self.document.state.fileURL?.standardizedFileURL {
+                try? self.document.switchToProjectFile(at: targetURL)
+            }
+
+            let currentText = self.textView.string
+            guard let result = try? await WoodblockJSEngine.shared.upsertFontSetupEntry(
+                sourceText: currentText,
+                fontInfo: fontInfo
+            ) else {
+                return
+            }
+
+            let fullRange = NSRange(location: 0, length: (currentText as NSString).length)
+            if self.textView.shouldChangeText(in: fullRange, replacementString: result.nextText) {
+                self.textView.replaceCharacters(in: fullRange, with: result.nextText)
+                self.textView.didChangeText()
+                let aliasRange = NSRange(
+                    location: result.aliasFrom,
+                    length: max(0, result.aliasTo - result.aliasFrom)
+                )
+                self.selectAndRevealRange(aliasRange)
+            }
+        }
+    }
+
+    private func resolveFontSetupTargetURL() async -> URL? {
+        let candidates = document.state.projectCtexFileURLs()
+        let activeURL = document.state.fileURL?.standardizedFileURL
+
+        for url in candidates {
+            let content: String
+            if url.standardizedFileURL == activeURL {
+                content = textView.string
+            } else {
+                content = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+            }
+            if (try? await WoodblockJSEngine.shared.hasFontSetupBlock(in: content)) == true {
+                return url
+            }
+        }
+
+        if let mainURL = candidates.first(where: { $0.lastPathComponent == "main.ctex" }) {
+            return mainURL
+        }
+        if document.state.isActiveFileCtex, let activeURL {
+            return activeURL
+        }
+        return candidates.first
     }
 
     func insertSnippet(_ snippet: String, cursorOffsetFromEnd: Int = 0) {
