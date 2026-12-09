@@ -907,4 +907,35 @@ final class CtexDocumentTests: XCTestCase {
         indicator.dismiss()
         XCTAssertNil(indicator.superview)
     }
+
+    func testPreviewDebugOverlaysRenderWhenEnabled() async throws {
+        let sample = """
+        \\setup[geometry][width:646; height:414;]
+        \\setup[layout][format:.page; grid[cols:8; rows:18;];]
+        \\begin{document}
+        天地玄黃，宇宙洪荒。
+        \\end{document}
+        """
+        let service = NodePreviewRenderService()
+
+        let defaultOpts = PreviewDebugOptions()
+        XCTAssertFalse(defaultOpts.enabled)
+        XCTAssertTrue(defaultOpts.cells)
+        XCTAssertTrue(defaultOpts.grid)
+        XCTAssertTrue(defaultOpts.margins)
+        XCTAssertTrue(defaultOpts.reserved)
+        XCTAssertTrue(defaultOpts.guides)
+
+        let offOutput = try await service.render(ctexSource: sample, activeFileURL: nil, projectRoot: nil, debugOptions: defaultOpts)
+        XCTAssertEqual(offOutput.pages.count, 1)
+        XCTAssertEqual(offOutput.pages[0].debugOverlaySvg, "")
+
+        var onOpts = defaultOpts
+        onOpts.enabled = true
+        let onOutput = try await service.render(ctexSource: sample, activeFileURL: nil, projectRoot: nil, debugOptions: onOpts)
+        XCTAssertEqual(onOutput.pages.count, 1)
+        let overlay = onOutput.pages[0].debugOverlaySvg
+        XCTAssertTrue(overlay.contains("<rect "), "Expected margin/cell/reserved rect overlays")
+        XCTAssertTrue(overlay.contains("<line "), "Expected grid/guide line overlays")
+    }
 }

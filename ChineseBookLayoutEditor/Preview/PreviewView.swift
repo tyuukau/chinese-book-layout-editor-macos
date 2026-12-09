@@ -45,7 +45,7 @@ struct PreviewCanvasView: View {
             }
 
             if let errorMessage = state.previewErrorMessage, !state.previewPages.isEmpty {
-                HStack(spacing: 6) {
+                HStack(spacing: 4) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
                     Text(errorMessage)
@@ -117,12 +117,13 @@ struct PreviewToolbarView: View {
     let onRefresh: () -> Void
 
     @State private var pageInputText: String = "1"
+    @State private var isDebugPopoverPresented: Bool = false
     @FocusState private var isPageFieldFocused: Bool
 
     private static let zoomPresets: [Double] = [0.1, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0]
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             HStack(spacing: 2) {
                 Button {
                     navigateToPage(state.currentPage - 1)
@@ -150,7 +151,7 @@ struct PreviewToolbarView: View {
                     .font(.system(size: 11))
                     .monospacedDigit()
                     .multilineTextAlignment(.center)
-                    .frame(width: 34)
+                    .frame(width: 30)
                     .focused($isPageFieldFocused)
                     .onSubmit {
                         commitPageInput()
@@ -197,7 +198,7 @@ struct PreviewToolbarView: View {
                     Text("\(Int(round(state.previewZoom * 100)))%")
                         .font(.system(size: 11))
                         .monospacedDigit()
-                        .frame(minWidth: 34)
+                        .frame(minWidth: 30)
                 }
                 .menuStyle(.button)
                 .controlSize(.small)
@@ -227,6 +228,37 @@ struct PreviewToolbarView: View {
             Divider()
                 .frame(height: 12)
 
+            Button {
+                isDebugPopoverPresented.toggle()
+            } label: {
+                Image(systemName: "grid")
+                    .foregroundStyle(state.previewDebugOptions.enabled ? Color.accentColor : Color.primary)
+            }
+            .buttonStyle(ToolbarButtonStyle())
+            .help("Debug Overlays")
+            .popover(isPresented: $isDebugPopoverPresented, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Toggle("Debug Overlays", isOn: $state.previewDebugOptions.enabled)
+                        .toggleStyle(.checkbox)
+                        .font(.system(size: 12, weight: .semibold))
+
+                    Divider()
+
+                    Group {
+                        Toggle("Cell boxes", isOn: $state.previewDebugOptions.cells)
+                        Toggle("Column & row grid", isOn: $state.previewDebugOptions.grid)
+                        Toggle("Frame & margins", isOn: $state.previewDebugOptions.margins)
+                        Toggle("Reserved rows", isOn: $state.previewDebugOptions.reserved)
+                        Toggle("Center guides", isOn: $state.previewDebugOptions.guides)
+                    }
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 12))
+                    .disabled(!state.previewDebugOptions.enabled)
+                }
+                .padding(12)
+                .frame(minWidth: 180, alignment: .leading)
+            }
+
             Toggle("Auto", isOn: $state.isAutoPreviewEnabled)
                 .toggleStyle(.checkbox)
                 .font(.system(size: 11))
@@ -240,7 +272,7 @@ struct PreviewToolbarView: View {
             .foregroundStyle(.primary)
             .help("Refresh Preview")
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 6)
         .frame(height: 32)
         .frame(maxWidth: .infinity)
         .background(.clear)

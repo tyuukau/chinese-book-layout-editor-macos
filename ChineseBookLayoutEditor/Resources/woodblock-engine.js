@@ -14180,6 +14180,142 @@ ${getLineText(lines[cursor])}`;
     return results;
   }
 
+  // web/js/preview/debug_overlay.js
+  var OVERLAY_COLORS = Object.freeze({
+    margin: "rgba(59, 130, 246, 0.55)",
+    frame: "rgba(16, 185, 129, 0.65)",
+    banxin: "rgba(168, 85, 247, 0.6)",
+    majorGrid: "rgba(14, 165, 233, 0.45)",
+    halfGrid: "rgba(14, 165, 233, 0.25)",
+    rowGrid: "rgba(14, 165, 233, 0.28)",
+    reservedFill: "rgba(245, 158, 11, 0.12)",
+    reservedStroke: "rgba(245, 158, 11, 0.7)",
+    centerGuide: "rgba(236, 72, 153, 0.42)",
+    cellBox: "rgba(239, 68, 68, 0.55)"
+  });
+  function svgLine(x1, y1, x2, y2, stroke, strokeWidth = 0.75, dash = "") {
+    const dashAttr = dash ? ` stroke-dasharray="${dash}"` : "";
+    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${stroke}" stroke-width="${strokeWidth}"${dashAttr} />`;
+  }
+  function svgRect(x, y, w, h, fill, stroke, strokeWidth = 0.75, dash = "") {
+    const dashAttr = dash ? ` stroke-dasharray="${dash}"` : "";
+    return `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="${strokeWidth}"${dashAttr} />`;
+  }
+  function renderSubPageOverlays(pageModel, offsetX, offsetY, parentContext, opts, out) {
+    if (!pageModel || pageModel.titleLayout) return;
+    const context = pageModel.context ?? parentContext;
+    const { grid: G } = context;
+    const pageWidth = pageModel.width ?? G.majorColumnCount * 2 * G.cellWidth;
+    const normalTop = G.normalStartRow * G.cellHeight;
+    if (opts.reserved && G.reserveRows > 0) {
+      out.push(svgRect(offsetX, offsetY, pageWidth, normalTop, OVERLAY_COLORS.reservedFill, "none", 0));
+      out.push(svgLine(offsetX, offsetY + normalTop, offsetX + pageWidth, offsetY + normalTop, OVERLAY_COLORS.reservedStroke, 1, "4 2"));
+    }
+    const borderColumns = pageModel.borderColumns ?? [];
+    if (opts.grid) {
+      for (let m = 0; m < G.majorColumnCount; m += 1) {
+        const major = m * 2;
+        const borderColumn = borderColumns.find((col) => col.pageMajorColumn === major) ?? null;
+        const metrics = getBorderColumnContentMetrics(context, borderColumn);
+        const leftIdx = majorColumnToLeftIndex(context, major);
+        const colLeft = offsetX + leftIdx * G.cellWidth;
+        const colMid = colLeft + G.cellWidth;
+        const colRight = colLeft + 2 * G.cellWidth;
+        const colTop = offsetY + metrics.contentTop;
+        const colBottom = offsetY + metrics.contentBottom;
+        out.push(svgLine(colLeft, colTop, colLeft, colBottom, OVERLAY_COLORS.majorGrid, 0.85));
+        out.push(svgLine(colMid, colTop, colMid, colBottom, OVERLAY_COLORS.halfGrid, 0.6, "2 2"));
+        if (leftIdx + 2 === G.majorColumnCount * 2) {
+          out.push(svgLine(colRight, colTop, colRight, colBottom, OVERLAY_COLORS.majorGrid, 0.85));
+        }
+        for (let row = 0; row <= metrics.logicalRowCount; row += 1) {
+          const y = colTop + row * metrics.rowHeight;
+          out.push(svgLine(colLeft, y, colRight, y, OVERLAY_COLORS.rowGrid, 0.65));
+        }
+      }
+    }
+    if (opts.guides) {
+      for (let m = 0; m < G.majorColumnCount; m += 1) {
+        const major = m * 2;
+        const borderColumn = borderColumns.find((col) => col.pageMajorColumn === major) ?? null;
+        const metrics = getBorderColumnContentMetrics(context, borderColumn);
+        const leftIdx = majorColumnToLeftIndex(context, major);
+        const colLeft = offsetX + leftIdx * G.cellWidth;
+        const colRight = colLeft + 2 * G.cellWidth;
+        const cx = colLeft + G.cellWidth;
+        const colTop = offsetY + metrics.contentTop;
+        const colBottom = offsetY + metrics.contentBottom;
+        out.push(svgLine(cx, colTop, cx, colBottom, OVERLAY_COLORS.centerGuide, 0.65, "3 3"));
+        for (let row = 0; row < metrics.logicalRowCount; row += 1) {
+          const cy = colTop + (row + 0.5) * metrics.rowHeight;
+          out.push(svgLine(colLeft, cy, colRight, cy, OVERLAY_COLORS.centerGuide, 0.5, "1 3"));
+        }
+      }
+    }
+    if (opts.cells) {
+      for (const s of pageModel.segments ?? []) {
+        if (s.image) {
+          const img = s.image;
+          out.push(svgRect(offsetX + img.left, offsetY + img.top, img.width, img.height, "none", OVERLAY_COLORS.cellBox, 0.75));
+          continue;
+        }
+        for (const p of s.placements ?? []) {
+          const full = p.kind === "full";
+          const major = s.startMajorColumn + (full ? p.majorColumn : p.column - p.column % 2);
+          const box = getPlacementBoxMetrics(context, pageModel.borderColumns, major, p.row);
+          const left2 = (full ? majorColumnToLeftIndex(context, major) : rightColumnToLeftIndex(context, s.startMajorColumn + p.column)) * G.cellWidth;
+          const w = G.cellWidth * (full ? 2 : 1);
+          out.push(svgRect(offsetX + left2, offsetY + box.top, w, box.height, "none", OVERLAY_COLORS.cellBox, 0.65));
+        }
+      }
+    }
+  }
+  function buildPageDebugOverlayMarkup(page, layoutItem, fallbackContext, debugOptions) {
+    if (!debugOptions?.enabled || !page) return "";
+    const opts = {
+      cells: Boolean(debugOptions.cells),
+      grid: Boolean(debugOptions.grid),
+      margins: Boolean(debugOptions.margins),
+      reserved: Boolean(debugOptions.reserved),
+      guides: Boolean(debugOptions.guides)
+    };
+    if (!opts.cells && !opts.grid && !opts.margins && !opts.reserved && !opts.guides) {
+      return "";
+    }
+    const context = layoutItem?.context ?? fallbackContext ?? createLayoutContext();
+    const { leaf: L } = context;
+    const out = [];
+    if (opts.margins) {
+      const contentW = layoutItem ? layoutItem.width : Math.max(0, page.width - 2 * L.leafMarginSide);
+      const contentH = layoutItem ? layoutItem.height : Math.max(0, page.height - L.leafMarginTop - L.leafMarginBottom);
+      out.push(svgRect(L.leafMarginSide, L.leafMarginTop, contentW, contentH, "none", OVERLAY_COLORS.margin, 0.9, "4 3"));
+      if (layoutItem?.type === "folio" && layoutItem.banxin) {
+        const b = layoutItem.banxin;
+        out.push(svgRect(L.leafMarginSide + b.left, L.leafMarginTop + b.top, b.width, b.height, "none", OVERLAY_COLORS.banxin, 0.9, "3 2"));
+      }
+      if (layoutItem?.type === "folio") {
+        const leftW = layoutItem.leftPage.width;
+        const rightX = L.leafMarginSide + leftW + layoutItem.gapWidth;
+        out.push(svgRect(L.leafMarginSide, L.leafMarginTop, leftW, layoutItem.leftPage.height, "none", OVERLAY_COLORS.frame, 0.85));
+        out.push(svgRect(rightX, L.leafMarginTop, layoutItem.rightPage.width, layoutItem.rightPage.height, "none", OVERLAY_COLORS.frame, 0.85));
+      }
+    }
+    if (layoutItem) {
+      if (layoutItem.type === "page") {
+        renderSubPageOverlays(layoutItem.pageModel, L.leafMarginSide, L.leafMarginTop, context, opts, out);
+      } else if (layoutItem.type === "title-folio") {
+        const rightX = L.leafMarginSide + layoutItem.leftPageWidth + layoutItem.gapWidth;
+        renderSubPageOverlays(layoutItem.rightPage, rightX, L.leafMarginTop, context, opts, out);
+      } else if (layoutItem.type === "folio") {
+        const rightX = L.leafMarginSide + layoutItem.leftPage.width + layoutItem.gapWidth;
+        renderSubPageOverlays(layoutItem.rightPage, rightX, L.leafMarginTop, context, opts, out);
+        renderSubPageOverlays(layoutItem.leftPage, L.leafMarginSide, L.leafMarginTop, context, opts, out);
+      }
+    }
+    if (!out.length) return "";
+    return out.join("");
+  }
+
   // scripts/woodblock-engine-entry.js
   if (typeof globalThis.TextEncoder === "undefined") {
     globalThis.TextEncoder = class TextEncoder {
@@ -14264,6 +14400,7 @@ ${getLineText(lines[cursor])}`;
       const activePath = input.activePath || "main.ctex";
       const activeText = input.activeText ?? "";
       const sceneOnly = Boolean(input.sceneOnly);
+      const debugOptions = input.debugOptions ?? null;
       const loadFile = makeFileLoader(host, activePath, activeText, hasProjectRoot);
       const prepared = await prepareProjectPreview({
         entryPath: hasProjectRoot ? entryPath : null,
@@ -14416,7 +14553,8 @@ ${getLineText(lines[cursor])}`;
         index: idx,
         width: page.width,
         height: page.height,
-        svg: scenePageSvg(page, /* @__PURE__ */ new Map(), `page-${idx}`, null, { browserText: true })
+        svg: scenePageSvg(page, /* @__PURE__ */ new Map(), `page-${idx}`, null, { browserText: true }),
+        debugOverlaySvg: debugOptions?.enabled ? buildPageDebugOverlayMarkup(page, layoutModel.items?.[idx] ?? null, context, debugOptions) : ""
       }));
       const inspectorItems = collectSceneInspectorItems(scene);
       const syncGeometry = collectSceneTextGeometry(scene).map((item) => ({

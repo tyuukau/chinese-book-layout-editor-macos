@@ -91,6 +91,7 @@ final class CtexDocumentState {
     var previewPages: [PreviewPageSVG] = []
     var previewSyncGeometry: [PreviewSyncGeometryItem] = []
     var pendingPreviewHighlight: PreviewHighlightRequest?
+    var previewDebugOptions = PreviewDebugOptions()
     var previewFontFaceCSS: String = ""
     var isRenderingPreview: Bool = false
     var previewErrorMessage: String?

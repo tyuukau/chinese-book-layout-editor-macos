@@ -6,8 +6,26 @@ struct PreviewPageSVG: Identifiable, Hashable, Sendable {
     let width: Double
     let height: Double
     let svg: String
+    let debugOverlaySvg: String
 
     var id: Int { index }
+
+    init(index: Int, width: Double, height: Double, svg: String, debugOverlaySvg: String = "") {
+        self.index = index
+        self.width = width
+        self.height = height
+        self.svg = svg
+        self.debugOverlaySvg = debugOverlaySvg
+    }
+}
+
+struct PreviewDebugOptions: Codable, Equatable, Hashable, Sendable {
+    var enabled: Bool = false
+    var cells: Bool = true
+    var grid: Bool = true
+    var margins: Bool = true
+    var reserved: Bool = true
+    var guides: Bool = true
 }
 
 struct PreviewSyncGeometryItem: Codable, Hashable, Sendable {
@@ -77,15 +95,32 @@ protocol PreviewRenderService: Sendable {
     func render(
         ctexSource: String,
         activeFileURL: URL?,
-        projectRoot: URL?
+        projectRoot: URL?,
+        debugOptions: PreviewDebugOptions
     ) async throws -> PreviewRenderOutput
+}
+
+extension PreviewRenderService {
+    func render(
+        ctexSource: String,
+        activeFileURL: URL?,
+        projectRoot: URL?
+    ) async throws -> PreviewRenderOutput {
+        try await render(
+            ctexSource: ctexSource,
+            activeFileURL: activeFileURL,
+            projectRoot: projectRoot,
+            debugOptions: PreviewDebugOptions()
+        )
+    }
 }
 
 struct StubPreviewRenderService: PreviewRenderService {
     func render(
         ctexSource: String,
         activeFileURL: URL?,
-        projectRoot: URL?
+        projectRoot: URL?,
+        debugOptions: PreviewDebugOptions
     ) async throws -> PreviewRenderOutput {
         PreviewRenderOutput(pages: [], renderDurationMs: 0)
     }
@@ -98,6 +133,7 @@ struct NodePreviewRenderService: PreviewRenderService {
         let activePath: String
         let activeText: String
         let sceneOnly: Bool
+        let debugOptions: PreviewDebugOptions?
     }
 
     private struct RenderOutputPayload: Decodable {
@@ -106,6 +142,7 @@ struct NodePreviewRenderService: PreviewRenderService {
             let width: Double
             let height: Double
             let svg: String
+            let debugOverlaySvg: String?
         }
 
         struct RawFontMapping: Decodable {
@@ -138,7 +175,8 @@ struct NodePreviewRenderService: PreviewRenderService {
     func render(
         ctexSource: String,
         activeFileURL: URL?,
-        projectRoot: URL?
+        projectRoot: URL?,
+        debugOptions: PreviewDebugOptions = PreviewDebugOptions()
     ) async throws -> PreviewRenderOutput {
         let startTime = CFAbsoluteTimeGetCurrent()
 
@@ -176,7 +214,8 @@ struct NodePreviewRenderService: PreviewRenderService {
             entryPath: entryPath,
             activePath: relActive,
             activeText: ctexSource,
-            sceneOnly: false
+            sceneOnly: false,
+            debugOptions: debugOptions.enabled ? debugOptions : nil
         )
 
         let (decoded, _) = try await runJSRender(
@@ -194,7 +233,8 @@ struct NodePreviewRenderService: PreviewRenderService {
                 index: raw.index,
                 width: raw.width,
                 height: raw.height,
-                svg: raw.svg
+                svg: raw.svg,
+                debugOverlaySvg: raw.debugOverlaySvg ?? ""
             )
         }
 
@@ -413,7 +453,8 @@ struct NodePreviewRenderService: PreviewRenderService {
             entryPath: entryPath,
             activePath: entryPath,
             activeText: entryPath == relActive ? ctexSource : (try? String(contentsOf: (projectRoot ?? URL(fileURLWithPath: "/")).appendingPathComponent(entryPath), encoding: .utf8)) ?? ctexSource,
-            sceneOnly: true
+            sceneOnly: true,
+            debugOptions: nil
         )
 
         let (decoded, rawSceneData) = try await runJSRender(

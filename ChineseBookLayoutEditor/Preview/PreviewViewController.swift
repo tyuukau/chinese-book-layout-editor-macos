@@ -8,6 +8,7 @@ final class PreviewViewController: NSViewController {
     private var renderTask: Task<Void, Never>?
     private var lastObservedFileURL: URL?
     private var lastObservedPreviewAssetURL: URL?
+    private var lastObservedDebugOptions: PreviewDebugOptions
     var onGoToSource: (([PreviewSyncTarget]) -> Void)?
 
     init(
@@ -18,6 +19,7 @@ final class PreviewViewController: NSViewController {
         self.renderService = renderService
         self.lastObservedFileURL = document.state.fileURL
         self.lastObservedPreviewAssetURL = document.state.previewAssetURL
+        self.lastObservedDebugOptions = document.state.previewDebugOptions
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -112,18 +114,24 @@ final class PreviewViewController: NSViewController {
             _ = document.state.previewAssetURL
             _ = document.state.projectRootURL
             _ = document.state.isAutoPreviewEnabled
+            _ = document.state.previewDebugOptions
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let switchedFile = self.document.state.fileURL != self.lastObservedFileURL
                     || self.document.state.previewAssetURL != self.lastObservedPreviewAssetURL
+                let debugChanged = self.document.state.previewDebugOptions != self.lastObservedDebugOptions
                 if switchedFile {
                     self.lastObservedFileURL = self.document.state.fileURL
                     self.lastObservedPreviewAssetURL = self.document.state.previewAssetURL
+                    self.lastObservedDebugOptions = self.document.state.previewDebugOptions
                     self.document.state.currentPage = 1
                     if self.document.state.isAutoPreviewEnabled || self.document.state.previewAssetURL != nil {
                         self.refreshPreview(debounceMs: 0)
                     }
+                } else if debugChanged {
+                    self.lastObservedDebugOptions = self.document.state.previewDebugOptions
+                    self.refreshPreview(debounceMs: 0)
                 } else if self.document.state.isAutoPreviewEnabled {
                     let delay = UInt64(max(100, AppSettings.shared.renderDebounceMs))
                     self.refreshPreview(debounceMs: delay)
@@ -150,6 +158,7 @@ final class PreviewViewController: NSViewController {
         let source = document.state.text
         let fileURL = document.state.previewAssetURL ?? document.state.fileURL
         let root = document.state.projectRootURL
+        let debugOptions = document.state.previewDebugOptions
         let service = renderService
 
         renderTask = Task { @MainActor [weak self] in
@@ -163,7 +172,8 @@ final class PreviewViewController: NSViewController {
                 let output = try await service.render(
                     ctexSource: source,
                     activeFileURL: fileURL,
-                    projectRoot: root
+                    projectRoot: root,
+                    debugOptions: debugOptions
                 )
                 guard !Task.isCancelled else { return }
 

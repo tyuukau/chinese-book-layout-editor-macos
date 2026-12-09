@@ -387,10 +387,14 @@ struct PreviewWebView: NSViewRepresentable {
             let shells = pages.map { page in
                 let w = max(1, page.width)
                 let h = max(1, page.height)
+                let debugLayer: String = page.debugOverlaySvg.isEmpty
+                    ? ""
+                    : "<svg class=\"scene-debug-overlay\" viewBox=\"0 0 \(w) \(h)\" width=\"\(w)\" height=\"\(h)\" aria-hidden=\"true\">\(page.debugOverlaySvg)</svg>"
                 return """
                 <div class="page-shell" data-page-index="\(page.index)" data-base-width="\(w)" data-base-height="\(h)" style="width:\(w * zoom)px;height:\(h * zoom)px;">
                 <div class="scene-page" data-width="\(w)" data-height="\(h)" style="width:\(w)px;height:\(h)px;transform:scale(\(zoom));transform-origin:0 0;">
                 \(page.svg)
+                \(debugLayer)
                 </div>
                 </div>
                 """
@@ -516,6 +520,13 @@ struct PreviewWebView: NSViewRepresentable {
             .scene-missing-glyph {
               color: #d90000;
             }
+            .scene-debug-overlay {
+              position: absolute;
+              inset: 0;
+              pointer-events: none;
+              z-index: 8;
+              overflow: visible;
+            }
             .preview-sync-layer {
               position: absolute;
               inset: 0;
@@ -542,6 +553,7 @@ struct PreviewWebView: NSViewRepresentable {
               document.querySelectorAll('.scene-page').forEach((shell) => {
                 const svg = shell.firstElementChild;
                 if (!svg || svg.tagName.toLowerCase() !== 'svg') return;
+                const debugOverlay = shell.querySelector(':scope > svg.scene-debug-overlay');
                 const batches = Array.from(svg.querySelectorAll('foreignObject.scene-html-text'));
                 if (!batches.length) return;
                 const pageW = Number(shell.dataset.width) || 646;
@@ -607,6 +619,7 @@ struct PreviewWebView: NSViewRepresentable {
                 }
                 graphics(svg, svg.childNodes.length);
                 shell.replaceChildren(fragment);
+                if (debugOverlay) shell.appendChild(debugOverlay);
               });
             })();
             window.__applyTopInset = function(px) {
