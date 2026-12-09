@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 
 @MainActor
@@ -54,22 +55,20 @@ private final class SettingsTabViewController: NSTabViewController {
             size: newWindowSize
         )
 
+        window.title = label
+
         if animated {
             let paneView = tabViewItem.view
-            paneView?.isHidden = true
+            paneView?.alphaValue = 0
             NSAnimationContext.runAnimationGroup { context in
-                context.allowsImplicitAnimation = true
-                context.duration = window.animationResizeTime(frame)
-                window.setFrame(frame, display: true)
-            } completionHandler: { [weak self, weak paneView] in
-                Task { @MainActor in
-                    paneView?.isHidden = false
-                    self?.view.window?.title = label
-                }
+                context.duration = 0.18
+                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                window.animator().setFrame(frame, display: false)
+                paneView?.animator().alphaValue = 1
             }
         } else {
+            tabViewItem.view?.alphaValue = 1
             window.setFrame(frame, display: true)
-            window.title = label
         }
     }
 }
@@ -143,7 +142,7 @@ final class SettingsWindowController: NSWindowController {
     ) -> NSTabViewItem {
         let wrapped = rootView.frame(minWidth: AppearanceSettingsView.minimumWidth)
         let hostingController = NSHostingController(rootView: wrapped)
-        hostingController.sizingOptions = .preferredContentSize
+        hostingController.sizingOptions = .intrinsicContentSize
         let item = NSTabViewItem(viewController: hostingController)
         item.label = label
         item.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: label)

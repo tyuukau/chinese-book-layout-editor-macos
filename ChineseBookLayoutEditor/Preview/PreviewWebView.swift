@@ -161,6 +161,7 @@ struct PreviewWebView: NSViewRepresentable {
 
         private var lastLoadedRevision: Int = -1
         private var lastSourceKey: String = ""
+        private var lastPageBaseSVGs: [String] = []
         private var lastZoom: Double = 1.0
         private var lastTopInset: Double = 32.0
         private var lastHighlightFillCSS: String = ""
@@ -203,12 +204,20 @@ struct PreviewWebView: NSViewRepresentable {
         ) {
             guard revision != lastLoadedRevision, let webView else { return }
             let switchedSource = !lastSourceKey.isEmpty && sourceKey != lastSourceKey
+            let baseSVGs = pages.map(\.svg)
             lastLoadedRevision = revision
             lastSourceKey = sourceKey
             lastZoom = zoom
             lastTopInset = topInset
             lastHighlightFillCSS = highlightFillCSS
             lastHighlightOutlineCSS = highlightOutlineCSS
+
+            // Fast in-place update when only debug overlays changed (zero HTML reload / zero flicker)
+            if isDocumentReady && !switchedSource && baseSVGs == lastPageBaseSVGs {
+                applyDebugOverlays(pages: pages, in: webView)
+                return
+            }
+            lastPageBaseSVGs = baseSVGs
 
             if switchedSource {
                 savedScrollRatio = 0.0
@@ -298,6 +307,13 @@ struct PreviewWebView: NSViewRepresentable {
             let fillArg = (try? String(data: JSONEncoder().encode(fillCSS), encoding: .utf8)) ?? "\"rgba(10,132,255,0.24)\""
             let outlineArg = (try? String(data: JSONEncoder().encode(outlineCSS), encoding: .utf8)) ?? "\"rgba(10,132,255,0.95)\""
             webView.evaluateJavaScript("window.__applyHighlightColors && window.__applyHighlightColors(\(fillArg), \(outlineArg));")
+        }
+
+        private func applyDebugOverlays(pages: [PreviewPageSVG], in webView: WKWebView) {
+            let overlays = pages.map(\.debugOverlaySvg)
+            guard let data = try? JSONEncoder().encode(overlays),
+                  let json = String(data: data, encoding: .utf8) else { return }
+            webView.evaluateJavaScript("window.__setDebugOverlays && window.__setDebugOverlays(\(json));")
         }
 
         func scrollToPage(_ oneBasedPage: Int) {
@@ -496,6 +512,9 @@ struct PreviewWebView: NSViewRepresentable {
               overflow: visible;
               pointer-events: none;
             }
+            .scene-page:not([data-mounted="true"]) foreignObject.scene-html-text {
+              visibility: hidden;
+            }
             .scene-column-layer {
               position: relative;
               width: 0;
@@ -552,10 +571,16 @@ struct PreviewWebView: NSViewRepresentable {
             (function mountAllBrowserPages() {
               document.querySelectorAll('.scene-page').forEach((shell) => {
                 const svg = shell.firstElementChild;
-                if (!svg || svg.tagName.toLowerCase() !== 'svg') return;
+                if (!svg || svg.tagName.toLowerCase() !== 'svg') {
+                  shell.dataset.mounted = 'true';
+                  return;
+                }
                 const debugOverlay = shell.querySelector(':scope > svg.scene-debug-overlay');
                 const batches = Array.from(svg.querySelectorAll('foreignObject.scene-html-text'));
-                if (!batches.length) return;
+                if (!batches.length) {
+                  shell.dataset.mounted = 'true';
+                  return;
+                }
                 const pageW = Number(shell.dataset.width) || 646;
                 const pageH = Number(shell.dataset.height) || 460;
                 const fragment = document.createDocumentFragment();
@@ -620,8 +645,35 @@ struct PreviewWebView: NSViewRepresentable {
                 graphics(svg, svg.childNodes.length);
                 shell.replaceChildren(fragment);
                 if (debugOverlay) shell.appendChild(debugOverlay);
+                shell.dataset.mounted = 'true';
               });
             })();
+            window.__setDebugOverlays = function(overlays) {
+              const SVG_NS = 'http://www.w3.org/2000/svg';
+              document.querySelectorAll('.page-shell').forEach((pageShell) => {
+                const idx = Number(pageShell.dataset.pageIndex);
+                const scenePage = pageShell.querySelector('.scene-page');
+                if (!scenePage) return;
+                scenePage.querySelector(':scope > svg.scene-debug-overlay')?.remove();
+                const markup = Array.isArray(overlays) ? overlays[idx] : '';
+                if (!markup) return;
+                const w = Number(scenePage.dataset.width) || 646;
+                const h = Number(scenePage.dataset.height) || 460;
+                const svg = document.createElementNS(SVG_NS, 'svg');
+                svg.setAttribute('class', 'scene-debug-overlay');
+                svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+                svg.setAttribute('width', String(w));
+                svg.setAttribute('height', String(h));
+                svg.setAttribute('aria-hidden', 'true');
+                svg.innerHTML = markup;
+                const syncLayer = scenePage.querySelector(':scope > .preview-sync-layer');
+                if (syncLayer) {
+                  scenePage.insertBefore(svg, syncLayer);
+                } else {
+                  scenePage.appendChild(svg);
+                }
+              });
+            };
             window.__applyTopInset = function(px) {
               const inset = Math.max(0, Number(px) || 32);
               document.documentElement.style.setProperty('--preview-top-inset', inset + 'px');
