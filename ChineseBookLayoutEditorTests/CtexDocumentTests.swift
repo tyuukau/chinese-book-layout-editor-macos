@@ -1166,16 +1166,12 @@ final class CtexDocumentTests: XCTestCase {
         let windowController = DocumentWindowController(document: doc)
         XCTAssertEqual(windowController.window?.toolbarStyle, .unified)
         XCTAssertEqual(windowController.windowTitle(forDocumentDisplayName: "main.ctex"), "the_way_of_archery")
-        let saveItem = try XCTUnwrap(windowController.window?.toolbar?.items.first(where: { $0.itemIdentifier.rawValue == "saveDocument" }))
-        let unifiedImageSize = try XCTUnwrap(saveItem.image?.size)
 
         settings.windowToolbarStyle = .unifiedCompact
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(windowController.window?.toolbarStyle, .unifiedCompact)
         XCTAssertEqual(windowController.windowTitle(forDocumentDisplayName: "main.ctex"), "the_way_of_archery — main.ctex")
         XCTAssertEqual(windowController.window?.subtitle, "")
-        let compactImageSize = try XCTUnwrap(saveItem.image?.size)
-        XCTAssertLessThan(compactImageSize.height, unifiedImageSize.height)
         XCTAssertEqual(
             UserDefaults.standard.string(forKey: "settings.appearance.toolbarStyle"),
             WindowToolbarStyle.unifiedCompact.rawValue

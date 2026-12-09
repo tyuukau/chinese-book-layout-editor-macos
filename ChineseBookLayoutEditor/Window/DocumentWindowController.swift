@@ -18,33 +18,6 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         static let togglePreview = NSToolbarItem.Identifier("togglePreview")
     }
 
-    private static let toolbarSymbolNames: [NSToolbarItem.Identifier: String] = [
-        ToolbarItemID.toggleSidebar: "sidebar.left",
-        ToolbarItemID.saveDocument: "square.and.arrow.down",
-        ToolbarItemID.findInDocument: "magnifyingglass",
-        ToolbarItemID.undoEdit: "arrow.uturn.backward",
-        ToolbarItemID.redoEdit: "arrow.uturn.forward",
-        ToolbarItemID.renderPreview: "play.fill",
-        ToolbarItemID.exportPDF: "arrow.down.doc",
-        ToolbarItemID.togglePreview: "rectangle.split.2x1",
-    ]
-
-    private static let compactSymbolConfig = NSImage.SymbolConfiguration(scale: .small)
-
-    private static func toolbarImage(
-        symbolName: String,
-        accessibilityDescription: String,
-        style: WindowToolbarStyle
-    ) -> NSImage? {
-        let base = NSImage(systemSymbolName: symbolName, accessibilityDescription: accessibilityDescription)
-        switch style {
-        case .unified:
-            return base
-        case .unifiedCompact:
-            return base?.withSymbolConfiguration(compactSymbolConfig)
-        }
-    }
-
     init(document: CtexDocument) {
         self.ctexDocument = document
         self.splitViewController = MainSplitViewController(document: document)
@@ -133,20 +106,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
             window.contentView?.needsLayout = true
             window.contentView?.layoutSubtreeIfNeeded()
         }
-        updateToolbarItemImages()
         updateWindowTitle()
-    }
-
-    private func updateToolbarItemImages() {
-        let style = AppSettings.shared.windowToolbarStyle
-        for item in window?.toolbar?.items ?? [] {
-            guard let symbolName = Self.toolbarSymbolNames[item.itemIdentifier] else { continue }
-            item.image = Self.toolbarImage(
-                symbolName: symbolName,
-                accessibilityDescription: item.paletteLabel,
-                style: style
-            )
-        }
     }
 
     // MARK: - Actions
@@ -383,11 +343,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         item.label = label
         item.paletteLabel = paletteLabel
         item.toolTip = toolTip
-        item.image = Self.toolbarImage(
-            symbolName: symbolName,
-            accessibilityDescription: paletteLabel,
-            style: AppSettings.shared.windowToolbarStyle
-        )
+        item.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: paletteLabel)
         item.target = self
         item.action = action
         return item
