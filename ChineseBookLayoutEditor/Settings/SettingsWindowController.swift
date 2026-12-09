@@ -92,16 +92,16 @@ final class SettingsWindowController: NSWindowController {
         )
         tabViewController.addTabViewItem(
             Self.makeTabItem(
-                label: "Editor",
-                symbolName: "doc.text",
-                rootView: EditorSettingsView(settings: settings)
+                label: "Appearance",
+                symbolName: "paintbrush",
+                rootView: AppearanceSettingsView(settings: settings)
             )
         )
         tabViewController.addTabViewItem(
             Self.makeTabItem(
-                label: "Appearance",
-                symbolName: "paintbrush",
-                rootView: AppearanceSettingsView(settings: settings)
+                label: "Editor",
+                symbolName: "doc.text",
+                rootView: EditorSettingsView(settings: settings)
             )
         )
         tabViewController.addTabViewItem(
