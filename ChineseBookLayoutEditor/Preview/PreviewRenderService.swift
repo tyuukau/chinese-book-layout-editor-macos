@@ -113,11 +113,27 @@ protocol PreviewRenderService: Sendable {
         ctexSource: String,
         activeFileURL: URL?,
         projectRoot: URL?,
-        debugOptions: PreviewDebugOptions
+        debugOptions: PreviewDebugOptions,
+        fileOverrides: [URL: String]
     ) async throws -> PreviewRenderOutput
 }
 
 extension PreviewRenderService {
+    func render(
+        ctexSource: String,
+        activeFileURL: URL?,
+        projectRoot: URL?,
+        debugOptions: PreviewDebugOptions
+    ) async throws -> PreviewRenderOutput {
+        try await render(
+            ctexSource: ctexSource,
+            activeFileURL: activeFileURL,
+            projectRoot: projectRoot,
+            debugOptions: debugOptions,
+            fileOverrides: [:]
+        )
+    }
+
     func render(
         ctexSource: String,
         activeFileURL: URL?,
@@ -127,7 +143,8 @@ extension PreviewRenderService {
             ctexSource: ctexSource,
             activeFileURL: activeFileURL,
             projectRoot: projectRoot,
-            debugOptions: PreviewDebugOptions()
+            debugOptions: PreviewDebugOptions(),
+            fileOverrides: [:]
         )
     }
 }
@@ -137,7 +154,8 @@ struct StubPreviewRenderService: PreviewRenderService {
         ctexSource: String,
         activeFileURL: URL?,
         projectRoot: URL?,
-        debugOptions: PreviewDebugOptions
+        debugOptions: PreviewDebugOptions,
+        fileOverrides: [URL: String]
     ) async throws -> PreviewRenderOutput {
         PreviewRenderOutput(pages: [], renderDurationMs: 0)
     }
@@ -194,7 +212,8 @@ struct NodePreviewRenderService: PreviewRenderService {
         ctexSource: String,
         activeFileURL: URL?,
         projectRoot: URL?,
-        debugOptions: PreviewDebugOptions = PreviewDebugOptions()
+        debugOptions: PreviewDebugOptions = PreviewDebugOptions(),
+        fileOverrides: [URL: String] = [:]
     ) async throws -> PreviewRenderOutput {
         let startTime = CFAbsoluteTimeGetCurrent()
 
@@ -239,7 +258,8 @@ struct NodePreviewRenderService: PreviewRenderService {
         let (decoded, _) = try await runJSRender(
             projectRoot: projectRoot,
             engineRoot: engineRoot,
-            payload: payload
+            payload: payload,
+            fileOverrides: fileOverrides
         )
 
         if let errorMessage = decoded.error, !errorMessage.isEmpty {
@@ -450,7 +470,8 @@ struct NodePreviewRenderService: PreviewRenderService {
         ctexSource: String,
         activeFileURL: URL?,
         projectRoot: URL?,
-        outputURL: URL
+        outputURL: URL,
+        fileOverrides: [URL: String] = [:]
     ) async throws {
         let engineRoot = CtexDiagnosticsService.resolveEngineRootURL()
         guard NativeRenderWorkerClient.isAvailable(engineRoot: engineRoot) else {
@@ -466,12 +487,18 @@ struct NodePreviewRenderService: PreviewRenderService {
             return relActive
         }()
 
+        let entryURL = (projectRoot ?? URL(fileURLWithPath: "/")).appendingPathComponent(entryPath)
+        let entryOverride = fileOverrides[ProjectFileService.canonicalURL(entryURL)]
+        let entryText = entryPath == relActive
+            ? ctexSource
+            : (entryOverride ?? (try? String(contentsOf: entryURL, encoding: .utf8)) ?? ctexSource)
+
         // PDF export always renders the project entry (main.ctex when present)
         let payload = RenderInputPayload(
             hasProjectRoot: projectRoot != nil,
             entryPath: entryPath,
             activePath: entryPath,
-            activeText: entryPath == relActive ? ctexSource : (try? String(contentsOf: (projectRoot ?? URL(fileURLWithPath: "/")).appendingPathComponent(entryPath), encoding: .utf8)) ?? ctexSource,
+            activeText: entryText,
             sceneOnly: true,
             debugOptions: nil
         )
@@ -479,7 +506,8 @@ struct NodePreviewRenderService: PreviewRenderService {
         let (decoded, rawSceneData) = try await runJSRender(
             projectRoot: projectRoot,
             engineRoot: engineRoot,
-            payload: payload
+            payload: payload,
+            fileOverrides: fileOverrides
         )
 
         if let errorMessage = decoded.error, !errorMessage.isEmpty {
@@ -556,7 +584,8 @@ struct NodePreviewRenderService: PreviewRenderService {
     private func runJSRender(
         projectRoot: URL?,
         engineRoot: URL?,
-        payload: RenderInputPayload
+        payload: RenderInputPayload,
+        fileOverrides: [URL: String] = [:]
     ) async throws -> (RenderOutputPayload, Data?) {
         let inputData = try JSONEncoder().encode(payload)
         guard let payloadJSON = String(data: inputData, encoding: .utf8) else {
@@ -568,7 +597,8 @@ struct NodePreviewRenderService: PreviewRenderService {
             outputData = try await WoodblockJSEngine.shared.render(
                 payloadJSON: payloadJSON,
                 projectRoot: projectRoot,
-                engineRoot: engineRoot
+                engineRoot: engineRoot,
+                fileOverrides: fileOverrides
             )
         } catch {
             throw PreviewRenderError.renderFailed(error.localizedDescription)

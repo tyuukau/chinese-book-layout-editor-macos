@@ -265,14 +265,7 @@ final class SidebarViewController: NSViewController {
     }
 
     private func flushActiveDocumentIfAffected(by url: URL) throws {
-        guard document.isDocumentEdited,
-              let activeURL = document.fileURL,
-              ProjectFileService.isSameOrDescendant(activeURL, of: url) else {
-            return
-        }
-        let encoded = try document.data(ofType: document.fileType ?? "com.tyuukau.ctex")
-        try encoded.write(to: activeURL, options: .atomic)
-        document.updateChangeCount(.changeCleared)
+        try document.flushDirtyBuffersIfAffected(by: url)
     }
 
     private func presentNamePrompt(

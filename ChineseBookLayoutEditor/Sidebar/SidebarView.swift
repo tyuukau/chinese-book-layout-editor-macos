@@ -169,6 +169,7 @@ struct SidebarView: View {
                 nodes: state.projectFiles,
                 projectRootURL: state.projectRootURL,
                 activeFileURL: state.previewAssetURL ?? state.fileURL,
+                dirtyFileURLs: state.dirtyCanonicalURLs,
                 onOpenFile: onOpenFile,
                 onSelectNode: { selectedNodeURL = $0 },
                 actions: fileActions

@@ -115,25 +115,29 @@ actor WoodblockJSEngine {
     func render(
         payloadJSON: String,
         projectRoot: URL?,
-        engineRoot: URL?
+        engineRoot: URL?,
+        fileOverrides: [URL: String] = [:]
     ) async throws -> Data {
         try await invoke(
             method: "render",
             payloadJSON: payloadJSON,
             projectRoot: projectRoot,
-            engineRoot: engineRoot
+            engineRoot: engineRoot,
+            fileOverrides: fileOverrides
         )
     }
 
     func diagnose(
         payloadJSON: String,
-        projectRoot: URL?
+        projectRoot: URL?,
+        fileOverrides: [URL: String] = [:]
     ) async throws -> Data {
         try await invoke(
             method: "diagnose",
             payloadJSON: payloadJSON,
             projectRoot: projectRoot,
-            engineRoot: nil
+            engineRoot: nil,
+            fileOverrides: fileOverrides
         )
     }
 
@@ -307,12 +311,16 @@ actor WoodblockJSEngine {
         method: String,
         payloadJSON: String,
         projectRoot: URL?,
-        engineRoot: URL?
+        engineRoot: URL?,
+        fileOverrides: [URL: String] = [:]
     ) async throws -> Data {
         let ctx = try ensureContext()
 
         let normalizedRoot = projectRoot?.standardizedFileURL
         let resolvedEngineRoot = engineRoot ?? CtexDiagnosticsService.resolveEngineRootURL()
+        let canonicalOverrides: [URL: String] = Dictionary(
+            uniqueKeysWithValues: fileOverrides.map { (ProjectFileService.canonicalURL($0.key), $0.value) }
+        )
 
         return try await withCheckedThrowingContinuation { continuation in
             let resumed = OSAllocatedUnfairLock(initialState: false)
@@ -345,6 +353,10 @@ actor WoodblockJSEngine {
                         "ok": false,
                         "error": "Included file \"\(relPath)\" escapes the project folder."
                     ]
+                }
+                let canonicalCandidate = ProjectFileService.canonicalURL(candidate)
+                if let overrideContent = canonicalOverrides[canonicalCandidate] {
+                    return ["ok": true, "content": overrideContent]
                 }
                 do {
                     let content = try String(contentsOf: candidate, encoding: .utf8)

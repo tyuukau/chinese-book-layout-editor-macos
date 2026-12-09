@@ -17,6 +17,16 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
     private var hoverDwellTask: Task<Void, Never>?
     private var hoverRequestID: UInt64 = 0
     private var isApplyingCompletion = false
+    private var isSwitchingBuffer = false
+    private var undoManagersByBufferID: [UUID: UndoManager] = [:]
+    private let fallbackUndoManager = UndoManager()
+
+    var topBarHeight: CGFloat = 32 {
+        didSet {
+            guard isViewLoaded, abs(oldValue - topBarHeight) > 0.5 else { return }
+            updateScrollViewTopInset()
+        }
+    }
 
     init(document: CtexDocument) {
         self.document = document
@@ -52,7 +62,7 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
         scrollView.borderType = .noBorder
         scrollView.drawsBackground = true
         scrollView.automaticallyAdjustsContentInsets = false
-        scrollView.contentInsets = NSEdgeInsets(top: 32, left: 0, bottom: 0, right: 0)
+        scrollView.contentInsets = NSEdgeInsets(top: topBarHeight, left: 0, bottom: 0, right: 0)
         scrollView.contentView.postsBoundsChangedNotifications = true
         scrollView.documentView = textView
 
@@ -101,27 +111,76 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
 
     override func viewDidLayout() {
         super.viewDidLayout()
-        let topInset = view.safeAreaInsets.top + 32
+        updateScrollViewTopInset()
+    }
+
+    private func updateScrollViewTopInset() {
+        let topInset = view.safeAreaInsets.top + topBarHeight
         if abs(scrollView.contentInsets.top - topInset) > 0.5 {
             scrollView.contentInsets = NSEdgeInsets(top: topInset, left: 0, bottom: 0, right: 0)
         }
+    }
+
+    func captureActiveBufferViewState() {
+        guard isViewLoaded, !isSwitchingBuffer,
+              let activeID = document.state.activeBufferID else {
+            return
+        }
+        let range = textView.selectedRange()
+        let scrollY = scrollView.contentView.bounds.origin.y
+        document.state.setViewState(
+            BufferViewState(selectedRange: range, scrollOriginY: scrollY),
+            for: activeID
+        )
+    }
+
+    private func pruneClosedUndoManagers() {
+        let openIDs = Set(document.state.openBuffers.map(\.id))
+        undoManagersByBufferID = undoManagersByBufferID.filter { openIDs.contains($0.key) }
     }
 
     // MARK: - Observation
 
     private func observeActiveFileSwitch() {
         withObservationTracking {
+            _ = document.state.activeBufferID
             _ = document.state.fileURL
+            _ = document.state.bufferReloadToken
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.document.replaceTextStorageContent(with: self.document.state.text)
-                self.textView.setSelectedRange(NSRange(location: 0, length: 0))
+                self.isSwitchingBuffer = true
+                self.dismissEditorPopovers()
+                self.pruneClosedUndoManagers()
+
+                let nextText = self.document.state.text
+                self.document.replaceTextStorageContent(with: nextText)
                 self.textView.applyTypography()
                 self.textView.applyTheme()
                 self.document.syntaxController.highlightAll()
                 self.lineNumberView?.updateThickness()
+
+                let nsLen = (nextText as NSString).length
+                if let activeID = self.document.state.activeBufferID {
+                    let saved = self.document.state.viewState(for: activeID)
+                    let safeLoc = max(0, min(nsLen, saved.selectedRange.location))
+                    let safeLen = max(0, min(nsLen - safeLoc, saved.selectedRange.length))
+                    self.textView.setSelectedRange(NSRange(location: safeLoc, length: safeLen))
+
+                    let clipView = self.scrollView.contentView
+                    let proposed = NSRect(
+                        origin: NSPoint(x: clipView.bounds.origin.x, y: saved.scrollOriginY),
+                        size: clipView.bounds.size
+                    )
+                    let constrained = clipView.constrainBoundsRect(proposed)
+                    clipView.scroll(to: constrained.origin)
+                    self.scrollView.reflectScrolledClipView(clipView)
+                } else {
+                    self.textView.setSelectedRange(NSRange(location: 0, length: 0))
+                }
+
                 self.updateCursorPosition()
+                self.isSwitchingBuffer = false
                 self.observeActiveFileSwitch()
             }
         }
@@ -286,9 +345,11 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
             }
         }
         let activeURL = document.state.fileURL?.standardizedFileURL
+        let openContents = document.state.openBufferContentsByCanonicalURL()
         for url in document.state.projectCtexFileURLs() {
             if url.standardizedFileURL == activeURL { continue }
-            guard let content = try? String(contentsOf: url, encoding: .utf8),
+            let canonical = ProjectFileService.canonicalURL(url)
+            guard let content = openContents[canonical] ?? (try? String(contentsOf: url, encoding: .utf8)),
                   let configured = try? await WoodblockJSEngine.shared.configuredInstalledFonts(in: content) else {
                 continue
             }
@@ -338,13 +399,15 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
     private func resolveFontSetupTargetURL() async -> URL? {
         let candidates = document.state.projectCtexFileURLs()
         let activeURL = document.state.fileURL?.standardizedFileURL
+        let openContents = document.state.openBufferContentsByCanonicalURL()
 
         for url in candidates {
             let content: String
             if url.standardizedFileURL == activeURL {
                 content = textView.string
             } else {
-                content = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+                let canonical = ProjectFileService.canonicalURL(url)
+                content = openContents[canonical] ?? (try? String(contentsOf: url, encoding: .utf8)) ?? ""
             }
             if (try? await WoodblockJSEngine.shared.hasFontSetupBlock(in: content)) == true {
                 return url
@@ -425,9 +488,26 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
 
     // MARK: - NSTextViewDelegate
 
+    func undoManager(for view: NSTextView) -> UndoManager? {
+        guard let activeID = document.state.activeBufferID else {
+            return fallbackUndoManager
+        }
+        if let existing = undoManagersByBufferID[activeID] {
+            return existing
+        }
+        let manager = UndoManager()
+        undoManagersByBufferID[activeID] = manager
+        return manager
+    }
+
     func textDidChange(_ notification: Notification) {
+        guard !isSwitchingBuffer else { return }
         document.state.updateText(textView.string)
-        document.updateChangeCount(.changeDone)
+        if document.state.openBuffers.isEmpty {
+            document.updateChangeCount(.changeDone)
+        } else {
+            document.syncChangeCount()
+        }
         document.syntaxController.scheduleHighlight()
         lineNumberView?.updateThickness()
         updateCursorPosition()
@@ -441,6 +521,7 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
 
     func textViewDidChangeSelection(_ notification: Notification) {
         updateCursorPosition()
+        captureActiveBufferViewState()
         if !isApplyingCompletion, let active = completionController.currentResult {
             let sel = textView.selectedRange()
             if sel.length > 0 || sel.location < active.from || sel.location > active.to + 1 {
@@ -526,6 +607,7 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.captureActiveBufferViewState()
                 self?.dismissEditorPopovers()
             }
         }
@@ -735,13 +817,15 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
         }
         walk(document.state.projectFiles)
 
+        let openContents = document.state.openBufferContentsByCanonicalURL()
         var extraSources: [String] = []
         var totalBytes = 0
         let maxFiles = 20
         let maxBytes = 512 * 1024
         for url in ctexURLs.prefix(maxFiles) {
             guard totalBytes < maxBytes else { break }
-            if let text = try? String(contentsOf: url, encoding: .utf8) {
+            let canonical = ProjectFileService.canonicalURL(url)
+            if let text = openContents[canonical] ?? (try? String(contentsOf: url, encoding: .utf8)) {
                 totalBytes += text.utf8.count
                 extraSources.append(text)
             }

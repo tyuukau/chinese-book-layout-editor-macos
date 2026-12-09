@@ -159,6 +159,7 @@ final class PreviewViewController: NSViewController {
         let fileURL = document.state.previewAssetURL ?? document.state.fileURL
         let root = document.state.projectRootURL
         let debugOptions = document.state.previewDebugOptions
+        let fileOverrides = document.state.unsavedFileOverrides()
         let service = renderService
 
         renderTask = Task { @MainActor [weak self] in
@@ -173,7 +174,8 @@ final class PreviewViewController: NSViewController {
                     ctexSource: source,
                     activeFileURL: fileURL,
                     projectRoot: root,
-                    debugOptions: debugOptions
+                    debugOptions: debugOptions,
+                    fileOverrides: fileOverrides
                 )
                 guard !Task.isCancelled else { return }
 

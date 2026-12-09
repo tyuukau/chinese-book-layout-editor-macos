@@ -79,6 +79,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         withObservationTracking {
             _ = ctexDocument.state.projectRootURL
             _ = ctexDocument.state.fileURL
+            _ = ctexDocument.state.activeBufferID
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.updateWindowTitle()
@@ -123,6 +124,40 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         ctexDocument.save(sender)
     }
 
+    @objc func saveAllDocuments(_ sender: Any?) {
+        splitViewController.textEditorViewController.saveAllBuffers()
+    }
+
+    @objc func closeTabOrWindow(_ sender: Any?) {
+        if ctexDocument.state.openBuffers.count > 1 {
+            splitViewController.textEditorViewController.closeActiveBuffer()
+        } else {
+            window?.performClose(sender)
+        }
+    }
+
+    @objc func closeOtherTabs(_ sender: Any?) {
+        splitViewController.textEditorViewController.closeOtherBuffers()
+    }
+
+    @objc func closeSavedTabs(_ sender: Any?) {
+        splitViewController.textEditorViewController.closeSavedBuffers()
+    }
+
+    @objc func closeAllTabs(_ sender: Any?) {
+        splitViewController.textEditorViewController.closeAllBuffers()
+    }
+
+    @objc func selectPreviousTab(_ sender: Any?) {
+        splitViewController.textEditorViewController.editorTextViewController.captureActiveBufferViewState()
+        ctexDocument.activatePreviousBuffer()
+    }
+
+    @objc func selectNextTab(_ sender: Any?) {
+        splitViewController.textEditorViewController.editorTextViewController.captureActiveBufferViewState()
+        ctexDocument.activateNextBuffer()
+    }
+
     @objc func findInDocument(_ sender: Any?) {
         splitViewController.textEditorViewController.showFindBar()
     }
@@ -157,13 +192,15 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
             let source = self.ctexDocument.state.text
             let activeURL = self.ctexDocument.state.fileURL
             let projectRoot = self.ctexDocument.state.projectRootURL
+            let fileOverrides = self.ctexDocument.state.unsavedFileOverrides()
             Task { @MainActor in
                 do {
                     try await NodePreviewRenderService().exportPDF(
                         ctexSource: source,
                         activeFileURL: activeURL,
                         projectRoot: projectRoot,
-                        outputURL: outputURL
+                        outputURL: outputURL,
+                        fileOverrides: fileOverrides
                     )
                     NSWorkspace.shared.activateFileViewerSelecting([outputURL])
                 } catch {
@@ -192,6 +229,26 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         if menuItem.action == #selector(togglePreview(_:)) {
             menuItem.title = splitViewController.isPreviewCollapsed ? "Show Preview" : "Hide Preview"
             return true
+        }
+        if menuItem.action == #selector(closeTabOrWindow(_:)) {
+            menuItem.title = ctexDocument.state.openBuffers.count > 1 ? "Close Tab" : "Close Window"
+            return true
+        }
+        if menuItem.action == #selector(closeOtherTabs(_:)) {
+            return ctexDocument.state.openBuffers.count > 1
+        }
+        if menuItem.action == #selector(closeSavedTabs(_:)) {
+            return ctexDocument.state.openBuffers.contains { !$0.isDirty }
+        }
+        if menuItem.action == #selector(closeAllTabs(_:)) {
+            return !ctexDocument.state.openBuffers.isEmpty
+        }
+        if menuItem.action == #selector(saveAllDocuments(_:)) {
+            return ctexDocument.state.hasDirtyBuffers
+        }
+        if menuItem.action == #selector(selectPreviousTab(_:))
+            || menuItem.action == #selector(selectNextTab(_:)) {
+            return ctexDocument.state.openBuffers.count > 1
         }
         return true
     }

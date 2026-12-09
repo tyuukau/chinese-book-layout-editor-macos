@@ -7,6 +7,8 @@ import SwiftUI
 final class TextEditorViewController: NSSplitViewController {
     private let document: CtexDocument
     let editorTextViewController: EditorTextViewController
+    private var headerBottomConstraint: NSLayoutConstraint?
+    private var headerHeightConstraint: NSLayoutConstraint?
 
     var textView: EditorTextView {
         editorTextViewController.textView
@@ -21,6 +23,10 @@ final class TextEditorViewController: NSSplitViewController {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    private var currentHeaderHeight: CGFloat {
+        document.state.openBuffers.isEmpty ? 32 : (EditorTabBarView.height + 32)
     }
 
     override func viewDidLoad() {
@@ -42,8 +48,43 @@ final class TextEditorViewController: NSSplitViewController {
         addSplitViewItem(editorItem)
         addSplitViewItem(statusBarItem)
 
-        // Float the frosted tools bar over the top of the scrolling editor view
-        let toolsBarView = EditorToolsBarView(
+        let tabActions = EditorTabBarActions(
+            onActivate: { [weak self] id in
+                guard let self else { return }
+                self.editorTextViewController.captureActiveBufferViewState()
+                self.document.activateBuffer(id: id)
+            },
+            onClose: { [weak self] id in
+                self?.closeBuffer(id: id)
+            },
+            onCloseOthers: { [weak self] keepID in
+                self?.closeOtherBuffers(keeping: keepID)
+            },
+            onCloseSaved: { [weak self] in
+                self?.closeSavedBuffers()
+            },
+            onCloseAll: { [weak self] in
+                self?.closeAllBuffers()
+            },
+            onSave: { [weak self] id in
+                guard let self else { return }
+                do {
+                    try self.document.saveBuffer(id: id)
+                } catch {
+                    NSApp.presentError(error)
+                }
+            },
+            onSaveAll: { [weak self] in
+                self?.saveAllBuffers()
+            },
+            onRevealInFinder: { url in
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            }
+        )
+
+        let headerView = EditorHeaderBarView(
+            state: document.state,
+            tabActions: tabActions,
             onInsertSnippet: { [weak self] snippet, offset in
                 self?.editorTextViewController.insertSnippet(snippet, cursorOffsetFromEnd: offset)
             },
@@ -61,9 +102,10 @@ final class TextEditorViewController: NSSplitViewController {
                 self?.editorTextViewController.applyFontSetupSelection(font)
             }
         )
-        let toolsBarController = NSHostingController(rootView: toolsBarView)
-        toolsBarController.sizingOptions = []
-        editorTextViewController.addChild(toolsBarController)
+
+        let headerController = NSHostingController(rootView: headerView)
+        headerController.sizingOptions = []
+        editorTextViewController.addChild(headerController)
 
         let blurBar = NSVisualEffectView()
         blurBar.material = .headerView
@@ -71,23 +113,92 @@ final class TextEditorViewController: NSSplitViewController {
         blurBar.state = .followsWindowActiveState
         blurBar.translatesAutoresizingMaskIntoConstraints = false
 
-        let barView = toolsBarController.view
+        let initialHeight = currentHeaderHeight
+        editorTextViewController.topBarHeight = initialHeight
+
+        let barView = headerController.view
         barView.translatesAutoresizingMaskIntoConstraints = false
         blurBar.addSubview(barView)
+        let heightConstraint = barView.heightAnchor.constraint(equalToConstant: initialHeight)
+        self.headerHeightConstraint = heightConstraint
         NSLayoutConstraint.activate([
             barView.bottomAnchor.constraint(equalTo: blurBar.bottomAnchor),
             barView.leadingAnchor.constraint(equalTo: blurBar.leadingAnchor),
             barView.trailingAnchor.constraint(equalTo: blurBar.trailingAnchor),
-            barView.heightAnchor.constraint(equalToConstant: 32)
+            heightConstraint
         ])
 
         editorTextViewController.view.addSubview(blurBar, positioned: .above, relativeTo: editorTextViewController.scrollView)
+        let bottomConstraint = blurBar.bottomAnchor.constraint(
+            equalTo: editorTextViewController.view.safeAreaLayoutGuide.topAnchor,
+            constant: initialHeight
+        )
+        self.headerBottomConstraint = bottomConstraint
         NSLayoutConstraint.activate([
             blurBar.topAnchor.constraint(equalTo: editorTextViewController.view.topAnchor),
             blurBar.leadingAnchor.constraint(equalTo: editorTextViewController.view.leadingAnchor),
             blurBar.trailingAnchor.constraint(equalTo: editorTextViewController.view.trailingAnchor),
-            blurBar.bottomAnchor.constraint(equalTo: editorTextViewController.view.safeAreaLayoutGuide.topAnchor, constant: 32)
+            bottomConstraint
         ])
+
+        observeTabBarVisibility()
+    }
+
+    private func observeTabBarVisibility() {
+        withObservationTracking {
+            _ = document.state.openBuffers.isEmpty
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let nextHeight = self.currentHeaderHeight
+                self.headerHeightConstraint?.constant = nextHeight
+                self.headerBottomConstraint?.constant = nextHeight
+                self.editorTextViewController.topBarHeight = nextHeight
+                self.observeTabBarVisibility()
+            }
+        }
+    }
+
+    // MARK: - Buffer Actions
+
+    func closeBuffer(id: UUID) {
+        editorTextViewController.captureActiveBufferViewState()
+        document.requestCloseBuffers(ids: [id], window: view.window)
+    }
+
+    func closeActiveBuffer() {
+        guard let activeID = document.state.activeBufferID else { return }
+        closeBuffer(id: activeID)
+    }
+
+    func closeOtherBuffers(keeping keepID: UUID? = nil) {
+        guard let targetKeepID = keepID ?? document.state.activeBufferID else { return }
+        let ids = Set(document.state.openBuffers.map(\.id).filter { $0 != targetKeepID })
+        guard !ids.isEmpty else { return }
+        editorTextViewController.captureActiveBufferViewState()
+        document.requestCloseBuffers(ids: ids, window: view.window)
+    }
+
+    func closeSavedBuffers() {
+        let ids = Set(document.state.openBuffers.filter { !$0.isDirty }.map(\.id))
+        guard !ids.isEmpty else { return }
+        editorTextViewController.captureActiveBufferViewState()
+        document.requestCloseBuffers(ids: ids, window: view.window)
+    }
+
+    func closeAllBuffers() {
+        let ids = Set(document.state.openBuffers.map(\.id))
+        guard !ids.isEmpty else { return }
+        editorTextViewController.captureActiveBufferViewState()
+        document.requestCloseBuffers(ids: ids, window: view.window)
+    }
+
+    func saveAllBuffers() {
+        do {
+            try document.saveAllDirtyBuffers()
+        } catch {
+            NSApp.presentError(error)
+        }
     }
 
     // Keep the toolbar and status bar separators non-draggable 1pt hairlines.
@@ -126,5 +237,32 @@ final class TextEditorViewController: NSSplitViewController {
     var onGoToPreview: ((NSRange) -> Void)? {
         get { textView.onGoToPreview }
         set { textView.onGoToPreview = newValue }
+    }
+}
+
+private struct EditorHeaderBarView: View {
+    let state: CtexDocumentState
+    let tabActions: EditorTabBarActions
+    let onInsertSnippet: (String, Int) -> Void
+    let onWrapSelection: (String, String) -> Void
+    let onToggleComment: () -> Void
+    let svgFilesProvider: () -> [ProjectSVGFile]
+    let configuredFontsProvider: @MainActor @Sendable () async -> [String: String]
+    let onSelectFont: (InstalledCJKFont) -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if !state.openBuffers.isEmpty {
+                EditorTabBarView(state: state, actions: tabActions)
+            }
+            EditorToolsBarView(
+                onInsertSnippet: onInsertSnippet,
+                onWrapSelection: onWrapSelection,
+                onToggleComment: onToggleComment,
+                svgFilesProvider: svgFilesProvider,
+                configuredFontsProvider: configuredFontsProvider,
+                onSelectFont: onSelectFont
+            )
+        }
     }
 }

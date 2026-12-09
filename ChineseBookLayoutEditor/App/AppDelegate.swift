@@ -61,8 +61,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let openProjectItem = fileMenu.addItem(withTitle: "Open Project Folder…", action: #selector(DocumentController.openProjectFolder(_:)), keyEquivalent: "o")
         openProjectItem.keyEquivalentModifierMask = [.command, .shift]
         fileMenu.addItem(.separator())
-        fileMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        fileMenu.addItem(withTitle: "Close Tab", action: #selector(DocumentWindowController.closeTabOrWindow(_:)), keyEquivalent: "w")
+        let closeWindowItem = fileMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        closeWindowItem.keyEquivalentModifierMask = [.command, .shift]
+        fileMenu.addItem(withTitle: "Close Other Tabs", action: #selector(DocumentWindowController.closeOtherTabs(_:)), keyEquivalent: "")
+        fileMenu.addItem(withTitle: "Close Saved Tabs", action: #selector(DocumentWindowController.closeSavedTabs(_:)), keyEquivalent: "")
+        fileMenu.addItem(withTitle: "Close All Tabs", action: #selector(DocumentWindowController.closeAllTabs(_:)), keyEquivalent: "")
+        fileMenu.addItem(.separator())
         fileMenu.addItem(withTitle: "Save", action: #selector(NSDocument.save(_:)), keyEquivalent: "s")
+        let saveAllItem = fileMenu.addItem(withTitle: "Save All", action: #selector(DocumentWindowController.saveAllDocuments(_:)), keyEquivalent: "s")
+        saveAllItem.keyEquivalentModifierMask = [.command, .option]
         let saveAsItem = fileMenu.addItem(withTitle: "Save As…", action: #selector(NSDocument.saveAs(_:)), keyEquivalent: "s")
         saveAsItem.keyEquivalentModifierMask = [.command, .shift]
         fileMenu.addItem(withTitle: "Revert to Saved", action: #selector(NSDocument.revertToSaved(_:)), keyEquivalent: "r")
@@ -107,6 +115,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let windowMenu = NSMenu(title: "Window")
         windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        windowMenu.addItem(.separator())
+        let prevTabItem = windowMenu.addItem(withTitle: "Show Previous Tab", action: #selector(DocumentWindowController.selectPreviousTab(_:)), keyEquivalent: "[")
+        prevTabItem.keyEquivalentModifierMask = [.command, .shift]
+        let nextTabItem = windowMenu.addItem(withTitle: "Show Next Tab", action: #selector(DocumentWindowController.selectNextTab(_:)), keyEquivalent: "]")
+        nextTabItem.keyEquivalentModifierMask = [.command, .shift]
         windowMenuItem.submenu = windowMenu
         mainMenu.addItem(windowMenuItem)
         NSApp.windowsMenu = windowMenu

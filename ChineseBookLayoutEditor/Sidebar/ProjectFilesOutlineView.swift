@@ -16,6 +16,7 @@ struct ProjectFilesOutlineView: NSViewRepresentable {
     let nodes: [ProjectFileNode]
     let projectRootURL: URL?
     let activeFileURL: URL?
+    var dirtyFileURLs: Set<URL> = []
     let onOpenFile: (URL) -> Void
     var onSelectNode: (URL?) -> Void = { _ in }
     var actions: ProjectFileActions = ProjectFileActions()
@@ -71,7 +72,8 @@ struct ProjectFilesOutlineView: NSViewRepresentable {
         context.coordinator.updateNodes(
             nodes,
             projectRootURL: projectRootURL,
-            activeFileURL: activeFileURL
+            activeFileURL: activeFileURL,
+            dirtyFileURLs: dirtyFileURLs
         )
         return scrollView
     }
@@ -83,7 +85,8 @@ struct ProjectFilesOutlineView: NSViewRepresentable {
         context.coordinator.updateNodes(
             nodes,
             projectRootURL: projectRootURL,
-            activeFileURL: activeFileURL
+            activeFileURL: activeFileURL,
+            dirtyFileURLs: dirtyFileURLs
         )
     }
 
@@ -96,6 +99,7 @@ struct ProjectFilesOutlineView: NSViewRepresentable {
 
         private var projectRootURL: URL?
         private var nodes: [ProjectFileNode] = []
+        private var dirtyFileURLs: Set<URL> = []
         private var itemWrappers: [URL: OutlineNodeWrapper] = [:]
         private var rootWrappers: [OutlineNodeWrapper] = []
         private var expandedDirectories: Set<URL> = []
@@ -112,13 +116,21 @@ struct ProjectFilesOutlineView: NSViewRepresentable {
             self.actions = actions
         }
 
-        func updateNodes(_ newNodes: [ProjectFileNode], projectRootURL: URL?, activeFileURL: URL?) {
+        func updateNodes(
+            _ newNodes: [ProjectFileNode],
+            projectRootURL: URL?,
+            activeFileURL: URL?,
+            dirtyFileURLs: Set<URL>
+        ) {
             let canonicalRoot = projectRootURL.map(ProjectFileService.canonicalURL)
             if self.projectRootURL != canonicalRoot {
                 self.projectRootURL = canonicalRoot
                 expandedDirectories.removeAll()
                 hasInitializedExpansion = false
             }
+
+            let dirtyChanged = self.dirtyFileURLs != dirtyFileURLs
+            self.dirtyFileURLs = dirtyFileURLs
 
             if nodes != newNodes {
                 nodes = newNodes
@@ -135,6 +147,9 @@ struct ProjectFilesOutlineView: NSViewRepresentable {
                 } else {
                     restoreExpansion(for: rootWrappers)
                 }
+            } else if dirtyChanged, let outlineView, outlineView.numberOfRows > 0 {
+                let rows = IndexSet(integersIn: 0..<outlineView.numberOfRows)
+                outlineView.reloadData(forRowIndexes: rows, columnIndexes: IndexSet(integer: 0))
             }
 
             if let outlineView {
@@ -472,9 +487,11 @@ struct ProjectFilesOutlineView: NSViewRepresentable {
                     return "doc.text"
                 }
             }()
+            let isDirty = !wrapper.node.isDirectory
+                && dirtyFileURLs.contains(ProjectFileService.canonicalURL(wrapper.node.url))
             cell.imageView?.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
-            cell.imageView?.contentTintColor = .secondaryLabelColor
-            cell.textField?.stringValue = wrapper.node.name
+            cell.imageView?.contentTintColor = isDirty ? .controlAccentColor : .secondaryLabelColor
+            cell.textField?.stringValue = isDirty ? "\(wrapper.node.name) •" : wrapper.node.name
             return cell
         }
     }

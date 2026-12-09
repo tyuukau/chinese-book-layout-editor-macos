@@ -105,7 +105,8 @@ enum CtexDiagnosticsService {
         fileURL: URL?,
         projectRootURL: URL?,
         nodeExecutablePath: String? = nil,
-        engineRootURL: URL? = nil
+        engineRootURL: URL? = nil,
+        fileOverrides: [URL: String] = [:]
     ) async -> [CtexProblem] {
         let fontSetupWarnings = detectMissingInstalledFonts(
             activeText: text,
@@ -129,7 +130,11 @@ enum CtexDiagnosticsService {
             activeText: text
         )
 
-        let engineProblems = await runJSDiagnostics(payload: payload, projectRootURL: projectRootURL)
+        let engineProblems = await runJSDiagnostics(
+            payload: payload,
+            projectRootURL: projectRootURL,
+            fileOverrides: fileOverrides
+        )
         guard let engineProblems else {
             return quickDiagnose(text: text, fileURL: fileURL, projectRootURL: projectRootURL)
         }
@@ -174,7 +179,8 @@ enum CtexDiagnosticsService {
 
     private static func runJSDiagnostics(
         payload: EngineInputPayload,
-        projectRootURL: URL?
+        projectRootURL: URL?,
+        fileOverrides: [URL: String] = [:]
     ) async -> [CtexProblem]? {
         guard let inputData = try? JSONEncoder().encode(payload),
               let payloadJSON = String(data: inputData, encoding: .utf8) else {
@@ -183,7 +189,8 @@ enum CtexDiagnosticsService {
 
         guard let outputData = try? await WoodblockJSEngine.shared.diagnose(
             payloadJSON: payloadJSON,
-            projectRoot: projectRootURL
+            projectRoot: projectRootURL,
+            fileOverrides: fileOverrides
         ),
               let decoded = try? JSONDecoder().decode(EngineOutputPayload.self, from: outputData) else {
             return nil

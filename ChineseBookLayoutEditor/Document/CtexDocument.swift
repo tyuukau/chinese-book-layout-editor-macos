@@ -67,12 +67,21 @@ struct CtexProblem: Identifiable, Hashable, Sendable {
     }
 }
 
+struct BufferViewState: Equatable, Sendable {
+    var selectedRange: NSRange = NSRange(location: 0, length: 0)
+    var scrollOriginY: CGFloat = 0
+}
+
 @Observable
 @MainActor
 final class CtexDocumentState {
     var text: String
     var fileURL: URL?
     var projectRootURL: URL?
+    var openBuffers: [EditorBuffer] = []
+    var activeBufferID: UUID?
+    var bufferReloadToken: Int = 0
+    @ObservationIgnored var bufferViewStates: [UUID: BufferViewState] = [:]
     var projectFiles: [ProjectFileNode] = []
     var outlineItems: [OutlineItem] = []
     var problems: [CtexProblem] = []
@@ -125,7 +134,71 @@ final class CtexDocumentState {
         scheduleDiagnostics()
     }
 
+    var activeBuffer: EditorBuffer? {
+        guard let activeBufferID else { return nil }
+        return openBuffers.first(where: { $0.id == activeBufferID })
+    }
+
+    var dirtyBuffers: [EditorBuffer] {
+        openBuffers.filter(\.isDirty)
+    }
+
+    var hasDirtyBuffers: Bool {
+        openBuffers.contains(where: \.isDirty)
+    }
+
+    var dirtyCanonicalURLs: Set<URL> {
+        Set(openBuffers.filter(\.isDirty).map(\.canonicalURL))
+    }
+
+    func buffer(for url: URL) -> EditorBuffer? {
+        let canonical = ProjectFileService.canonicalURL(url)
+        return openBuffers.first(where: { $0.canonicalURL == canonical })
+    }
+
+    func unsavedFileOverrides() -> [URL: String] {
+        var overrides: [URL: String] = [:]
+        for buffer in openBuffers where buffer.isDirty {
+            overrides[buffer.canonicalURL] = buffer.content
+        }
+        return overrides
+    }
+
+    func openBufferContentsByCanonicalURL() -> [URL: String] {
+        var map: [URL: String] = [:]
+        for buffer in openBuffers {
+            map[buffer.canonicalURL] = buffer.content
+        }
+        return map
+    }
+
+    @discardableResult
+    func ensureOpenBuffer(url: URL, content: String, savedContent: String? = nil) -> EditorBuffer {
+        let canonical = ProjectFileService.canonicalURL(url)
+        if let idx = openBuffers.firstIndex(where: { $0.canonicalURL == canonical }) {
+            activeBufferID = openBuffers[idx].id
+            return openBuffers[idx]
+        }
+        let buffer = EditorBuffer(url: url, content: content, savedContent: savedContent ?? content)
+        openBuffers.append(buffer)
+        activeBufferID = buffer.id
+        return buffer
+    }
+
+    func setViewState(_ viewState: BufferViewState, for bufferID: UUID) {
+        bufferViewStates[bufferID] = viewState
+    }
+
+    func viewState(for bufferID: UUID) -> BufferViewState {
+        bufferViewStates[bufferID] ?? BufferViewState()
+    }
+
     func updateText(_ newValue: String) {
+        if let activeBufferID,
+           let idx = openBuffers.firstIndex(where: { $0.id == activeBufferID }),
+           openBuffers[idx].content != newValue {
+            openBuffers[idx].content = newValue
+        }
         guard text != newValue else { return }
         text = newValue
         recomputeMetrics()
@@ -151,6 +224,7 @@ final class CtexDocumentState {
         let snapshotText = text
         let snapshotFile = fileURL
         let snapshotRoot = projectRootURL
+        let snapshotOverrides = unsavedFileOverrides()
         diagnosticsTask = Task { @MainActor [weak self] in
             if debounceMs > 0 {
                 try? await Task.sleep(nanoseconds: debounceMs * 1_000_000)
@@ -159,7 +233,8 @@ final class CtexDocumentState {
             let found = await CtexDiagnosticsService.diagnose(
                 text: snapshotText,
                 fileURL: snapshotFile,
-                projectRootURL: snapshotRoot
+                projectRootURL: snapshotRoot,
+                fileOverrides: snapshotOverrides
             )
             guard !Task.isCancelled, self.text == snapshotText, self.fileURL == snapshotFile else { return }
             self.problems = found
@@ -510,7 +585,7 @@ final class CtexDocument: NSDocument {
     }
 
     override class var autosavesInPlace: Bool {
-        true
+        false
     }
 
     override func makeWindowControllers() {
@@ -532,6 +607,27 @@ final class CtexDocument: NSDocument {
         return data
     }
 
+    override func write(to url: URL, ofType typeName: String) throws {
+        try super.write(to: url, ofType: typeName)
+        MainActor.assumeIsolated {
+            let canonical = ProjectFileService.canonicalURL(url)
+            if let idx = state.openBuffers.firstIndex(where: { $0.canonicalURL == canonical }) {
+                state.openBuffers[idx].url = url
+                state.openBuffers[idx].content = state.text
+                state.openBuffers[idx].savedContent = state.text
+                state.activeBufferID = state.openBuffers[idx].id
+            } else {
+                state.ensureOpenBuffer(url: url, content: state.text, savedContent: state.text)
+            }
+            state.fileURL = url
+            if state.projectRootURL == nil {
+                state.inferProjectRootIfNeeded(from: url)
+            }
+            state.reloadProjectFiles()
+            syncChangeCount()
+        }
+    }
+
     override func read(from data: Data, ofType typeName: String) throws {
         guard let content = String(data: data, encoding: .utf8) else {
             throw NSError(
@@ -545,23 +641,154 @@ final class CtexDocument: NSDocument {
             state.fileURL = url
             if let url {
                 state.inferProjectRootIfNeeded(from: url)
+                let canonical = ProjectFileService.canonicalURL(url)
+                if let idx = state.openBuffers.firstIndex(where: { $0.canonicalURL == canonical }) {
+                    state.openBuffers[idx].url = url
+                    state.openBuffers[idx].content = content
+                    state.openBuffers[idx].savedContent = content
+                    state.activeBufferID = state.openBuffers[idx].id
+                } else {
+                    state.ensureOpenBuffer(url: url, content: content, savedContent: content)
+                }
             }
             state.updateText(content)
             state.recomputeGlyphInspector()
             state.scheduleDiagnostics(debounceMs: 0)
             replaceTextStorageContent(with: content)
+            state.bufferReloadToken &+= 1
+            syncChangeCount()
+        }
+    }
+
+    override func save(_ sender: Any?) {
+        MainActor.assumeIsolated {
+            if let activeID = state.activeBufferID {
+                do {
+                    try saveBuffer(id: activeID)
+                } catch {
+                    NSApp.presentError(error)
+                }
+            } else {
+                super.save(sender)
+            }
+        }
+    }
+
+    override func revertToSaved(_ sender: Any?) {
+        MainActor.assumeIsolated {
+            guard let activeID = state.activeBufferID,
+                  let idx = state.openBuffers.firstIndex(where: { $0.id == activeID }) else {
+                super.revertToSaved(sender)
+                return
+            }
+            let targetURL = state.openBuffers[idx].url
+            do {
+                let data = try Data(contentsOf: targetURL)
+                guard let content = String(data: data, encoding: .utf8) else {
+                    throw NSError(
+                        domain: NSCocoaErrorDomain,
+                        code: NSFileReadInapplicableStringEncodingError,
+                        userInfo: [NSLocalizedDescriptionKey: "Unable to decode \(targetURL.lastPathComponent) as UTF-8."]
+                    )
+                }
+                state.openBuffers[idx].content = content
+                state.openBuffers[idx].savedContent = content
+                state.updateText(content)
+                replaceTextStorageContent(with: content)
+                syntaxController.highlightAll()
+                state.bufferReloadToken &+= 1
+                syncChangeCount()
+            } catch {
+                NSApp.presentError(error)
+            }
+        }
+    }
+
+    override func canClose(
+        withDelegate delegate: Any,
+        shouldClose shouldCloseSelector: Selector?,
+        contextInfo: UnsafeMutableRawPointer?
+    ) {
+        MainActor.assumeIsolated {
+            // Untitled document with no file-backed tabs uses default NSDocument sheet.
+            if state.openBuffers.isEmpty {
+                super.canClose(withDelegate: delegate, shouldClose: shouldCloseSelector, contextInfo: contextInfo)
+                return
+            }
+
+            let dirty = state.dirtyBuffers
+            guard !dirty.isEmpty else {
+                syncChangeCount()
+                invokeShouldClose(delegate: delegate, selector: shouldCloseSelector, shouldClose: true, contextInfo: contextInfo)
+                return
+            }
+
+            let rawContext = contextInfo
+            UnsavedChangesPrompt.present(
+                for: dirty,
+                projectRoot: state.projectRootURL,
+                window: windowForSheet,
+                context: .closeWindow
+            ) { [weak self] decision in
+                guard let self else { return }
+                switch decision {
+                case .cancel:
+                    self.invokeShouldClose(delegate: delegate, selector: shouldCloseSelector, shouldClose: false, contextInfo: rawContext)
+                case .discard:
+                    self.updateChangeCount(.changeCleared)
+                    self.invokeShouldClose(delegate: delegate, selector: shouldCloseSelector, shouldClose: true, contextInfo: rawContext)
+                case .save(let ids):
+                    do {
+                        try self.saveBuffers(ids: ids)
+                        self.updateChangeCount(.changeCleared)
+                        self.invokeShouldClose(delegate: delegate, selector: shouldCloseSelector, shouldClose: true, contextInfo: rawContext)
+                    } catch {
+                        NSApp.presentError(error)
+                        self.invokeShouldClose(delegate: delegate, selector: shouldCloseSelector, shouldClose: false, contextInfo: rawContext)
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func invokeShouldClose(
+        delegate: Any,
+        selector: Selector?,
+        shouldClose: Bool,
+        contextInfo: UnsafeMutableRawPointer?
+    ) {
+        guard let selector else { return }
+        let target = delegate as AnyObject
+        guard let cls = object_getClass(target),
+              let imp = class_getMethodImplementation(cls, selector) else {
+            return
+        }
+        typealias ShouldCloseFn = @convention(c) (AnyObject, Selector, NSDocument, Bool, UnsafeMutableRawPointer?) -> Void
+        let fn = unsafeBitCast(imp, to: ShouldCloseFn.self)
+        fn(target, selector, self, shouldClose, contextInfo)
+    }
+
+    @MainActor
+    func syncChangeCount() {
+        guard !state.openBuffers.isEmpty else { return }
+        if state.hasDirtyBuffers {
+            if !isDocumentEdited {
+                updateChangeCount(.changeDone)
+            }
+        } else if isDocumentEdited {
+            updateChangeCount(.changeCleared)
         }
     }
 
     @MainActor
     func switchToProjectFile(at url: URL) throws {
         state.previewAssetURL = nil
-        guard url != state.fileURL else { return }
+        let canonical = ProjectFileService.canonicalURL(url)
 
-        if isDocumentEdited, let currentURL = fileURL {
-            let encoded = try data(ofType: fileType ?? "com.tyuukau.ctex")
-            try encoded.write(to: currentURL, options: .atomic)
-            updateChangeCount(.changeCleared)
+        if let existing = state.openBuffers.first(where: { $0.canonicalURL == canonical }) {
+            activateBuffer(id: existing.id)
+            return
         }
 
         let data = try Data(contentsOf: url)
@@ -573,16 +800,191 @@ final class CtexDocument: NSDocument {
             )
         }
 
-        fileURL = url
-        state.fileURL = url
-        state.updateText(content)
-        replaceTextStorageContent(with: content)
+        let buffer = EditorBuffer(url: url, content: content, savedContent: content)
+        state.openBuffers.append(buffer)
+        activateBuffer(id: buffer.id)
+    }
+
+    @MainActor
+    func activateBuffer(id: UUID) {
+        guard let buffer = state.openBuffers.first(where: { $0.id == id }) else { return }
+        state.previewAssetURL = nil
+
+        let alreadyActive = state.activeBufferID == buffer.id
+            && state.fileURL.map(ProjectFileService.canonicalURL) == buffer.canonicalURL
+            && textStorage.string == buffer.content
+        if alreadyActive {
+            return
+        }
+
+        fileURL = buffer.url
+        state.activeBufferID = buffer.id
+        state.fileURL = buffer.url
+        state.updateText(buffer.content)
+        replaceTextStorageContent(with: buffer.content)
         syntaxController.highlightAll()
-        updateChangeCount(.changeCleared)
+        syncChangeCount()
+    }
+
+    @MainActor
+    func activatePreviousBuffer() {
+        guard state.openBuffers.count > 1,
+              let activeID = state.activeBufferID,
+              let idx = state.openBuffers.firstIndex(where: { $0.id == activeID }) else {
+            return
+        }
+        let prevIdx = (idx - 1 + state.openBuffers.count) % state.openBuffers.count
+        activateBuffer(id: state.openBuffers[prevIdx].id)
+    }
+
+    @MainActor
+    func activateNextBuffer() {
+        guard state.openBuffers.count > 1,
+              let activeID = state.activeBufferID,
+              let idx = state.openBuffers.firstIndex(where: { $0.id == activeID }) else {
+            return
+        }
+        let nextIdx = (idx + 1) % state.openBuffers.count
+        activateBuffer(id: state.openBuffers[nextIdx].id)
+    }
+
+    @MainActor
+    func saveBuffer(id: UUID) throws {
+        guard let idx = state.openBuffers.firstIndex(where: { $0.id == id }) else { return }
+        let buffer = state.openBuffers[idx]
+        guard let encoded = buffer.content.data(using: .utf8) else {
+            throw NSError(
+                domain: NSCocoaErrorDomain,
+                code: NSFileWriteInapplicableStringEncodingError,
+                userInfo: [NSLocalizedDescriptionKey: "Unable to encode \(buffer.fileName) as UTF-8."]
+            )
+        }
+        try encoded.write(to: buffer.url, options: .atomic)
+        state.openBuffers[idx].savedContent = buffer.content
+        if buffer.url.lastPathComponent == "project.json" {
+            state.reloadProjectFiles()
+        }
+        syncChangeCount()
+    }
+
+    @MainActor
+    func saveActiveBuffer() throws {
+        guard let activeID = state.activeBufferID else { return }
+        try saveBuffer(id: activeID)
+    }
+
+    @MainActor
+    func saveBuffers(ids: Set<UUID>) throws {
+        for buffer in state.openBuffers where ids.contains(buffer.id) && buffer.isDirty {
+            try saveBuffer(id: buffer.id)
+        }
+        syncChangeCount()
+    }
+
+    @MainActor
+    func saveAllDirtyBuffers() throws {
+        let dirtyIDs = Set(state.dirtyBuffers.map(\.id))
+        try saveBuffers(ids: dirtyIDs)
+    }
+
+    @MainActor
+    func flushDirtyBuffersIfAffected(by url: URL) throws {
+        let affectedIDs = Set(
+            state.openBuffers
+                .filter { $0.isDirty && ProjectFileService.isSameOrDescendant($0.url, of: url) }
+                .map(\.id)
+        )
+        if !affectedIDs.isEmpty {
+            try saveBuffers(ids: affectedIDs)
+            return
+        }
+        if state.openBuffers.isEmpty,
+           isDocumentEdited,
+           let activeURL = fileURL,
+           ProjectFileService.isSameOrDescendant(activeURL, of: url) {
+            let encoded = try data(ofType: fileType ?? "com.tyuukau.ctex")
+            try encoded.write(to: activeURL, options: .atomic)
+            updateChangeCount(.changeCleared)
+        }
+    }
+
+    @MainActor
+    func closeBuffers(ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        let nextID = EditorBuffer.nextActiveID(
+            afterClosing: ids,
+            in: state.openBuffers,
+            currentActiveID: state.activeBufferID
+        )
+        state.openBuffers.removeAll { ids.contains($0.id) }
+        for id in ids {
+            state.bufferViewStates.removeValue(forKey: id)
+        }
+
+        if let nextID {
+            activateBuffer(id: nextID)
+        } else {
+            fileURL = nil
+            state.activeBufferID = nil
+            state.fileURL = nil
+            state.updateText("")
+            replaceTextStorageContent(with: "")
+            syntaxController.highlightAll()
+            updateChangeCount(.changeCleared)
+        }
+    }
+
+    @MainActor
+    func requestCloseBuffers(
+        ids: Set<UUID>,
+        window: NSWindow?,
+        completion: (@MainActor (Bool) -> Void)? = nil
+    ) {
+        let targets = state.openBuffers.filter { ids.contains($0.id) }
+        guard !targets.isEmpty else {
+            completion?(true)
+            return
+        }
+        let dirtyTargets = targets.filter(\.isDirty)
+        guard !dirtyTargets.isEmpty else {
+            closeBuffers(ids: ids)
+            completion?(true)
+            return
+        }
+
+        UnsavedChangesPrompt.present(
+            for: dirtyTargets,
+            projectRoot: state.projectRootURL,
+            window: window ?? windowForSheet,
+            context: .closeTabs
+        ) { [weak self] decision in
+            guard let self else { return }
+            switch decision {
+            case .cancel:
+                completion?(false)
+            case .discard:
+                self.closeBuffers(ids: ids)
+                completion?(true)
+            case .save(let saveIDs):
+                do {
+                    try self.saveBuffers(ids: saveIDs)
+                    self.closeBuffers(ids: ids)
+                    completion?(true)
+                } catch {
+                    NSApp.presentError(error)
+                    completion?(false)
+                }
+            }
+        }
     }
 
     @MainActor
     func handleMovedProjectItem(from oldURL: URL, to newURL: URL) {
+        for idx in state.openBuffers.indices {
+            if let rewritten = ProjectFileService.rewrittenURL(state.openBuffers[idx].url, movingFrom: oldURL, to: newURL) {
+                state.openBuffers[idx].url = rewritten
+            }
+        }
         if let activeURL = state.fileURL ?? fileURL,
            let rewritten = ProjectFileService.rewrittenURL(activeURL, movingFrom: oldURL, to: newURL) {
             fileURL = rewritten
@@ -606,8 +1008,19 @@ final class CtexDocument: NSDocument {
             state.previewAssetURL = nil
         }
 
-        if let activeURL = state.fileURL ?? fileURL,
-           ProjectFileService.isSameOrDescendant(activeURL, of: trashedURL) {
+        let affectedIDs = Set(
+            state.openBuffers
+                .filter { ProjectFileService.isSameOrDescendant($0.url, of: trashedURL) }
+                .map(\.id)
+        )
+        if !affectedIDs.isEmpty {
+            closeBuffers(ids: affectedIDs)
+            if state.openBuffers.isEmpty,
+               let fallback = firstFallbackCtexURL(in: state.projectFiles) {
+                try? switchToProjectFile(at: fallback)
+            }
+        } else if let activeURL = state.fileURL ?? fileURL,
+                  ProjectFileService.isSameOrDescendant(activeURL, of: trashedURL) {
             fileURL = nil
             state.fileURL = nil
             updateChangeCount(.changeCleared)
