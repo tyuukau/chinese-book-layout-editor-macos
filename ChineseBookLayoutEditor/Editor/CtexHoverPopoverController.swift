@@ -17,7 +17,7 @@ enum CtexHoverMarkupParser {
         options: []
     )
     private static let ctexTokenRegex = try! NSRegularExpression(
-        pattern: "(\\\\[A-Za-z]+|\\.[A-Za-z0-9_.-]+|\\b(?:true|false)\\b|[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:\\s*(?:pt|mm|cm|px))?|[A-Za-z][A-Za-z0-9-]*(?=\\s*[:\\[])|[\\[\\]{}();:|])",
+        pattern: "(\\\\[A-Za-z]+|\\.[A-Za-z0-9_.-]+|\\b(?:true|false)\\b|[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)|[A-Za-z][A-Za-z0-9-]*(?=\\s*[:\\[])|[\\[\\]{}();:|])",
         options: []
     )
 
