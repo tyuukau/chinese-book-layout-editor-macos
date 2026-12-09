@@ -3,6 +3,14 @@ import SwiftUI
 struct StatusBarView: View {
     let state: CtexDocumentState
 
+    private var formattedCJKVCount: String {
+        let currentText = state.currentCJKVCount.map { $0.formatted() } ?? "—"
+        if state.projectRootURL != nil {
+            return "CJKV: \(currentText) / \(state.projectCJKVCount.formatted())"
+        }
+        return "CJKV: \(currentText)"
+    }
+
     var body: some View {
         HStack(spacing: 12) {
             Text("Ln \(state.cursorLine), Col \(state.cursorColumn)")
@@ -11,11 +19,9 @@ struct StatusBarView: View {
             Divider()
                 .frame(height: 10)
 
-            Text("CJK: \(state.cjkCharacterCount)")
+            Text(formattedCJKVCount)
                 .monospacedDigit()
-
-            Text("Chars: \(state.totalCharacterCount)")
-                .monospacedDigit()
+                .help("CJKV character count (current .ctex / whole project)")
 
             Spacer()
 

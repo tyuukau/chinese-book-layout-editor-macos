@@ -1180,4 +1180,97 @@ final class CtexDocumentTests: XCTestCase {
         let tabController = try XCTUnwrap(SettingsWindowController.shared.contentViewController as? NSTabViewController)
         XCTAssertEqual(tabController.tabViewItems.map(\.label), ["General", "Appearance", "Editor", "Preview"])
     }
+
+    func testCountCJKVCharactersIgnoresCommentsSetupAndSyntax() {
+        let sample = """
+        % 註釋不計
+        \\setup[font][
+          main[
+            installed:{宋體};
+            substitutions[
+              {為}:{爲};
+            ];
+          ];
+        ]
+        \\include{chapters/卷一.ctex}
+        \\image[path:{插圖.svg}]
+        \\begin{document}
+        \\juan[short:{序};]{卷一}
+        子曰：\\small{學而時習之}，hello 123!
+        \\m[oc.red]{圈}
+        𡨸喃、かな、カナ、한글、〇
+        \\end{document}
+        """
+
+        // 卷一 (2) + 子曰 (2) + 學而時習之 (5) + 圈 (1) + 𡨸喃 (2) + かな (2) + カナ (2) + 한글 (2) + 〇 (1) = 19
+        XCTAssertEqual(CtexDocumentState.countCJKVCharacters(in: sample), 19)
+    }
+
+    func testProjectWideCJKVCountPrefersOpenBuffersOverDisk() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let chaptersDir = tempDir.appendingPathComponent("chapters", isDirectory: true)
+        try FileManager.default.createDirectory(at: chaptersDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let mainURL = tempDir.appendingPathComponent("main.ctex")
+        let ch1URL = chaptersDir.appendingPathComponent("ch1.ctex")
+        let notesURL = tempDir.appendingPathComponent("notes.md")
+        let svgURL = tempDir.appendingPathComponent("seal.svg")
+
+        let mainDisk = "\\begin{document}\n天地玄黃\n\\end{document}" // 4 CJKV
+        let ch1Disk = "\\juan{卷一}\n宇宙洪荒。" // 6 CJKV
+        try mainDisk.write(to: mainURL, atomically: true, encoding: .utf8)
+        try ch1Disk.write(to: ch1URL, atomically: true, encoding: .utf8)
+        try "筆記不算字數".write(to: notesURL, atomically: true, encoding: .utf8)
+        try "<svg><text>印章</text></svg>".write(to: svgURL, atomically: true, encoding: .utf8)
+
+        let document = CtexDocument()
+        document.fileURL = mainURL
+        try document.read(from: Data(mainDisk.utf8), ofType: "com.tyuukau.ctex")
+
+        XCTAssertEqual(document.state.currentCJKVCount, 4)
+        XCTAssertEqual(document.state.projectCJKVCount, 10)
+
+        // Unsaved edit in main.ctex updates both current and project totals
+        document.state.updateText("\\begin{document}\n天地玄黃日月\n\\end{document}") // 6 CJKV
+        XCTAssertEqual(document.state.currentCJKVCount, 6)
+        XCTAssertEqual(document.state.projectCJKVCount, 12)
+
+        // Switch to ch1.ctex while main.ctex stays dirty in openBuffers
+        try document.switchToProjectFile(at: ch1URL)
+        XCTAssertEqual(document.state.currentCJKVCount, 6)
+        XCTAssertEqual(document.state.projectCJKVCount, 12)
+
+        // Unsaved edit in ch1.ctex reflects both dirty buffers in project total
+        document.state.updateText("\\juan{卷一}\n宇宙洪荒盈昃。") // 8 CJKV
+        XCTAssertEqual(document.state.currentCJKVCount, 8)
+        XCTAssertEqual(document.state.projectCJKVCount, 14)
+
+        // Closing dirty main.ctex reverts its contribution back to disk (4 + 8 = 12)
+        let mainBuffer = try XCTUnwrap(document.state.buffer(for: mainURL))
+        document.closeBuffers(ids: [mainBuffer.id])
+        XCTAssertEqual(document.state.currentCJKVCount, 8)
+        XCTAssertEqual(document.state.projectCJKVCount, 12)
+    }
+
+    func testCJKVCountHandlesNonCtexActiveFile() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let mainURL = tempDir.appendingPathComponent("main.ctex")
+        let notesURL = tempDir.appendingPathComponent("notes.md")
+        try "天地玄黃".write(to: mainURL, atomically: true, encoding: .utf8)
+        try "這不是ctex".write(to: notesURL, atomically: true, encoding: .utf8)
+
+        let document = CtexDocument()
+        document.fileURL = mainURL
+        try document.read(from: Data("天地玄黃".utf8), ofType: "com.tyuukau.ctex")
+        XCTAssertEqual(document.state.currentCJKVCount, 4)
+        XCTAssertEqual(document.state.projectCJKVCount, 4)
+
+        try document.switchToProjectFile(at: notesURL)
+        XCTAssertNil(document.state.currentCJKVCount)
+        XCTAssertEqual(document.state.projectCJKVCount, 4)
+    }
 }

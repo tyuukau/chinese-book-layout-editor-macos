@@ -91,6 +91,15 @@ final class CtexDocumentState {
     var cursorColumn: Int = 1
     var totalCharacterCount: Int = 0
     var cjkCharacterCount: Int = 0
+    var currentCJKVCount: Int? = nil
+    var projectCJKVCount: Int = 0
+
+    private struct CachedFileCJKVCount {
+        let fileSize: Int64
+        let modificationDate: Date?
+        let count: Int
+    }
+    @ObservationIgnored private var diskCJKVCountCache: [URL: CachedFileCJKVCount] = [:]
 
     var previewZoom: Double = AppSettings.shared.defaultPreviewZoom
     var currentPage: Int = 1
@@ -278,9 +287,12 @@ final class CtexDocumentState {
     func reloadProjectFiles() {
         guard let root = projectRootURL else {
             projectFiles = []
+            diskCJKVCountCache.removeAll()
+            recomputeMetrics()
             return
         }
         projectFiles = Self.scanDirectory(at: root)
+        recomputeMetrics(refreshDiskCache: true)
     }
 
     func projectSVGFiles() -> [ProjectSVGFile] {
@@ -348,13 +360,72 @@ final class CtexDocumentState {
         }.map(\.url)
     }
 
-    private func recomputeMetrics() {
+    func invalidateDiskCJKVCount(for url: URL) {
+        diskCJKVCountCache.removeValue(forKey: ProjectFileService.canonicalURL(url))
+    }
+
+    func recomputeMetrics(refreshDiskCache: Bool = false) {
         totalCharacterCount = text.count
-        cjkCharacterCount = text.unicodeScalars.reduce(into: 0) { count, scalar in
-            if Self.isCJKScalar(scalar) {
-                count += 1
+        let activeCount: Int? = isActiveFileCtex ? Self.countCJKVCharacters(in: text) : nil
+        currentCJKVCount = activeCount
+        cjkCharacterCount = activeCount ?? 0
+
+        guard projectRootURL != nil else {
+            projectCJKVCount = activeCount ?? 0
+            return
+        }
+
+        var openContents = openBufferContentsByCanonicalURL()
+        if let activeURL = fileURL {
+            openContents[ProjectFileService.canonicalURL(activeURL)] = text
+        }
+
+        let activeCanonical = fileURL.map(ProjectFileService.canonicalURL)
+        var seenCanonical = Set<URL>()
+        var total = 0
+
+        for url in projectCtexFileURLs() {
+            let canonical = ProjectFileService.canonicalURL(url)
+            guard seenCanonical.insert(canonical).inserted else { continue }
+
+            if canonical == activeCanonical, let activeCount {
+                total += activeCount
+            } else if let inMemory = openContents[canonical] {
+                total += Self.countCJKVCharacters(in: inMemory)
+            } else {
+                total += cachedDiskCJKVCount(for: canonical, refresh: refreshDiskCache)
             }
         }
+
+        if refreshDiskCache {
+            diskCJKVCountCache = diskCJKVCountCache.filter { seenCanonical.contains($0.key) }
+        }
+        projectCJKVCount = total
+    }
+
+    private func cachedDiskCJKVCount(for canonicalURL: URL, refresh: Bool) -> Int {
+        if !refresh, let cached = diskCJKVCountCache[canonicalURL] {
+            return cached.count
+        }
+        let values = try? canonicalURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        let fileSize = Int64(values?.fileSize ?? -1)
+        let modDate = values?.contentModificationDate
+        if let cached = diskCJKVCountCache[canonicalURL],
+           cached.fileSize == fileSize,
+           cached.modificationDate == modDate {
+            return cached.count
+        }
+        guard let content = try? String(contentsOf: canonicalURL, encoding: .utf8) else {
+            diskCJKVCountCache.removeValue(forKey: canonicalURL)
+            return 0
+        }
+        let count = Self.countCJKVCharacters(in: content)
+        diskCJKVCountCache[canonicalURL] = CachedFileCJKVCount(
+            fileSize: fileSize,
+            modificationDate: modDate,
+            count: count
+        )
+        return count
     }
 
     private func recomputeOutline() {
@@ -383,7 +454,7 @@ final class CtexDocumentState {
         outlineItems = items
     }
 
-    private static func stripLineComment(_ line: String) -> String {
+    private nonisolated static func stripLineComment(_ line: String) -> String {
         var result = ""
         result.reserveCapacity(line.count)
         var escaped = false
@@ -502,19 +573,143 @@ final class CtexDocumentState {
         )
     }
 
-    private static func isCJKScalar(_ scalar: Unicode.Scalar) -> Bool {
+    private nonisolated static let nonBodyDirectiveCommands: Set<String> = [
+        "setup", "metadata", "include", "input", "banxin", "topbox", "image",
+        "useprofile", "sectionsetup", "parlayout", "begin", "end"
+    ]
+
+    nonisolated static func isCJKVScalar(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.value {
-        case 0x4E00...0x9FFF,
-             0x3400...0x4DBF,
-             0x20000...0x2A6DF,
-             0x2A700...0x2B73F,
-             0x2B740...0x2B81F,
-             0x2B820...0x2CEAF,
-             0xF900...0xFAFF:
+        case 0x4E00...0x9FFF,     // CJK Unified Ideographs (BMP)
+             0x3400...0x4DBF,     // CJK Unified Ideographs Extension A
+             0x20000...0x2A6DF,   // CJK Unified Ideographs Extension B
+             0x2A700...0x2B73F,   // CJK Unified Ideographs Extension C
+             0x2B740...0x2B81F,   // CJK Unified Ideographs Extension D
+             0x2B820...0x2CEAF,   // CJK Unified Ideographs Extension E
+             0x2CEB0...0x2EBEF,   // CJK Unified Ideographs Extension F
+             0x2EBF0...0x2EE5F,   // CJK Unified Ideographs Extension I
+             0x30000...0x3134F,   // CJK Unified Ideographs Extension G
+             0x31350...0x323AF,   // CJK Unified Ideographs Extension H
+             0x323B0...0x3347F,   // CJK Unified Ideographs Extension J
+             0xF900...0xFAFF,     // CJK Compatibility Ideographs
+             0x2F800...0x2FA1F,   // CJK Compatibility Ideographs Supplement
+             0x3007,              // Ideographic Number Zero (〇)
+             0x3040...0x309F,     // Hiragana
+             0x30A0...0x30FF,     // Katakana
+             0x31F0...0x31FF,     // Katakana Phonetic Extensions
+             0x1B130...0x1B16F,   // Small Kana Extension
+             0xAC00...0xD7AF,     // Hangul Syllables
+             0x1100...0x11FF,     // Hangul Jamo
+             0x3130...0x318F:     // Hangul Compatibility Jamo
             return true
         default:
             return false
         }
+    }
+
+    nonisolated static func countCJKVCharacters(in sourceText: String) -> Int {
+        guard !sourceText.isEmpty else { return 0 }
+
+        // Strip % line comments line-by-line while preserving escaped \%.
+        let stripped = sourceText
+            .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            .map { stripLineComment(String($0)) }
+            .joined(separator: "\n")
+
+        let scalars = stripped.unicodeScalars
+        var i = scalars.startIndex
+        let end = scalars.endIndex
+        var count = 0
+
+        func skipBalancedGroup(open: Unicode.Scalar, close: Unicode.Scalar) {
+            guard i < end, scalars[i] == open else { return }
+            var depth = 1
+            var escaped = false
+            i = scalars.index(after: i)
+            while i < end, depth > 0 {
+                let s = scalars[i]
+                if escaped {
+                    escaped = false
+                } else if s == "\\" {
+                    escaped = true
+                } else if s == open {
+                    depth += 1
+                } else if s == close {
+                    depth -= 1
+                }
+                i = scalars.index(after: i)
+            }
+        }
+
+        func skipHorizontalAndNewlineWhitespace() {
+            while i < end, CharacterSet.whitespacesAndNewlines.contains(scalars[i]) {
+                i = scalars.index(after: i)
+            }
+        }
+
+        while i < end {
+            let s = scalars[i]
+            if s == "\\" {
+                let next = scalars.index(after: i)
+                guard next < end else { break }
+                let first = scalars[next]
+                let isCmdStart = (first >= "A" && first <= "Z")
+                    || (first >= "a" && first <= "z")
+                    || first == "@"
+                if isCmdStart {
+                    var cmdEnd = scalars.index(after: next)
+                    while cmdEnd < end {
+                        let c = scalars[cmdEnd]
+                        let isCmdChar = (c >= "A" && c <= "Z")
+                            || (c >= "a" && c <= "z")
+                            || (c >= "0" && c <= "9")
+                            || c == "@"
+                        if !isCmdChar { break }
+                        cmdEnd = scalars.index(after: cmdEnd)
+                    }
+                    let cmdName = String(scalars[next..<cmdEnd])
+                    i = cmdEnd
+
+                    if nonBodyDirectiveCommands.contains(cmdName) {
+                        // Skip all consecutive [...] and {...} argument blocks belonging to this directive.
+                        while true {
+                            let saved = i
+                            skipHorizontalAndNewlineWhitespace()
+                            if i < end, scalars[i] == "[" {
+                                skipBalancedGroup(open: "[", close: "]")
+                            } else if i < end, scalars[i] == "{" {
+                                skipBalancedGroup(open: "{", close: "}")
+                            } else {
+                                i = saved
+                                break
+                            }
+                        }
+                    } else {
+                        // Skip optional [...] option block(s), leaving {...} body text to be counted.
+                        while true {
+                            let saved = i
+                            skipHorizontalAndNewlineWhitespace()
+                            if i < end, scalars[i] == "[" {
+                                skipBalancedGroup(open: "[", close: "]")
+                            } else {
+                                i = saved
+                                break
+                            }
+                        }
+                    }
+                } else {
+                    // Escaped single character (e.g., \%, \{, \}, \\)
+                    i = scalars.index(after: next)
+                }
+            } else {
+                if isCJKVScalar(s) {
+                    count += 1
+                }
+                i = scalars.index(after: i)
+            }
+        }
+
+        return count
     }
 
     private static func scanDirectory(at url: URL) -> [ProjectFileNode] {
@@ -652,6 +847,7 @@ final class CtexDocument: NSDocument {
                 }
             }
             state.updateText(content)
+            state.recomputeMetrics(refreshDiskCache: true)
             state.recomputeGlyphInspector()
             state.scheduleDiagnostics(debounceMs: 0)
             replaceTextStorageContent(with: content)
@@ -694,6 +890,7 @@ final class CtexDocument: NSDocument {
                 state.openBuffers[idx].content = content
                 state.openBuffers[idx].savedContent = content
                 state.updateText(content)
+                state.recomputeMetrics(refreshDiskCache: true)
                 replaceTextStorageContent(with: content)
                 syntaxController.highlightAll()
                 state.bufferReloadToken &+= 1
@@ -821,6 +1018,7 @@ final class CtexDocument: NSDocument {
         state.activeBufferID = buffer.id
         state.fileURL = buffer.url
         state.updateText(buffer.content)
+        state.recomputeMetrics()
         replaceTextStorageContent(with: buffer.content)
         syntaxController.highlightAll()
         syncChangeCount()
@@ -861,6 +1059,7 @@ final class CtexDocument: NSDocument {
         }
         try encoded.write(to: buffer.url, options: .atomic)
         state.openBuffers[idx].savedContent = buffer.content
+        state.invalidateDiskCJKVCount(for: buffer.url)
         if buffer.url.lastPathComponent == "project.json" {
             state.reloadProjectFiles()
         }
@@ -923,11 +1122,13 @@ final class CtexDocument: NSDocument {
 
         if let nextID {
             activateBuffer(id: nextID)
+            state.recomputeMetrics(refreshDiskCache: true)
         } else {
             fileURL = nil
             state.activeBufferID = nil
             state.fileURL = nil
             state.updateText("")
+            state.recomputeMetrics(refreshDiskCache: true)
             replaceTextStorageContent(with: "")
             syntaxController.highlightAll()
             updateChangeCount(.changeCleared)
