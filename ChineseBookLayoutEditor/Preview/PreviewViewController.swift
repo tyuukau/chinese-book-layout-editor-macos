@@ -179,6 +179,7 @@ final class PreviewViewController: NSViewController {
 
                 self.document.state.previewPages = output.pages
                 self.document.state.previewSyncGeometry = output.syncGeometry
+                self.document.state.previewSelectionModel = output.selectionModel
                 self.document.state.previewFontFaceCSS = output.fontFaceCSS
                 self.document.state.totalPages = max(1, output.pages.count)
                 self.document.state.currentPage = min(

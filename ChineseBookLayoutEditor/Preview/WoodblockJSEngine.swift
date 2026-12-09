@@ -174,6 +174,25 @@ actor WoodblockJSEngine {
         return NSRange(location: decoded.from, length: decoded.to - decoded.from)
     }
 
+    func formatPreviewSelection(
+        entries: [PreviewSelectionEntry],
+        startIndex: Int,
+        startOffset: Int,
+        endIndex: Int,
+        endOffset: Int
+    ) throws -> String {
+        let ctx = try ensureContext()
+        guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
+              let fn = engineObj.objectForKeyedSubscript("formatPreviewSelection"),
+              !fn.isUndefined else {
+            return ""
+        }
+        let encoded = try JSONEncoder().encode(entries)
+        let entriesJSON = String(data: encoded, encoding: .utf8) ?? "[]"
+        let result = fn.call(withArguments: [entriesJSON, startIndex, startOffset, endIndex, endOffset])
+        return result?.toString() ?? ""
+    }
+
     private func invoke(
         method: String,
         payloadJSON: String,

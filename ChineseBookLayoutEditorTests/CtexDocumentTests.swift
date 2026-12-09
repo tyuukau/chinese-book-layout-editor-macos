@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import WebKit
 import XCTest
 @testable import ChineseBookLayoutEditor
 
@@ -937,5 +938,112 @@ final class CtexDocumentTests: XCTestCase {
         let overlay = onOutput.pages[0].debugOverlaySvg
         XCTAssertTrue(overlay.contains("<rect "), "Expected margin/cell/reserved rect overlays")
         XCTAssertTrue(overlay.contains("<line "), "Expected grid/guide line overlays")
+    }
+
+    func testPreviewSelectionModelReadingOrderExcludesBanxinAndPreservesOriginalChars() async throws {
+        let sample = """
+        \\setup[font][
+          main[
+            installed:{Songti TC};
+            substitutions[{黃}:{黄};];
+          ];
+        ]
+        \\setup[geometry][width:646; height:414;]
+        \\setup[layout][
+          format:.folio;
+          grid[cols:8; rows:18;];
+          text[full[normal[font:.main;];];];
+        ]
+        \\setup[banxin][width:38; ratios:1; part[1][full[text:{版心標題};];];]
+        \\begin{document}
+        天地玄黃\\dcol{宇宙}洪荒。
+
+        日月盈昃。
+        \\end{document}
+        """
+        let service = NodePreviewRenderService()
+        let output = try await service.render(ctexSource: sample, activeFileURL: nil, projectRoot: nil)
+        XCTAssertFalse(output.selectionModel.isEmpty, "Expected selectionModel from preview render")
+
+        let fullText = try await WoodblockJSEngine.shared.formatPreviewSelection(
+            entries: output.selectionModel,
+            startIndex: 0,
+            startOffset: 0,
+            endIndex: output.selectionModel.count - 1,
+            endOffset: output.selectionModel.last?.text.utf16.count ?? 0
+        )
+
+        XCTAssertFalse(fullText.contains("版心標題"), "Banxin text must be excluded from selection model")
+        XCTAssertTrue(fullText.contains("天地玄黃宇宙洪荒"), "Expected vertical + dcol reading order with original 黃, got: \(fullText)")
+        XCTAssertFalse(fullText.contains("黄"), "Expected original Unicode 黃 rather than substituted glyph 黄")
+        XCTAssertTrue(fullText.contains("\n日月盈昃"), "Expected paragraph break between paragraphs, got: \(fullText)")
+    }
+
+    func testPreviewWebViewSelectionCopyReturnsReadingOrderText() async throws {
+        let sample = """
+        \\setup[font][
+          main[
+            installed:{Songti TC};
+            substitutions[{黃}:{黄};];
+          ];
+        ]
+        \\setup[geometry][width:646; height:414;]
+        \\setup[layout][
+          format:.folio;
+          grid[cols:8; rows:18;];
+          text[full[normal[font:.main;];];];
+        ]
+        \\setup[banxin][width:38; ratios:1; part[1][full[text:{版心標題};];];]
+        \\begin{document}
+        天地玄黃\\dcol{宇宙}洪荒。
+
+        日月盈昃。
+        \\end{document}
+        """
+        let service = NodePreviewRenderService()
+        let output = try await service.render(ctexSource: sample, activeFileURL: nil, projectRoot: nil)
+        let html = PreviewWebView.Coordinator.buildHTML(
+            pages: output.pages,
+            syncGeometry: output.syncGeometry,
+            selectionModel: output.selectionModel,
+            fontFaceCSS: output.fontFaceCSS,
+            highlightFillCSS: "rgba(10,132,255,0.24)",
+            highlightOutlineCSS: "rgba(10,132,255,0.95)",
+            zoom: 1.0,
+            topInset: 32
+        )
+
+        let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        final class NavWaiter: NSObject, WKNavigationDelegate {
+            var continuation: CheckedContinuation<Void, Never>?
+            func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+                continuation?.resume()
+                continuation = nil
+            }
+        }
+        let waiter = NavWaiter()
+        webView.navigationDelegate = waiter
+        await withCheckedContinuation { continuation in
+            waiter.continuation = continuation
+            webView.loadHTMLString(html, baseURL: nil)
+        }
+
+        // Select all via DOM Range on .pages and verify reading-order text extraction
+        let allCopied = try await webView.evaluateJavaScript("""
+        (() => {
+          const root = document.querySelector('.pages');
+          const range = document.createRange();
+          range.selectNodeContents(root);
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range);
+          return window.__getPreviewSelectionText();
+        })()
+        """) as? String ?? ""
+
+        XCTAssertFalse(allCopied.contains("版心標題"), "Select All copy must exclude banxin")
+        XCTAssertTrue(allCopied.contains("天地玄黃宇宙洪荒"), "Expected reading-order vertical + dcol text, got: \(allCopied)")
+        XCTAssertFalse(allCopied.contains("黄"), "Expected original Unicode 黃, got: \(allCopied)")
+        XCTAssertTrue(allCopied.contains("\n日月盈昃"), "Expected paragraph break, got: \(allCopied)")
     }
 }

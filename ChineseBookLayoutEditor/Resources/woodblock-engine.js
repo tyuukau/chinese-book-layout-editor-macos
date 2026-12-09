@@ -281,25 +281,25 @@ var WoodblockEngine = (() => {
           return 0;
         }
         function nbits(x) {
-          var r = 1, t;
-          if ((t = x >>> 16) != 0) {
-            x = t;
+          var r = 1, t2;
+          if ((t2 = x >>> 16) != 0) {
+            x = t2;
             r += 16;
           }
-          if ((t = x >> 8) != 0) {
-            x = t;
+          if ((t2 = x >> 8) != 0) {
+            x = t2;
             r += 8;
           }
-          if ((t = x >> 4) != 0) {
-            x = t;
+          if ((t2 = x >> 4) != 0) {
+            x = t2;
             r += 4;
           }
-          if ((t = x >> 2) != 0) {
-            x = t;
+          if ((t2 = x >> 2) != 0) {
+            x = t2;
             r += 2;
           }
-          if ((t = x >> 1) != 0) {
-            x = t;
+          if ((t2 = x >> 1) != 0) {
+            x = t2;
             r += 1;
           }
           return r;
@@ -433,21 +433,21 @@ var WoodblockEngine = (() => {
           if (y0 == 0) return;
           var yt = y0 * (1 << this.F1) + (ys > 1 ? y[ys - 2] >> this.F2 : 0);
           var d1 = this.FV / yt, d2 = (1 << this.F1) / yt, e = 1 << this.F2;
-          var i = r.t, j = i - ys, t = q == null ? nbi() : q;
-          y.dlShiftTo(j, t);
-          if (r.compareTo(t) >= 0) {
+          var i = r.t, j = i - ys, t2 = q == null ? nbi() : q;
+          y.dlShiftTo(j, t2);
+          if (r.compareTo(t2) >= 0) {
             r[r.t++] = 1;
-            r.subTo(t, r);
+            r.subTo(t2, r);
           }
-          BigInteger.ONE.dlShiftTo(ys, t);
-          t.subTo(y, y);
+          BigInteger.ONE.dlShiftTo(ys, t2);
+          t2.subTo(y, y);
           while (y.t < ys) y[y.t++] = 0;
           while (--j >= 0) {
             var qd = r[--i] == y0 ? this.DM : Math.floor(r[i] * d1 + (r[i - 1] + e) * d2);
             if ((r[i] += y.am(0, qd, r, j, 0, ys)) < qd) {
-              y.dlShiftTo(j, t);
-              r.subTo(t, r);
-              while (r[i] < --qd) r.subTo(t, r);
+              y.dlShiftTo(j, t2);
+              r.subTo(t2, r);
+              while (r[i] < --qd) r.subTo(t2, r);
             }
           }
           if (q != null) {
@@ -564,9 +564,9 @@ var WoodblockEngine = (() => {
             z.sqrTo(r, r2);
             if ((e & 1 << i) > 0) z.mulTo(r2, g, r);
             else {
-              var t = r;
+              var t2 = r;
               r = r2;
-              r2 = t;
+              r2 = t2;
             }
           }
           return z.revert(r);
@@ -680,10 +680,10 @@ var WoodblockEngine = (() => {
               }
             }
           } else {
-            var x = new Array(), t = a & 7;
+            var x = new Array(), t2 = a & 7;
             x.length = (a >> 3) + 1;
             b.nextBytes(x);
-            if (t > 0) x[0] &= (1 << t) - 1;
+            if (t2 > 0) x[0] &= (1 << t2) - 1;
             else x[0] = 0;
             this.fromString(x, 256);
           }
@@ -1036,7 +1036,7 @@ var WoodblockEngine = (() => {
               n += 2;
             }
           }
-          var j = e.t - 1, w, is1 = true, r2 = nbi(), t;
+          var j = e.t - 1, w, is1 = true, r2 = nbi(), t2;
           i = nbits(e[j]) - 1;
           while (j >= 0) {
             if (i >= k1) w = e[j] >> i - k1 & km;
@@ -1064,17 +1064,17 @@ var WoodblockEngine = (() => {
               }
               if (n > 0) z.sqrTo(r, r2);
               else {
-                t = r;
+                t2 = r;
                 r = r2;
-                r2 = t;
+                r2 = t2;
               }
               z.mulTo(r2, g[w], r);
             }
             while (j >= 0 && (e[j] & 1 << i) == 0) {
               z.sqrTo(r, r2);
-              t = r;
+              t2 = r;
               r = r2;
-              r2 = t;
+              r2 = t2;
               if (--i < 0) {
                 i = this.DB - 1;
                 --j;
@@ -1087,9 +1087,9 @@ var WoodblockEngine = (() => {
           var x = this.s < 0 ? this.negate() : this.clone();
           var y = a.s < 0 ? a.negate() : a.clone();
           if (x.compareTo(y) < 0) {
-            var t = x;
+            var t2 = x;
             x = y;
-            y = t;
+            y = t2;
           }
           var i = x.getLowestSetBit(), g = y.getLowestSetBit();
           if (g < 0) return x;
@@ -1168,7 +1168,7 @@ var WoodblockEngine = (() => {
         }
         var lowprimes = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97, 101, 103, 107, 109, 113, 127, 131, 137, 139, 149, 151, 157, 163, 167, 173, 179, 181, 191, 193, 197, 199, 211, 223, 227, 229, 233, 239, 241, 251, 257, 263, 269, 271, 277, 281, 283, 293, 307, 311, 313, 317, 331, 337, 347, 349, 353, 359, 367, 373, 379, 383, 389, 397, 401, 409, 419, 421, 431, 433, 439, 443, 449, 457, 461, 463, 467, 479, 487, 491, 499, 503, 509, 521, 523, 541, 547, 557, 563, 569, 571, 577, 587, 593, 599, 601, 607, 613, 617, 619, 631, 641, 643, 647, 653, 659, 661, 673, 677, 683, 691, 701, 709, 719, 727, 733, 739, 743, 751, 757, 761, 769, 773, 787, 797, 809, 811, 821, 823, 827, 829, 839, 853, 857, 859, 863, 877, 881, 883, 887, 907, 911, 919, 929, 937, 941, 947, 953, 967, 971, 977, 983, 991, 997];
         var lplim = (1 << 26) / lowprimes[lowprimes.length - 1];
-        function bnIsProbablePrime(t) {
+        function bnIsProbablePrime(t2) {
           var i, x = this.abs();
           if (x.t == 1 && x[0] <= lowprimes[lowprimes.length - 1]) {
             for (i = 0; i < lowprimes.length; ++i)
@@ -1184,17 +1184,17 @@ var WoodblockEngine = (() => {
             while (i < j)
               if (m % lowprimes[i++] == 0) return false;
           }
-          return x.millerRabin(t);
+          return x.millerRabin(t2);
         }
-        function bnpMillerRabin(t) {
+        function bnpMillerRabin(t2) {
           var n1 = this.subtract(BigInteger.ONE);
           var k = n1.getLowestSetBit();
           if (k <= 0) return false;
           var r = n1.shiftRight(k);
-          t = t + 1 >> 1;
-          if (t > lowprimes.length) t = lowprimes.length;
+          t2 = t2 + 1 >> 1;
+          if (t2 > lowprimes.length) t2 = lowprimes.length;
           var a = nbi();
-          for (var i = 0; i < t; ++i) {
+          for (var i = 0; i < t2; ++i) {
             a.fromInt(lowprimes[Math.floor(Math.random() * lowprimes.length)]);
             var y = a.modPow(r, this);
             if (y.compareTo(BigInteger.ONE) != 0 && y.compareTo(n1) != 0) {
@@ -1580,9 +1580,9 @@ var WoodblockEngine = (() => {
           this.bottom = ir.bottom;
         };
         ClipperLib2.IntRect1.prototype = ClipperLib2.IntRect.prototype;
-        ClipperLib2.IntRect4 = function(l, t, r, b) {
+        ClipperLib2.IntRect4 = function(l, t2, r, b) {
           this.left = l;
-          this.top = t;
+          this.top = t2;
           this.right = r;
           this.bottom = b;
         };
@@ -5438,7 +5438,11 @@ var WoodblockEngine = (() => {
     diagnose: () => diagnose,
     findPreviewTargets: () => findPreviewTargets,
     findSourceRange: () => findSourceRange,
-    render: () => render
+    formatPreviewSelection: () => formatPreviewSelection,
+    getConfiguredInstalledFonts: () => getConfiguredInstalledFonts2,
+    hasFontSetupBlock: () => hasFontSetupBlock2,
+    render: () => render,
+    upsertFontSetupEntry: () => upsertFontSetupEntry2
   });
 
   // engine/language/lexical.js
@@ -6981,7 +6985,7 @@ ${getLineText(lines[cursor])}`;
     return tails.join(",") || "none";
   }
   var BANXIN_SLOT_SCHEMA = {
-    text: bracedTextField({ validate: (t, ln) => mapMetadataReferences(t, () => "", ln) }),
+    text: bracedTextField({ validate: (t2, ln) => mapMetadataReferences(t2, () => "", ln) }),
     valign: enumField(["top", "center", "bottom"]),
     spacing: enumField(["em", "bounds", "metrics"]),
     step: numberField({ signed: true, min: -0.5 })
@@ -7821,8 +7825,8 @@ ${getLineText(lines[cursor])}`;
             options,
             lineNumber
           };
-          for (const t of anchorable) {
-            t.sidetext = sidetextSpan;
+          for (const t2 of anchorable) {
+            t2.sidetext = sidetextSpan;
           }
           const startIndex2 = tokens.length;
           tokens.push(...baseTokens);
@@ -11150,14 +11154,14 @@ ${getLineText(lines[cursor])}`;
         const colCenterX = rightX - (colIdx + 0.5) * colWidth;
         const colTokens = columns[colIdx];
         for (let rowIdx = 0; rowIdx < colTokens.length; rowIdx++) {
-          const t = colTokens[rowIdx];
+          const t2 = colTokens[rowIdx];
           glyphs.push({
-            character: t.content,
-            trailingMarks: t.trailingMarks ?? null,
+            character: t2.content,
+            trailingMarks: t2.trailingMarks ?? null,
             x: colCenterX,
             y: yTop + (rowIdx + 0.5) * cellHeight,
-            annotations: t.annotations ?? (t.annotation ? [t.annotation] : []),
-            annotation: t.annotation ?? null
+            annotations: t2.annotations ?? (t2.annotation ? [t2.annotation] : []),
+            annotation: t2.annotation ?? null
           });
         }
       }
@@ -11379,20 +11383,20 @@ ${getLineText(lines[cursor])}`;
       const columns = [];
       let currentCol = { startY: effectiveStartY, tokens: [] };
       let cursorY = currentCol.startY;
-      for (const t of note.tokens) {
-        if (t.type === TOKEN_TYPES.NEWLINE) {
+      for (const t2 of note.tokens) {
+        if (t2.type === TOKEN_TYPES.NEWLINE) {
           columns.push(currentCol);
           currentCol = { startY: minY, tokens: [] };
           cursorY = minY;
           continue;
         }
-        if (t.content == null) continue;
+        if (t2.content == null) continue;
         if (cursorY + cellHeight > maxY + 1e-6 && currentCol.tokens.length > 0) {
           columns.push(currentCol);
           currentCol = { startY: minY, tokens: [] };
           cursorY = minY;
         }
-        currentCol.tokens.push(t);
+        currentCol.tokens.push(t2);
         cursorY += cellHeight;
       }
       if (currentCol.tokens.length || !columns.length) {
@@ -11437,13 +11441,13 @@ ${getLineText(lines[cursor])}`;
         const hasTrailing = Boolean(lastToken?.trailingMarks?.length);
         cutIntersectingDividers(borderColumns, cb, 1.5, hasTrailing ? 2.5 : 1.5);
         for (let r = 0; r < col.tokens.length; r++) {
-          const t = col.tokens[r];
+          const t2 = col.tokens[r];
           glyphs.push({
-            character: t.content,
-            trailingMarks: t.trailingMarks ?? null,
+            character: t2.content,
+            trailingMarks: t2.trailingMarks ?? null,
             x: cb.cx,
             y: cb.top + (r + 0.5) * cellHeight,
-            annotations: t.annotations ?? (t.annotation ? [t.annotation] : [])
+            annotations: t2.annotations ?? (t2.annotation ? [t2.annotation] : [])
           });
         }
       }
@@ -12126,8 +12130,8 @@ ${getLineText(lines[cursor])}`;
   }
   var controls = [[radius, 1.5775], [radius + 0.62, 1.4575], [2.82, apex - 0.4], [3, apex]];
   for (let i = 1; i <= 200; i++) {
-    const t = i / 200, u = 1 - t;
-    left.push([0, 1].map((axis) => u ** 3 * controls[0][axis] + 3 * u * u * t * controls[1][axis] + 3 * u * t * t * controls[2][axis] + t ** 3 * controls[3][axis]));
+    const t2 = i / 200, u = 1 - t2;
+    left.push([0, 1].map((axis) => u ** 3 * controls[0][axis] + 3 * u * u * t2 * controls[1][axis] + 3 * u * t2 * t2 * controls[2][axis] + t2 ** 3 * controls[3][axis]));
   }
   var contour = [...left, ...left.slice(0, -1).reverse().map(([x, y]) => [6 - x, y])];
   var precision = 1e6;
@@ -13035,7 +13039,7 @@ ${getLineText(lines[cursor])}`;
       annotationLines
     } = primitives;
     function title(model, options, labels) {
-      const t = model.titleLayout, top = t.top ?? 0, inner = F.dividerStrokeWidth / 2;
+      const t2 = model.titleLayout, top = t2.top ?? 0, inner = F.dividerStrokeWidth / 2;
       const [insetX, insetY] = getBorderStyleInsets(
         F.borderGap,
         F.borderStyle,
@@ -13046,8 +13050,8 @@ ${getLineText(lines[cursor])}`;
         rect(
           inner,
           top + inner,
-          t.width - F.dividerStrokeWidth,
-          t.height - F.dividerStrokeWidth,
+          t2.width - F.dividerStrokeWidth,
+          t2.height - F.dividerStrokeWidth,
           "none",
           F.ruleColor ?? THEME_CONFIG.frame,
           F.dividerStrokeWidth
@@ -13055,19 +13059,19 @@ ${getLineText(lines[cursor])}`;
         rect(
           insetX,
           top + insetY,
-          t.width - insetX * 2,
-          t.height - insetY * 2,
+          t2.width - insetX * 2,
+          t2.height - insetY * 2,
           "none",
           F.ruleColor ?? THEME_CONFIG.frame,
           F.outerStrokeWidth
         )
       ];
-      for (const c of t.columns)
-        if (c.showDividerAfter && (t.dividersOverride || F.showDividers))
+      for (const c of t2.columns)
+        if (c.showDividerAfter && (t2.dividersOverride || F.showDividers))
           out.push(
-            line(c.x, top, c.x, top + t.height, F.ruleColor ?? THEME_CONFIG.frame, F.dividerStrokeWidth)
+            line(c.x, top, c.x, top + t2.height, F.ruleColor ?? THEME_CONFIG.frame, F.dividerStrokeWidth)
           );
-      const box = t.topBox;
+      const box = t2.topBox;
       if (box)
         out.push(
           group(
@@ -13094,7 +13098,7 @@ ${getLineText(lines[cursor])}`;
             "title-topbox-content"
           )
         );
-      for (const c of t.columns)
+      for (const c of t2.columns)
         out.push(
           group(
             c.tokenModels.map((m, i) => token({
@@ -13627,12 +13631,12 @@ ${getLineText(lines[cursor])}`;
       if (n.name === "banxin") {
         auxiliary.push({
           kind: "auxiliary",
-          nodes: texts([n]).map((t) => t.id)
+          nodes: texts([n]).map((t2) => t2.id)
         });
         return;
       }
       if (n.name === "title-topbox-content" || n.name === "title-column") {
-        titles.push({ kind: "title", nodes: texts([n]).map((t) => t.id) });
+        titles.push({ kind: "title", nodes: texts([n]).map((t2) => t2.id) });
         return;
       }
       if (n.name === "token" || n.type === "text") {
@@ -13641,7 +13645,7 @@ ${getLineText(lines[cursor])}`;
           entries.push({
             order: primary.source?.token ?? Number.MAX_SAFE_INTEGER,
             paragraph: sourceParagraph(primary.source) ?? n.id,
-            nodes: content.map((t) => t.id)
+            nodes: content.map((t2) => t2.id)
           });
         return;
       }
@@ -13748,9 +13752,9 @@ ${getLineText(lines[cursor])}`;
         }
         const tokens = [];
         while (i < items.length && items[i].name === "token") tokens.push(items[i++]);
-        const texts = tokens.flatMap((t) => t.children.filter((n) => n.type === "text" && n.pdfWritingMode === "vertical" && (n.placement ?? "cell") === "cell"));
+        const texts = tokens.flatMap((t2) => t2.children.filter((n) => n.type === "text" && n.pdfWritingMode === "vertical" && (n.placement ?? "cell") === "cell"));
         const ids = new Set(texts.map((n) => n.id));
-        chunks.push(...tokens.map((t) => node({ ...t, children: t.children.filter((n) => !ids.has(n.id)) })));
+        chunks.push(...tokens.map((t2) => node({ ...t2, children: t2.children.filter((n) => !ids.has(n.id)) })));
         if (texts.length) chunks.push(columnTextMarkup(texts, page, order));
       }
       return chunks.join("");
@@ -14316,6 +14320,324 @@ ${getLineText(lines[cursor])}`;
     return out.join("");
   }
 
+  // web/js/editor/font_setup_edit.js
+  var RESERVED_FONT_ALIASES = /* @__PURE__ */ new Set(["ouyang", "fangsong"]);
+  function computeLineStarts(text) {
+    const starts = [0];
+    for (let i = 0; i < text.length; i += 1) {
+      if (text[i] === "\n") {
+        starts.push(i + 1);
+      }
+    }
+    return starts;
+  }
+  function collectTopLevelAliases(bodyText) {
+    const aliases = new Set(RESERVED_FONT_ALIASES);
+    let bracketDepth = 0;
+    let braceDepth = 0;
+    let token = "";
+    const lines = bodyText.split(/\r\n|\r|\n/u);
+    for (const line of lines) {
+      const plain = stripLineComment(line);
+      for (let i = 0; i < plain.length; i += 1) {
+        const ch = plain[i];
+        if (isEscaped(plain, i)) {
+          token = "";
+          continue;
+        }
+        if (ch === "{") {
+          braceDepth += 1;
+          token = "";
+        } else if (ch === "}") {
+          braceDepth = Math.max(0, braceDepth - 1);
+          token = "";
+        } else if (ch === "[" && braceDepth === 0) {
+          if (bracketDepth === 0 && token.trim()) {
+            aliases.add(token.trim());
+          }
+          bracketDepth += 1;
+          token = "";
+        } else if (ch === "]" && braceDepth === 0) {
+          bracketDepth = Math.max(0, bracketDepth - 1);
+          token = "";
+        } else if (bracketDepth === 0 && braceDepth === 0 && /[\p{L}\p{N}_-]/u.test(ch)) {
+          token += ch;
+        } else if (bracketDepth === 0 && braceDepth === 0 && /\s/u.test(ch)) {
+        } else {
+          token = "";
+        }
+      }
+      token = "";
+    }
+    return aliases;
+  }
+  function findFontSetupBlock(sourceText) {
+    const text = String(sourceText ?? "");
+    const lineStarts = computeLineStarts(text);
+    const lines = text.split("\n");
+    for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
+      const raw = lines[lineIdx];
+      const plain = stripLineComment(raw);
+      const match = plain.match(/^\s*\\setup\s*\[\s*font\s*\]\s*\[/u);
+      if (!match) continue;
+      const startOffset = lineStarts[lineIdx];
+      const bodyStartOffset = startOffset + match[0].length;
+      let bracketDepth = 1;
+      let braceDepth = 0;
+      let pos = bodyStartOffset;
+      while (pos < text.length && bracketDepth > 0) {
+        const ch = text[pos];
+        if (ch === "%") {
+          const nl = text.indexOf("\n", pos);
+          pos = nl === -1 ? text.length : nl + 1;
+          continue;
+        }
+        if (ch === "\\") {
+          pos += 2;
+          continue;
+        }
+        if (ch === "{") {
+          braceDepth += 1;
+        } else if (ch === "}") {
+          braceDepth = Math.max(0, braceDepth - 1);
+        } else if (ch === "[" && braceDepth === 0) {
+          bracketDepth += 1;
+        } else if (ch === "]" && braceDepth === 0) {
+          bracketDepth -= 1;
+          if (bracketDepth === 0) {
+            const bodyEndOffset = pos;
+            const bodyText = text.slice(bodyStartOffset, bodyEndOffset);
+            return {
+              startOffset,
+              bodyStartOffset,
+              bodyEndOffset,
+              endOffset: pos + 1,
+              existingAliases: collectTopLevelAliases(bodyText)
+            };
+          }
+        }
+        pos += 1;
+      }
+    }
+    return null;
+  }
+  function hasFontSetupBlock(sourceText) {
+    return findFontSetupBlock(sourceText) !== null;
+  }
+  function getConfiguredInstalledFonts(sourceText) {
+    const configured = /* @__PURE__ */ new Map();
+    let searchOffset = 0;
+    const text = String(sourceText ?? "");
+    while (searchOffset < text.length) {
+      const block = findFontSetupBlock(text.slice(searchOffset));
+      if (!block) break;
+      const body = text.slice(searchOffset + block.bodyStartOffset, searchOffset + block.bodyEndOffset);
+      searchOffset += block.endOffset;
+      let bracketDepth = 0;
+      let braceDepth = 0;
+      let token = "";
+      let currentAlias = "";
+      let entryStart = -1;
+      for (let i = 0; i < body.length; i += 1) {
+        const ch = body[i];
+        if (ch === "%") {
+          const nl = body.indexOf("\n", i);
+          i = nl === -1 ? body.length : nl;
+          token = "";
+          continue;
+        }
+        if (ch === "\\") {
+          i += 1;
+          token = "";
+          continue;
+        }
+        if (ch === "{") {
+          braceDepth += 1;
+          token = "";
+        } else if (ch === "}") {
+          braceDepth = Math.max(0, braceDepth - 1);
+          token = "";
+        } else if (ch === "[" && braceDepth === 0) {
+          if (bracketDepth === 0 && token.trim()) {
+            currentAlias = token.trim();
+            entryStart = i + 1;
+          }
+          bracketDepth += 1;
+          token = "";
+        } else if (ch === "]" && braceDepth === 0) {
+          bracketDepth = Math.max(0, bracketDepth - 1);
+          if (bracketDepth === 0 && currentAlias && entryStart >= 0) {
+            const inner = body.slice(entryStart, i).split(/\r\n|\r|\n/u).map((line) => stripLineComment(line)).join("\n");
+            const installedMatch = inner.match(/installed\s*:\s*(?:\{([^{}]+)\}|([^;\s\]]+))/u);
+            if (installedMatch) {
+              const rawPs = installedMatch[1] ?? installedMatch[2] ?? "";
+              const ps = rawPs.replace(/\\([\\{}%])/gu, "$1").trim();
+              if (ps && !configured.has(ps)) {
+                configured.set(ps, currentAlias);
+              }
+            }
+            currentAlias = "";
+            entryStart = -1;
+          }
+          token = "";
+        } else if (bracketDepth === 0 && braceDepth === 0 && /[\p{L}\p{N}_-]/u.test(ch)) {
+          token += ch;
+        } else if (bracketDepth === 0 && braceDepth === 0 && /\s/u.test(ch)) {
+        } else {
+          token = "";
+        }
+      }
+    }
+    return configured;
+  }
+  function makeUniqueFontAlias(postscriptName, existingAliases = RESERVED_FONT_ALIASES) {
+    let base = String(postscriptName ?? "").toLowerCase().replace(/[^a-z0-9]+/gu, "-").replace(/^-+|-+$/gu, "");
+    if (!base) base = "font";
+    if (/^[0-9]/u.test(base)) base = `font-${base}`;
+    if (!existingAliases.has(base)) return base;
+    let suffix = 2;
+    while (existingAliases.has(`${base}-${suffix}`)) {
+      suffix += 1;
+    }
+    return `${base}-${suffix}`;
+  }
+  function escapeCtexBraceValue(value) {
+    return String(value ?? "").replace(/([\\{}%])/gu, "\\$1");
+  }
+  function buildFontEntryLines(alias, { postscriptName, chineseName = "", englishName = "" }, indent = "  ") {
+    const zh = String(chineseName ?? "").trim();
+    const en = String(englishName ?? "").trim();
+    let commentLine = "";
+    if (zh && en && zh !== en) {
+      commentLine = `${indent}% ${zh} / ${en}
+`;
+    } else if (zh || en) {
+      commentLine = `${indent}% ${zh || en}
+`;
+    }
+    const escapedPs = escapeCtexBraceValue(postscriptName);
+    const aliasPrefix = `${commentLine}${indent}`;
+    const body = `${alias}[
+${indent}  installed:{${escapedPs}};
+${indent}];
+`;
+    return {
+      text: `${aliasPrefix}${body}`,
+      aliasOffsetInEntry: aliasPrefix.length
+    };
+  }
+  function upsertFontSetupEntry(sourceText, fontInfo) {
+    const text = String(sourceText ?? "");
+    const block = findFontSetupBlock(text);
+    if (block) {
+      const alias2 = makeUniqueFontAlias(fontInfo.postscriptName, block.existingAliases);
+      const entry2 = buildFontEntryLines(alias2, fontInfo, "  ");
+      const beforeClose = text.slice(block.bodyStartOffset, block.bodyEndOffset);
+      const needsLeadingNewline = beforeClose.length > 0 && !beforeClose.endsWith("\n");
+      const insertPrefix = needsLeadingNewline ? "\n" : "";
+      const insertion2 = `${insertPrefix}${entry2.text}`;
+      const insertAt2 = block.bodyEndOffset;
+      const nextText2 = text.slice(0, insertAt2) + insertion2 + text.slice(insertAt2);
+      const aliasFrom2 = insertAt2 + insertPrefix.length + entry2.aliasOffsetInEntry;
+      return {
+        nextText: nextText2,
+        alias: alias2,
+        aliasFrom: aliasFrom2,
+        aliasTo: aliasFrom2 + alias2.length,
+        createdBlock: false
+      };
+    }
+    const alias = makeUniqueFontAlias(fontInfo.postscriptName, RESERVED_FONT_ALIASES);
+    const entry = buildFontEntryLines(alias, fontInfo, "  ");
+    const lines = text.split("\n");
+    let insertLineIdx = 0;
+    while (insertLineIdx < lines.length && /^\s*%/.test(lines[insertLineIdx])) {
+      insertLineIdx += 1;
+    }
+    const lineStarts = computeLineStarts(text);
+    const insertAt = insertLineIdx < lineStarts.length ? lineStarts[insertLineIdx] : text.length;
+    const needsTrailingGap = insertAt < text.length && text[insertAt] !== "\n";
+    const prefix = insertAt > 0 && text[insertAt - 1] !== "\n" ? "\n" : "";
+    const blockOpen = `\\setup[font][
+`;
+    const blockClose = needsTrailingGap ? "]\n\n" : "]\n";
+    const insertion = `${prefix}${blockOpen}${entry.text}${blockClose}`;
+    const nextText = text.slice(0, insertAt) + insertion + text.slice(insertAt);
+    const aliasFrom = insertAt + prefix.length + blockOpen.length + entry.aliasOffsetInEntry;
+    return {
+      nextText,
+      alias,
+      aliasFrom,
+      aliasTo: aliasFrom + alias.length,
+      createdBlock: true
+    };
+  }
+
+  // web/js/preview/selection.js
+  function previewTextModel(scene) {
+    const entries = [], byId = /* @__PURE__ */ new Map(), flows = [];
+    for (const page of scene.pages) {
+      const nodes = /* @__PURE__ */ new Map();
+      const visit = (items) => items.forEach((n) => {
+        if (n.type === "text" && n.pdfSelectable !== false) nodes.set(n.id, n);
+        visit(n.children ?? []);
+      });
+      visit(page.children);
+      for (const flow of page.readingOrder ?? [{ kind: "body", nodes: [...nodes.keys()] }]) {
+        const group = [];
+        for (const id of flow.nodes) {
+          const n = nodes.get(id);
+          if (!n) continue;
+          const entry = {
+            id,
+            index: entries.length,
+            text: n.text,
+            suffix: n.copySuffix ?? "",
+            breakAfter: !!n.pdfParagraphEnd,
+            line: sourceParagraph(n.source),
+            source: n.source ?? null
+          };
+          entries.push(entry);
+          byId.set(id, entry);
+          group.push(entry);
+        }
+        if (group.length) flows.push({
+          ...flow,
+          entries: group,
+          line: group.find((entry) => entry.line != null)?.line
+        });
+      }
+    }
+    flows.forEach((flow, i) => {
+      const last = flow.entries.at(-1), next = flows[i + 1];
+      if (flow.kind === "title" || next && (flow.line == null || flow.line !== next.line))
+        last.breakAfter = true;
+    });
+    return { entries, byId };
+  }
+  var graphemes = new Intl.Segmenter(void 0, { granularity: "grapheme" });
+  function snap(text, offset, end) {
+    offset = Math.max(0, Math.min(text.length, offset));
+    if (offset === 0 || offset === text.length) return offset;
+    for (const part of graphemes.segment(text)) {
+      const next = part.index + part.segment.length;
+      if (offset > part.index && offset < next) return end ? next : part.index;
+    }
+    return offset;
+  }
+  function previewSelectionText(model, a, b) {
+    if (a.index > b.index || a.index === b.index && a.offset > b.offset) [a, b] = [b, a];
+    const parts = [];
+    for (let i = a.index; i <= b.index; i++) {
+      const n = model.entries[i];
+      const start = snap(n.text, i === a.index ? a.offset : 0, false);
+      const end = snap(n.text, i === b.index ? b.offset : n.text.length, true);
+      if (end > start) parts.push(n.text.slice(start, end) + (end === n.text.length ? n.suffix : ""));
+      if (i < b.index && n.breakAfter) parts.push("\n");
+    }
+    return parts.join("");
+  }
+
   // scripts/woodblock-engine-entry.js
   if (typeof globalThis.TextEncoder === "undefined") {
     globalThis.TextEncoder = class TextEncoder {
@@ -14567,7 +14889,19 @@ ${getLineText(lines[cursor])}`;
         line: item.source?.line ?? null,
         charIndex: item.source?.charIndex ?? null
       }));
-      onSuccess(JSON.stringify({ type: "result", pages, fonts, inspectorItems, syncGeometry }));
+      const textModel = previewTextModel(scene);
+      const selectionModel = textModel.entries.map((entry) => ({
+        id: entry.id,
+        text: entry.text,
+        suffix: entry.suffix ?? "",
+        breakAfter: Boolean(entry.breakAfter),
+        source: entry.source ? {
+          file: entry.source.file ?? null,
+          line: entry.source.line ?? null,
+          charIndex: entry.source.charIndex ?? null
+        } : null
+      }));
+      onSuccess(JSON.stringify({ type: "result", pages, fonts, inspectorItems, syncGeometry, selectionModel }));
     }).catch((error) => {
       const msg = error instanceof Error ? error.message : String(error);
       onError(msg);
@@ -14675,10 +15009,10 @@ ${getLineText(lines[cursor])}`;
     const from = Math.max(0, Number(selFrom) || 0);
     const to = Math.max(from, Number(selTo) || from);
     const effectiveTo = to === from ? Math.min(String(docText ?? "").length, from + 1) : to;
-    const targets = findParagraphsForEditorRange(String(docText ?? ""), from, effectiveTo).map((t) => ({
+    const targets = findParagraphsForEditorRange(String(docText ?? ""), from, effectiveTo).map((t2) => ({
       file: activeFile || null,
-      line: t.line,
-      charIndex: t.charIndex ?? null
+      line: t2.line,
+      charIndex: t2.charIndex ?? null
     }));
     return JSON.stringify(targets);
   }
@@ -14710,6 +15044,50 @@ ${getLineText(lines[cursor])}`;
       return JSON.stringify({ from: minFrom, to: maxTo });
     }
     return "null";
+  }
+  function upsertFontSetupEntry2(sourceText, fontInfoJson) {
+    let fontInfo = {};
+    try {
+      fontInfo = JSON.parse(String(fontInfoJson ?? "{}"));
+    } catch {
+      fontInfo = {};
+    }
+    const result = upsertFontSetupEntry(String(sourceText ?? ""), fontInfo);
+    return JSON.stringify(result);
+  }
+  function getConfiguredInstalledFonts2(sourceText) {
+    const configured = getConfiguredInstalledFonts(String(sourceText ?? ""));
+    return JSON.stringify(Object.fromEntries(configured));
+  }
+  function hasFontSetupBlock2(sourceText) {
+    return Boolean(hasFontSetupBlock(String(sourceText ?? "")));
+  }
+  function formatPreviewSelection(entriesJson, startIndex, startOffset, endIndex, endOffset) {
+    let entries = [];
+    try {
+      entries = JSON.parse(String(entriesJson ?? "[]"));
+    } catch {
+      return "";
+    }
+    if (!Array.isArray(entries) || !entries.length) return "";
+    const normalized = entries.map((entry, idx) => ({
+      id: String(entry.id ?? ""),
+      index: idx,
+      text: String(entry.text ?? ""),
+      suffix: String(entry.suffix ?? ""),
+      breakAfter: Boolean(entry.breakAfter),
+      source: entry.source ?? null
+    }));
+    const byId = new Map(normalized.map((entry) => [entry.id, entry]));
+    const a = {
+      index: Math.max(0, Math.min(normalized.length - 1, Number(startIndex) || 0)),
+      offset: Math.max(0, Number(startOffset) || 0)
+    };
+    const b = {
+      index: Math.max(0, Math.min(normalized.length - 1, Number(endIndex) || 0)),
+      offset: Math.max(0, Number(endOffset) || 0)
+    };
+    return previewSelectionText({ entries: normalized, byId }, a, b);
   }
   return __toCommonJS(woodblock_engine_entry_exports);
 })();

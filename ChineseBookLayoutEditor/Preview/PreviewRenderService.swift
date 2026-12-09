@@ -45,6 +45,20 @@ struct PreviewSyncTarget: Codable, Hashable, Sendable {
     let charIndex: Int?
 }
 
+struct PreviewSelectionEntry: Codable, Hashable, Sendable {
+    struct Source: Codable, Hashable, Sendable {
+        let file: String?
+        let line: Int?
+        let charIndex: Int?
+    }
+
+    let id: String
+    let text: String
+    let suffix: String
+    let breakAfter: Bool
+    let source: Source?
+}
+
 struct PreviewHighlightRequest: Equatable, Sendable {
     let id = UUID()
     let targets: [PreviewSyncTarget]
@@ -59,6 +73,7 @@ struct PreviewRenderOutput: Sendable {
     let inspectorItems: [GlyphInspectorItem]
     let problems: [CtexProblem]
     let syncGeometry: [PreviewSyncGeometryItem]
+    let selectionModel: [PreviewSelectionEntry]
 
     init(
         pages: [PreviewPageSVG] = [],
@@ -66,7 +81,8 @@ struct PreviewRenderOutput: Sendable {
         renderDurationMs: Double = 0,
         inspectorItems: [GlyphInspectorItem] = [],
         problems: [CtexProblem] = [],
-        syncGeometry: [PreviewSyncGeometryItem] = []
+        syncGeometry: [PreviewSyncGeometryItem] = [],
+        selectionModel: [PreviewSelectionEntry] = []
     ) {
         self.pages = pages
         self.fontFaceCSS = fontFaceCSS
@@ -74,6 +90,7 @@ struct PreviewRenderOutput: Sendable {
         self.inspectorItems = inspectorItems
         self.problems = problems
         self.syncGeometry = syncGeometry
+        self.selectionModel = selectionModel
     }
 }
 
@@ -169,6 +186,7 @@ struct NodePreviewRenderService: PreviewRenderService {
         let fonts: [RawFontMapping]?
         let inspectorItems: [RawInspectorItem]?
         let syncGeometry: [PreviewSyncGeometryItem]?
+        let selectionModel: [PreviewSelectionEntry]?
         let error: String?
     }
 
@@ -261,7 +279,8 @@ struct NodePreviewRenderService: PreviewRenderService {
             fontFaceCSS: fontFaceCSS,
             renderDurationMs: durationMs,
             inspectorItems: inspectorItems,
-            syncGeometry: decoded.syncGeometry ?? []
+            syncGeometry: decoded.syncGeometry ?? [],
+            selectionModel: decoded.selectionModel ?? []
         )
     }
 

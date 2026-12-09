@@ -52,6 +52,7 @@ private final class ZoomablePreviewWebView: WKWebView {
 struct PreviewWebView: NSViewRepresentable {
     let pages: [PreviewPageSVG]
     let syncGeometry: [PreviewSyncGeometryItem]
+    let selectionModel: [PreviewSelectionEntry]
     let fontFaceCSS: String
     let highlightFillCSS: String
     let highlightOutlineCSS: String
@@ -99,6 +100,7 @@ struct PreviewWebView: NSViewRepresentable {
         context.coordinator.loadIfNeeded(
             pages: pages,
             syncGeometry: syncGeometry,
+            selectionModel: selectionModel,
             fontFaceCSS: fontFaceCSS,
             highlightFillCSS: highlightFillCSS,
             highlightOutlineCSS: highlightOutlineCSS,
@@ -117,6 +119,7 @@ struct PreviewWebView: NSViewRepresentable {
         context.coordinator.loadIfNeeded(
             pages: pages,
             syncGeometry: syncGeometry,
+            selectionModel: selectionModel,
             fontFaceCSS: fontFaceCSS,
             highlightFillCSS: highlightFillCSS,
             highlightOutlineCSS: highlightOutlineCSS,
@@ -194,6 +197,7 @@ struct PreviewWebView: NSViewRepresentable {
         func loadIfNeeded(
             pages: [PreviewPageSVG],
             syncGeometry: [PreviewSyncGeometryItem],
+            selectionModel: [PreviewSelectionEntry],
             fontFaceCSS: String,
             highlightFillCSS: String,
             highlightOutlineCSS: String,
@@ -225,6 +229,7 @@ struct PreviewWebView: NSViewRepresentable {
                 let html = Self.buildHTML(
                     pages: pages,
                     syncGeometry: syncGeometry,
+                    selectionModel: selectionModel,
                     fontFaceCSS: fontFaceCSS,
                     highlightFillCSS: highlightFillCSS,
                     highlightOutlineCSS: highlightOutlineCSS,
@@ -245,6 +250,7 @@ struct PreviewWebView: NSViewRepresentable {
                         let html = Self.buildHTML(
                             pages: pages,
                             syncGeometry: syncGeometry,
+                            selectionModel: selectionModel,
                             fontFaceCSS: fontFaceCSS,
                             highlightFillCSS: self.lastHighlightFillCSS,
                             highlightOutlineCSS: self.lastHighlightOutlineCSS,
@@ -259,6 +265,7 @@ struct PreviewWebView: NSViewRepresentable {
                 let html = Self.buildHTML(
                     pages: pages,
                     syncGeometry: syncGeometry,
+                    selectionModel: selectionModel,
                     fontFaceCSS: fontFaceCSS,
                     highlightFillCSS: highlightFillCSS,
                     highlightOutlineCSS: highlightOutlineCSS,
@@ -384,9 +391,10 @@ struct PreviewWebView: NSViewRepresentable {
             }
         }
 
-        private static func buildHTML(
+        static func buildHTML(
             pages: [PreviewPageSVG],
             syncGeometry: [PreviewSyncGeometryItem],
+            selectionModel: [PreviewSelectionEntry] = [],
             fontFaceCSS: String,
             highlightFillCSS: String,
             highlightOutlineCSS: String,
@@ -395,6 +403,13 @@ struct PreviewWebView: NSViewRepresentable {
         ) -> String {
             let syncGeometryJSON: String = {
                 guard let data = try? JSONEncoder().encode(syncGeometry),
+                      let str = String(data: data, encoding: .utf8) else {
+                    return "[]"
+                }
+                return str.replacingOccurrences(of: "</", with: "<\\/")
+            }()
+            let selectionModelJSON: String = {
+                guard let data = try? JSONEncoder().encode(selectionModel),
                       let str = String(data: data, encoding: .utf8) else {
                     return "[]"
                 }
@@ -535,6 +550,11 @@ struct PreviewWebView: NSViewRepresentable {
               font-synthesis: none;
               font-weight: 400;
               transform-origin: center;
+            }
+            .scene-text-column[data-selectable="false"] {
+              -webkit-user-select: none;
+              user-select: none;
+              pointer-events: none;
             }
             .scene-missing-glyph {
               color: #d90000;
@@ -730,6 +750,196 @@ struct PreviewWebView: NSViewRepresentable {
 
             // Bidirectional Editor <-> Preview sync (Go to Preview highlights & Go to Source hit-testing)
             window.__syncGeometry = \(syncGeometryJSON);
+            window.__selectionEntries = \(selectionModelJSON);
+
+            // Reading-order preview text selection & copy (matches web/js/preview/selection.js)
+            const __previewSelectionAPI = (function installPreviewSelection() {
+              const root = document.querySelector('.pages');
+              const rawEntries = Array.isArray(window.__selectionEntries) ? window.__selectionEntries : [];
+              const entries = rawEntries.map((e, idx) => ({
+                id: String(e.id ?? ''),
+                index: idx,
+                text: String(e.text ?? ''),
+                suffix: String(e.suffix ?? ''),
+                breakAfter: Boolean(e.breakAfter),
+                source: e.source ?? null,
+              }));
+              const byId = new Map(entries.map((e) => [e.id, e]));
+              const model = { entries, byId };
+              if (!root || !entries.length) {
+                return {
+                  getSelectedText: () => '',
+                  getSelectedSources: () => [],
+                };
+              }
+
+              root.tabIndex = 0;
+              const graphemes = typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+                ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+                : null;
+
+              function snap(text, offset, end) {
+                offset = Math.max(0, Math.min(text.length, offset));
+                if (!graphemes || offset === 0 || offset === text.length) return offset;
+                for (const part of graphemes.segment(text)) {
+                  const next = part.index + part.segment.length;
+                  if (offset > part.index && offset < next) return end ? next : part.index;
+                }
+                return offset;
+              }
+
+              function previewSelectionText(a, b) {
+                if (a.index > b.index || (a.index === b.index && a.offset > b.offset)) [a, b] = [b, a];
+                const parts = [];
+                for (let i = a.index; i <= b.index; i += 1) {
+                  const n = model.entries[i];
+                  const start = snap(n.text, i === a.index ? a.offset : 0, false);
+                  const end = snap(n.text, i === b.index ? b.offset : n.text.length, true);
+                  if (end > start) parts.push(n.text.slice(start, end) + (end === n.text.length ? n.suffix : ''));
+                  if (i < b.index && n.breakAfter) parts.push('\\n');
+                }
+                return parts.join('');
+              }
+
+              function previewRunEndpoint(mapping, offset, end = false) {
+                let remaining = Math.max(0, offset);
+                for (let i = 0; i < mapping.length; i += 1) {
+                  const [id, length] = mapping[i];
+                  if (remaining < length || (remaining === length && (end || i === mapping.length - 1))) {
+                    const entry = model.byId.get(id);
+                    return entry && { index: entry.index, offset: Math.min(remaining, length) };
+                  }
+                  remaining -= length;
+                }
+                return null;
+              }
+
+              function endpoint(node, offset, end = false) {
+                if (!node) return null;
+                if (node === root || node === document.body || node === document.documentElement) {
+                  const entry = offset === 0 ? model.entries[0] : model.entries[model.entries.length - 1];
+                  return entry && { index: entry.index, offset: offset === 0 ? 0 : entry.text.length };
+                }
+                const run = (node.nodeType === 1 ? node : node.parentElement)?.closest('[data-scene-run]');
+                if (run && root.contains(run)) {
+                  let runOffset;
+                  if (node === run.firstChild && node.nodeType === 3) {
+                    runOffset = offset;
+                  } else {
+                    const before = document.createRange();
+                    before.setStart(run, 0);
+                    before.setEnd(node, offset);
+                    const fragment = before.cloneContents();
+                    runOffset = fragment.textContent.length;
+                    for (const marker of fragment.querySelectorAll('[data-missing-original], [data-source-original]')) {
+                      if (marker.textContent) {
+                        const original = marker.dataset.sourceOriginal ?? marker.dataset.missingOriginal ?? '';
+                        runOffset += original.length - marker.textContent.length;
+                      }
+                    }
+                  }
+                  return previewRunEndpoint(JSON.parse(run.dataset.sceneRun), runOffset, end);
+                }
+                let element = (node.nodeType === 1 ? node : node.parentElement)?.closest('[data-scene-text]');
+                if (!element && node.nodeType === 1 && root.contains(node)) {
+                  const child = node.childNodes[offset] ?? node.childNodes[offset - 1];
+                  const selector = '[data-scene-text]:not([data-selectable="false"]), [data-scene-run]:not([data-selectable="false"])';
+                  const candidates = child?.nodeType === 1
+                    ? [child, ...child.querySelectorAll(selector)].filter((e) => e.matches(selector))
+                    : [];
+                  element = offset < node.childNodes.length ? candidates[0] : candidates[candidates.length - 1];
+                  offset = offset < node.childNodes.length ? 0 : (element?.textContent?.length ?? 0);
+                  if (element?.dataset?.sceneRun) {
+                    return previewRunEndpoint(JSON.parse(element.dataset.sceneRun), offset, end);
+                  }
+                }
+                if (!element || !root.contains(element)) return null;
+                const entry = model.byId.get(element.dataset.sceneText);
+                if (node.nodeType === 3 && node.parentElement !== element) {
+                  const before = document.createRange();
+                  before.setStart(element, 0);
+                  before.setEnd(node, offset);
+                  const fragment = before.cloneContents();
+                  offset = fragment.textContent.length;
+                  for (const marker of fragment.querySelectorAll('[data-missing-original], [data-source-original]')) {
+                    if (marker.textContent) {
+                      const original = marker.dataset.sourceOriginal ?? marker.dataset.missingOriginal ?? '';
+                      offset += original.length - marker.textContent.length;
+                    }
+                  }
+                }
+                return entry && { index: entry.index, offset: node.nodeType === 3 ? offset : (offset === 0 ? 0 : entry.text.length) };
+              }
+
+              function resolveSelectionEndpoints() {
+                const selection = window.getSelection();
+                if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
+                const range = selection.getRangeAt(0);
+                if (!root.contains(range.commonAncestorContainer) && !range.intersectsNode(root)) return null;
+                const forward = range.startContainer === selection.anchorNode && range.startOffset === selection.anchorOffset;
+                const a = endpoint(selection.anchorNode, selection.anchorOffset, !forward);
+                const b = endpoint(selection.focusNode, selection.focusOffset, forward);
+                if (!a || !b) return null;
+                return { a, b };
+              }
+
+              document.addEventListener('copy', (event) => {
+                const resolved = resolveSelectionEndpoints();
+                if (!resolved || !event.clipboardData) return;
+                event.clipboardData.setData('text/plain', previewSelectionText(resolved.a, resolved.b));
+                event.preventDefault();
+              });
+
+              root.addEventListener('pointerdown', (event) => {
+                if (event.button === 0 && !event.shiftKey &&
+                    !event.target?.closest?.('[data-scene-text][data-selectable="true"], [data-scene-run][data-selectable="true"]')) {
+                  window.getSelection()?.removeAllRanges();
+                }
+              });
+
+              document.addEventListener('keydown', (event) => {
+                if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'a') {
+                  event.preventDefault();
+                  const range = document.createRange();
+                  range.selectNodeContents(root);
+                  const selection = window.getSelection();
+                  selection?.removeAllRanges();
+                  selection?.addRange(range);
+                }
+              });
+
+              return {
+                getSelectedText() {
+                  const resolved = resolveSelectionEndpoints();
+                  if (!resolved) return '';
+                  return previewSelectionText(resolved.a, resolved.b);
+                },
+                getSelectedSources() {
+                  const resolved = resolveSelectionEndpoints();
+                  if (!resolved) return [];
+                  let { a, b } = resolved;
+                  if (a.index > b.index || (a.index === b.index && a.offset > b.offset)) [a, b] = [b, a];
+                  let startIdx = a.index;
+                  let endIdx = b.index;
+                  if (startIdx < endIdx && a.offset >= model.entries[startIdx].text.length) startIdx += 1;
+                  if (endIdx > startIdx && b.offset === 0) endIdx -= 1;
+                  if (startIdx === endIdx && a.offset >= b.offset) return [];
+                  const sources = [];
+                  const seen = new Set();
+                  for (let i = startIdx; i <= endIdx; i += 1) {
+                    const src = model.entries[i]?.source;
+                    if (!src || src.line == null) continue;
+                    const key = (src.file ?? '') + ':' + src.line + ':' + (src.charIndex ?? '');
+                    if (!seen.has(key)) {
+                      seen.add(key);
+                      sources.push({ file: src.file ?? null, line: src.line, charIndex: src.charIndex ?? null });
+                    }
+                  }
+                  return sources;
+                },
+              };
+            })();
+            window.__getPreviewSelectionText = () => __previewSelectionAPI.getSelectedText();
             window.__lastContextClientPoint = null;
             document.addEventListener('contextmenu', (e) => {
               window.__lastContextClientPoint = { x: e.clientX, y: e.clientY };
@@ -941,6 +1151,8 @@ struct PreviewWebView: NSViewRepresentable {
             };
 
             function __resolveSourcesFromSelection() {
+              const modelSources = __previewSelectionAPI.getSelectedSources();
+              if (modelSources.length) return modelSources;
               const sel = window.getSelection();
               if (!sel || sel.isCollapsed || sel.rangeCount === 0) return [];
               const range = sel.getRangeAt(0);

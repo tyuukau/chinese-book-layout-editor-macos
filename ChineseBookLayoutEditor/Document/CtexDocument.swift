@@ -90,6 +90,7 @@ final class CtexDocumentState {
     var lastRenderTimestamp: Date?
     var previewPages: [PreviewPageSVG] = []
     var previewSyncGeometry: [PreviewSyncGeometryItem] = []
+    var previewSelectionModel: [PreviewSelectionEntry] = []
     var pendingPreviewHighlight: PreviewHighlightRequest?
     var previewDebugOptions = PreviewDebugOptions()
     var previewFontFaceCSS: String = ""

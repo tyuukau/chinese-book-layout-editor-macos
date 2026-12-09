@@ -14,6 +14,7 @@ struct PreviewCanvasView: View {
                 PreviewWebView(
                     pages: state.previewPages,
                     syncGeometry: state.previewSyncGeometry,
+                    selectionModel: state.previewSelectionModel,
                     fontFaceCSS: state.previewFontFaceCSS,
                     highlightFillCSS: settings.resolvedPreviewHighlightFillCSS,
                     highlightOutlineCSS: settings.resolvedPreviewHighlightOutlineCSS,
