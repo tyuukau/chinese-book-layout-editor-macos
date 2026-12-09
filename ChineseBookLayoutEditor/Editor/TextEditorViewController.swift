@@ -234,6 +234,27 @@ final class TextEditorViewController: NSSplitViewController {
         editorTextViewController.selectAndRevealRange(range)
     }
 
+    func foldCurrent() {
+        editorTextViewController.foldCurrent()
+    }
+
+    func unfoldCurrent() {
+        editorTextViewController.unfoldCurrent()
+    }
+
+    func foldAll() {
+        editorTextViewController.foldAll()
+    }
+
+    func unfoldAll() {
+        editorTextViewController.unfoldAll()
+    }
+
+    var canFoldCurrent: Bool { editorTextViewController.canFoldCurrent }
+    var canUnfoldCurrent: Bool { editorTextViewController.canUnfoldCurrent }
+    var hasFoldableRegions: Bool { editorTextViewController.hasFoldableRegions }
+    var hasFoldedRegions: Bool { editorTextViewController.hasFoldedRegions }
+
     var onGoToPreview: ((NSRange) -> Void)? {
         get { textView.onGoToPreview }
         set { textView.onGoToPreview = newValue }

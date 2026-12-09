@@ -20,6 +20,8 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
     private var isSwitchingBuffer = false
     private var undoManagersByBufferID: [UUID: UndoManager] = [:]
     private let fallbackUndoManager = UndoManager()
+    let foldingState = CodeFoldingState()
+    private var foldedLinesByBufferID: [UUID: Set<Int>] = [:]
 
     var topBarHeight: CGFloat = 32 {
         didSet {
@@ -82,6 +84,7 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
         self.textView = textView
         self.lineNumberView = ruler
 
+        wireCodeFolding()
         wireCompletionAndHover()
     }
 
@@ -89,6 +92,7 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
         super.viewDidLoad()
         applyAppearanceAndTheme()
         applyEditorSettings()
+        refreshFoldableRegions()
         document.syntaxController.highlightAll()
         lineNumberView?.updateThickness()
         updateCursorPosition()
@@ -132,11 +136,13 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
             BufferViewState(selectedRange: range, scrollOriginY: scrollY),
             for: activeID
         )
+        foldedLinesByBufferID[activeID] = foldingState.foldedStartLines
     }
 
     private func pruneClosedUndoManagers() {
         let openIDs = Set(document.state.openBuffers.map(\.id))
         undoManagersByBufferID = undoManagersByBufferID.filter { openIDs.contains($0.key) }
+        foldedLinesByBufferID = foldedLinesByBufferID.filter { openIDs.contains($0.key) }
     }
 
     // MARK: - Observation
@@ -154,11 +160,27 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
                 self.pruneClosedUndoManagers()
 
                 let nextText = self.document.state.text
+                self.foldingState.reset()
                 self.document.replaceTextStorageContent(with: nextText)
+                if let activeID = self.document.state.activeBufferID,
+                   let savedFolds = self.foldedLinesByBufferID[activeID] {
+                    self.foldingState.restoreFoldedStartLines(
+                        savedFolds,
+                        for: nextText,
+                        enabled: self.document.state.isActiveFileCtex
+                    )
+                } else {
+                    self.foldingState.updateFoldableRegions(
+                        for: nextText,
+                        enabled: self.document.state.isActiveFileCtex
+                    )
+                }
+                (self.textView.layoutManager as? LayoutManager)?.invalidateFolding(for: nil)
                 self.textView.applyTypography()
                 self.textView.applyTheme()
                 self.document.syntaxController.highlightAll()
                 self.lineNumberView?.updateThickness()
+                self.lineNumberView?.needsDisplay = true
 
                 let nsLen = (nextText as NSString).length
                 if let activeID = self.document.state.activeBufferID {
@@ -279,7 +301,9 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
             currentLine += 1
         }
 
-        let targetRange = NSRange(location: min(index, nsText.length), length: 0)
+        let targetLoc = min(index, nsText.length)
+        unfoldEnclosingFolds(at: targetLoc)
+        let targetRange = NSRange(location: targetLoc, length: 0)
         textView.setSelectedRange(targetRange)
         textView.scrollRangeToVisible(targetRange)
         view.window?.makeFirstResponder(textView)
@@ -296,6 +320,10 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
         let safeLen = max(0, min(length - safeLoc, range.length))
         let safeRange = NSRange(location: safeLoc, length: safeLen)
 
+        unfoldEnclosingFolds(at: safeLoc)
+        if safeLen > 0 {
+            unfoldEnclosingFolds(at: safeLoc + safeLen - 1)
+        }
         textView.setSelectedRange(safeRange)
         view.window?.makeFirstResponder(textView)
         updateCursorPosition()
@@ -486,7 +514,129 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
         }
     }
 
+    // MARK: - Code Folding
+
+    var canFoldCurrent: Bool {
+        guard document.state.isActiveFileCtex else { return false }
+        let line = document.state.cursorLine
+        guard let region = foldingState.innermostFoldableRegion(atLine: line) else { return false }
+        return !foldingState.isFolded(atLine: region.startLine)
+    }
+
+    var canUnfoldCurrent: Bool {
+        guard document.state.isActiveFileCtex else { return false }
+        return foldingState.activeFold(atOrContainingLine: document.state.cursorLine) != nil
+    }
+
+    var hasFoldableRegions: Bool {
+        document.state.isActiveFileCtex && foldingState.hasFoldableRegions
+    }
+
+    var hasFoldedRegions: Bool {
+        document.state.isActiveFileCtex && foldingState.hasFoldedRegions
+    }
+
+    private func wireCodeFolding() {
+        textView.foldingState = foldingState
+        (textView.layoutManager as? LayoutManager)?.foldingState = foldingState
+        lineNumberView?.foldingState = foldingState
+
+        lineNumberView?.onToggleFold = { [weak self] line in
+            self?.toggleFold(atLine: line)
+        }
+        textView.onToggleFoldAtLine = { [weak self] line in
+            self?.toggleFold(atLine: line)
+        }
+        textView.onWillMutateText = { [weak self] affectedRange, replacement in
+            guard let self else { return }
+            if let unfoldedRange = self.foldingState.unfoldRanges(intersecting: affectedRange) {
+                (self.textView.layoutManager as? LayoutManager)?.invalidateFolding(for: unfoldedRange)
+            }
+            let replacementLen = (replacement as NSString?)?.length ?? 0
+            let delta = replacementLen - affectedRange.length
+            self.foldingState.adjustForEdit(range: affectedRange, changeInLength: delta)
+        }
+    }
+
+    private func refreshFoldableRegions() {
+        foldingState.updateFoldableRegions(
+            for: textView.string,
+            enabled: document.state.isActiveFileCtex
+        )
+        lineNumberView?.needsDisplay = true
+    }
+
+    private func applyFoldingInvalidation(_ range: NSRange?) {
+        guard let range else { return }
+        (textView.layoutManager as? LayoutManager)?.invalidateFolding(for: range)
+        lineNumberView?.needsDisplay = true
+        textView.setNeedsDisplay(textView.visibleRect, avoidAdditionalLayout: true)
+    }
+
+    func toggleFold(atLine line: Int) {
+        let wasFolded = foldingState.isFolded(atLine: line)
+        guard let invalidated = foldingState.toggleFold(atLine: line) else { return }
+        // If folding hid the current caret, move caret to the fold anchor so it stays visible.
+        if !wasFolded {
+            let sel = textView.selectedRange()
+            if sel.length == 0, let fold = foldingState.foldedRange(containing: sel.location) {
+                textView.setSelectedRange(NSRange(location: fold.range.location, length: 0))
+            }
+        }
+        applyFoldingInvalidation(invalidated)
+    }
+
+    func foldCurrent() {
+        let line = document.state.cursorLine
+        guard let region = foldingState.innermostFoldableRegion(atLine: line),
+              let invalidated = foldingState.fold(atLine: region.startLine) else {
+            return
+        }
+        let sel = textView.selectedRange()
+        if sel.length == 0, let fold = foldingState.foldedRange(containing: sel.location) {
+            textView.setSelectedRange(NSRange(location: fold.range.location, length: 0))
+        }
+        applyFoldingInvalidation(invalidated)
+    }
+
+    func unfoldCurrent() {
+        let line = document.state.cursorLine
+        guard let active = foldingState.activeFold(atOrContainingLine: line),
+              let invalidated = foldingState.unfold(atLine: active.startLine) else {
+            return
+        }
+        applyFoldingInvalidation(invalidated)
+    }
+
+    func foldAll() {
+        guard let invalidated = foldingState.foldAll() else { return }
+        let sel = textView.selectedRange()
+        if sel.length == 0, let fold = foldingState.foldedRange(containing: sel.location) {
+            textView.setSelectedRange(NSRange(location: fold.range.location, length: 0))
+        }
+        applyFoldingInvalidation(invalidated)
+    }
+
+    func unfoldAll() {
+        guard let invalidated = foldingState.unfoldAll() else { return }
+        applyFoldingInvalidation(invalidated)
+    }
+
+    private func unfoldEnclosingFolds(at location: Int) {
+        if let invalidated = foldingState.unfoldRanges(containing: location) {
+            applyFoldingInvalidation(invalidated)
+        }
+    }
+
     // MARK: - NSTextViewDelegate
+
+    func textView(
+        _ textView: NSTextView,
+        willChangeSelectionFromCharacterRange oldSelectedCharRange: NSRange,
+        toCharacterRange newSelectedCharRange: NSRange
+    ) -> NSRange {
+        foldingState.adjustedSelection(from: oldSelectedCharRange, to: newSelectedCharRange)
+    }
 
     func undoManager(for view: NSTextView) -> UndoManager? {
         guard let activeID = document.state.activeBufferID else {
@@ -509,6 +659,7 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
             document.syncChangeCount()
         }
         document.syntaxController.scheduleHighlight()
+        refreshFoldableRegions()
         lineNumberView?.updateThickness()
         updateCursorPosition()
 

@@ -105,6 +105,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let goToPreviewItem = viewMenu.addItem(withTitle: "Go to Preview", action: #selector(DocumentWindowController.goToPreview(_:)), keyEquivalent: "p")
         goToPreviewItem.keyEquivalentModifierMask = [.command, .shift]
         viewMenu.addItem(.separator())
+        let foldingMenuItem = NSMenuItem(title: "Code Folding", action: nil, keyEquivalent: "")
+        let foldingMenu = NSMenu(title: "Code Folding")
+        let foldItem = foldingMenu.addItem(withTitle: "Fold", action: #selector(DocumentWindowController.foldCurrentBlock(_:)), keyEquivalent: "[")
+        foldItem.keyEquivalentModifierMask = [.command, .option]
+        let unfoldItem = foldingMenu.addItem(withTitle: "Unfold", action: #selector(DocumentWindowController.unfoldCurrentBlock(_:)), keyEquivalent: "]")
+        unfoldItem.keyEquivalentModifierMask = [.command, .option]
+        foldingMenu.addItem(.separator())
+        let foldAllItem = foldingMenu.addItem(withTitle: "Fold All", action: #selector(DocumentWindowController.foldAllBlocks(_:)), keyEquivalent: "[")
+        foldAllItem.keyEquivalentModifierMask = [.command, .option, .shift]
+        let unfoldAllItem = foldingMenu.addItem(withTitle: "Unfold All", action: #selector(DocumentWindowController.unfoldAllBlocks(_:)), keyEquivalent: "]")
+        unfoldAllItem.keyEquivalentModifierMask = [.command, .option, .shift]
+        foldingMenuItem.submenu = foldingMenu
+        viewMenu.addItem(foldingMenuItem)
+        viewMenu.addItem(.separator())
         let fullScreenItem = viewMenu.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
         fullScreenItem.keyEquivalentModifierMask = [.command, .control]
         viewMenuItem.submenu = viewMenu

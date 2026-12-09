@@ -178,6 +178,22 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         splitViewController.goToPreviewFromCurrentSelection()
     }
 
+    @objc func foldCurrentBlock(_ sender: Any?) {
+        splitViewController.textEditorViewController.foldCurrent()
+    }
+
+    @objc func unfoldCurrentBlock(_ sender: Any?) {
+        splitViewController.textEditorViewController.unfoldCurrent()
+    }
+
+    @objc func foldAllBlocks(_ sender: Any?) {
+        splitViewController.textEditorViewController.foldAll()
+    }
+
+    @objc func unfoldAllBlocks(_ sender: Any?) {
+        splitViewController.textEditorViewController.unfoldAll()
+    }
+
     @objc func exportPDF(_ sender: Any?) {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.pdf]
@@ -249,6 +265,18 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         if menuItem.action == #selector(selectPreviousTab(_:))
             || menuItem.action == #selector(selectNextTab(_:)) {
             return ctexDocument.state.openBuffers.count > 1
+        }
+        if menuItem.action == #selector(foldCurrentBlock(_:)) {
+            return splitViewController.textEditorViewController.canFoldCurrent
+        }
+        if menuItem.action == #selector(unfoldCurrentBlock(_:)) {
+            return splitViewController.textEditorViewController.canUnfoldCurrent
+        }
+        if menuItem.action == #selector(foldAllBlocks(_:)) {
+            return splitViewController.textEditorViewController.hasFoldableRegions
+        }
+        if menuItem.action == #selector(unfoldAllBlocks(_:)) {
+            return splitViewController.textEditorViewController.hasFoldedRegions
         }
         return true
     }

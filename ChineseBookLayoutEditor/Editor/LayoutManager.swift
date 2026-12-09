@@ -11,6 +11,9 @@ protocol ValidationIgnorable: NSLayoutManager {
 final class LayoutManager: NSLayoutManager, ValidationIgnorable, NSLayoutManagerDelegate {
     var ignoresDisplayValidation = false
 
+    var foldingState: CodeFoldingState?
+    var theme: Theme?
+
     var textFont: NSFont = .monospacedSystemFont(ofSize: 13, weight: .regular) {
         didSet {
             cachedDefaultLineHeight = defaultLineHeight(for: textFont)
@@ -51,6 +54,177 @@ final class LayoutManager: NSLayoutManager, ValidationIgnorable, NSLayoutManager
         var usedRect = usedRect
         usedRect.size.height = lineHeight
         super.setExtraLineFragmentRect(fragmentRect, usedRect: usedRect, textContainer: container)
+    }
+
+    // MARK: - Code Folding Invalidation
+
+    func invalidateFolding(for characterRange: NSRange?) {
+        let fullLength = attributedString().length
+        guard fullLength > 0 else { return }
+        let target: NSRange
+        if let characterRange {
+            let start = max(0, characterRange.location - 1)
+            let end = min(fullLength, NSMaxRange(characterRange) + 1)
+            target = NSRange(location: start, length: max(0, end - start))
+        } else {
+            target = NSRange(location: 0, length: fullLength)
+        }
+        guard target.length > 0 else { return }
+        invalidateGlyphs(forCharacterRange: target, changeInLength: 0, actualCharacterRange: nil)
+        invalidateLayout(forCharacterRange: target, actualCharacterRange: nil)
+        invalidateDisplay(forCharacterRange: target)
+    }
+
+    // MARK: - Inline Fold Badge Geometry & Hit-Testing
+
+    private func badgeFont() -> NSFont {
+        NSFont.monospacedSystemFont(ofSize: max(9, textFont.pointSize * 0.82), weight: .medium)
+    }
+
+    private func badgeWidth(for fold: FoldedRange) -> CGFloat {
+        let label = "…" as NSString
+        let size = label.size(withAttributes: [.font: badgeFont()])
+        return ceil(size.width + 14) // horizontal pill padding + outer breathing room
+    }
+
+    private func badgePillRect(for fold: FoldedRange, origin: NSPoint) -> NSRect? {
+        guard let textStorage, fold.range.location < textStorage.length else { return nil }
+        let glyphIndex = glyphIndexForCharacter(at: fold.range.location)
+        guard glyphIndex != NSNotFound, glyphIndex < numberOfGlyphs else { return nil }
+        let lineRect = lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: nil, withoutAdditionalLayout: true)
+        guard !lineRect.isEmpty else { return nil }
+        let glyphLoc = location(forGlyphAt: glyphIndex)
+        let totalWidth = badgeWidth(for: fold)
+        let pillWidth = max(16, totalWidth - 4)
+        let pillHeight = min(lineHeight - 2, max(12, textFont.pointSize * 1.05))
+        let x = origin.x + lineRect.minX + glyphLoc.x + 2
+        let y = origin.y + lineRect.minY + (lineRect.height - pillHeight) / 2
+        return NSRect(x: x, y: y, width: pillWidth, height: pillHeight)
+    }
+
+    func foldedRange(atViewPoint point: NSPoint, textContainerOrigin origin: NSPoint) -> FoldedRange? {
+        guard let foldingState, foldingState.hasFoldedRegions else { return nil }
+        for fold in foldingState.effectiveFoldedRanges {
+            if let rect = badgePillRect(for: fold, origin: origin),
+               rect.insetBy(dx: -2, dy: -2).contains(point) {
+                return fold
+            }
+        }
+        return nil
+    }
+
+    // MARK: - NSLayoutManager Drawing
+
+    override func drawGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+        super.drawGlyphs(forGlyphRange: glyphsToShow, at: origin)
+
+        guard let foldingState, foldingState.hasFoldedRegions, glyphsToShow.length > 0 else { return }
+        let charRange = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
+        guard charRange.length > 0 else { return }
+
+        let baseColor = theme?.text.color ?? NSColor.labelColor
+        let isDark = theme?.isDarkTheme ?? false
+        let fillColor = baseColor.withAlphaComponent(isDark ? 0.14 : 0.09)
+        let strokeColor = baseColor.withAlphaComponent(isDark ? 0.28 : 0.20)
+        let textColor = baseColor.withAlphaComponent(0.75)
+
+        let font = badgeFont()
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: textColor,
+        ]
+        let label = "…" as NSString
+        let labelSize = label.size(withAttributes: attrs)
+
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+
+        for fold in foldingState.effectiveFoldedRanges {
+            let anchor = fold.range.location
+            if anchor < charRange.location { continue }
+            if anchor >= NSMaxRange(charRange) { break }
+
+            guard let pillRect = badgePillRect(for: fold, origin: origin) else { continue }
+            let path = NSBezierPath(roundedRect: pillRect, xRadius: 3.5, yRadius: 3.5)
+            fillColor.setFill()
+            path.fill()
+            strokeColor.setStroke()
+            path.lineWidth = 0.75
+            path.stroke()
+
+            let textOrigin = NSPoint(
+                x: pillRect.midX - labelSize.width / 2,
+                y: pillRect.midY - labelSize.height / 2
+            )
+            label.draw(at: textOrigin, withAttributes: attrs)
+        }
+    }
+
+    // MARK: - NSLayoutManagerDelegate
+
+    func layoutManager(
+        _ layoutManager: NSLayoutManager,
+        shouldGenerateGlyphs glyphs: UnsafePointer<CGGlyph>,
+        properties props: UnsafePointer<NSLayoutManager.GlyphProperty>,
+        characterIndexes charIndexes: UnsafePointer<Int>,
+        font aFont: NSFont,
+        forGlyphRange glyphRange: NSRange
+    ) -> Int {
+        guard let foldingState, foldingState.hasFoldedRegions, glyphRange.length > 0 else {
+            return 0
+        }
+
+        var modifiedProps: [NSLayoutManager.GlyphProperty]?
+        for i in 0..<glyphRange.length {
+            let charIndex = charIndexes[i]
+            if let fold = foldingState.foldedRange(containing: charIndex) {
+                if modifiedProps == nil {
+                    modifiedProps = Array(UnsafeBufferPointer(start: props, count: glyphRange.length))
+                }
+                if charIndex == fold.range.location {
+                    modifiedProps?[i] = .controlCharacter
+                } else {
+                    modifiedProps?[i] = .null
+                }
+            }
+        }
+
+        guard let modifiedProps else { return 0 }
+        modifiedProps.withUnsafeBufferPointer { ptr in
+            layoutManager.setGlyphs(
+                glyphs,
+                properties: ptr.baseAddress!,
+                characterIndexes: charIndexes,
+                font: aFont,
+                forGlyphRange: glyphRange
+            )
+        }
+        return glyphRange.length
+    }
+
+    func layoutManager(
+        _ layoutManager: NSLayoutManager,
+        shouldUse action: NSLayoutManager.ControlCharacterAction,
+        forControlCharacterAt charIndex: Int
+    ) -> NSLayoutManager.ControlCharacterAction {
+        if foldingState?.foldedRange(atAnchor: charIndex) != nil {
+            return .whitespace
+        }
+        return action
+    }
+
+    func layoutManager(
+        _ layoutManager: NSLayoutManager,
+        boundingBoxForControlGlyphAt glyphIndex: Int,
+        for textContainer: NSTextContainer,
+        proposedLineFragment proposedRect: NSRect,
+        glyphPosition: NSPoint,
+        characterIndex charIndex: Int
+    ) -> NSRect {
+        if let fold = foldingState?.foldedRange(atAnchor: charIndex) {
+            return NSRect(x: 0, y: 0, width: badgeWidth(for: fold), height: lineHeight)
+        }
+        return .zero
     }
 
     func layoutManager(

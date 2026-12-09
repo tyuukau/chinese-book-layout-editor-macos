@@ -36,7 +36,11 @@ final class EditorTextView: NSTextView {
     var onMouseMovedAtPoint: ((NSPoint) -> Void)?
     var onMouseExitedView: (() -> Void)?
     var onWillLoseFocusOrMouseDown: (() -> Void)?
+    var onToggleFoldAtLine: ((Int) -> Void)?
+    var onWillMutateText: ((NSRange, String?) -> Void)?
+    var foldingState: CodeFoldingState?
     private var contextMenuTargetRange: NSRange?
+    private var contextMenuFoldLine: Int?
     private var hoverTrackingArea: NSTrackingArea?
 
     init(frame frameRect: NSRect = .zero, textStorage: NSTextStorage) {
@@ -208,6 +212,9 @@ final class EditorTextView: NSTextView {
         enclosingScrollView?.scrollerKnobStyle = theme.isDarkTheme ? .light : .dark
         enclosingScrollView?.verticalRulerView?.needsDisplay = true
 
+        if let customLM = layoutManager as? LayoutManager {
+            customLM.theme = theme
+        }
         layoutManager?.invalidateHighlight(theme: theme)
         setNeedsDisplay(visibleRect, avoidAdditionalLayout: true)
     }
@@ -282,6 +289,31 @@ final class EditorTextView: NSTextView {
         )
         item.target = self
         baseMenu.insertItem(NSMenuItem.separator(), at: 0)
+
+        contextMenuFoldLine = nil
+        if let targetLoc = contextMenuTargetRange?.location, let foldingState {
+            let lineNum = lineNumber(atUTF16Index: targetLoc)
+            if let activeFold = foldingState.activeFold(atOrContainingLine: lineNum) {
+                contextMenuFoldLine = activeFold.startLine
+                let unfoldItem = NSMenuItem(
+                    title: "Unfold",
+                    action: #selector(handleContextMenuToggleFold(_:)),
+                    keyEquivalent: ""
+                )
+                unfoldItem.target = self
+                baseMenu.insertItem(unfoldItem, at: 0)
+            } else if let region = foldingState.innermostFoldableRegion(atLine: lineNum) {
+                contextMenuFoldLine = region.startLine
+                let foldItem = NSMenuItem(
+                    title: "Fold",
+                    action: #selector(handleContextMenuToggleFold(_:)),
+                    keyEquivalent: ""
+                )
+                foldItem.target = self
+                baseMenu.insertItem(foldItem, at: 0)
+            }
+        }
+
         baseMenu.insertItem(item, at: 0)
         return baseMenu
     }
@@ -289,6 +321,29 @@ final class EditorTextView: NSTextView {
     @objc private func handleContextMenuGoToPreview(_ sender: Any?) {
         let range = contextMenuTargetRange ?? selectedRange()
         onGoToPreview?(range)
+    }
+
+    @objc private func handleContextMenuToggleFold(_ sender: Any?) {
+        guard let line = contextMenuFoldLine else { return }
+        onToggleFoldAtLine?(line)
+    }
+
+    private func lineNumber(atUTF16Index index: Int) -> Int {
+        let nsText = string as NSString
+        let clamped = max(0, min(index, nsText.length))
+        guard clamped > 0 else { return 1 }
+        var line = 1
+        var cursor = 0
+        while cursor < clamped {
+            let lineRange = nsText.lineRange(for: NSRange(location: cursor, length: 0))
+            if NSMaxRange(lineRange) <= clamped {
+                line += 1
+                cursor = NSMaxRange(lineRange)
+            } else {
+                break
+            }
+        }
+        return line
     }
 
     // MARK: - Autocomplete & Hover Support
@@ -311,6 +366,11 @@ final class EditorTextView: NSTextView {
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
         let point = convert(event.locationInWindow, from: nil)
+        if let customLM = layoutManager as? LayoutManager,
+           customLM.foldedRange(atViewPoint: point, textContainerOrigin: textContainerOrigin) != nil {
+            NSCursor.pointingHand.set()
+            return
+        }
         onMouseMovedAtPoint?(point)
     }
 
@@ -321,7 +381,21 @@ final class EditorTextView: NSTextView {
 
     override func mouseDown(with event: NSEvent) {
         onWillLoseFocusOrMouseDown?()
+        let point = convert(event.locationInWindow, from: nil)
+        if let customLM = layoutManager as? LayoutManager,
+           let fold = customLM.foldedRange(atViewPoint: point, textContainerOrigin: textContainerOrigin) {
+            onToggleFoldAtLine?(fold.startLine)
+            return
+        }
         super.mouseDown(with: event)
+    }
+
+    override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool {
+        let allowed = super.shouldChangeText(in: affectedCharRange, replacementString: replacementString)
+        if allowed {
+            onWillMutateText?(affectedCharRange, replacementString)
+        }
+        return allowed
     }
 
     override func resignFirstResponder() -> Bool {

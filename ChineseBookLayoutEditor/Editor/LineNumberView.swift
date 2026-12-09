@@ -40,22 +40,34 @@ final class LineNumberView: NSRulerView {
     }
 
     private let minimumDigits = 4
+    /// Fixed horizontal lane reserved on the right side of the ruler for fold chevrons,
+    /// so neither line numbers nor editor text ever shift on fold/unfold or hover.
+    private let foldGutterWidth: CGFloat = 16
+    private let digitToChevronGap: CGFloat = 4
 
     private weak var observedTextView: NSTextView?
     nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
     private var dragStartLineLocation: Int?
     private var cachedDrawingInfo: DrawingInfo?
+    private var gutterTrackingArea: NSTrackingArea?
+    private var isHoveringGutter = false
 
     var theme: Theme? {
         didSet { needsDisplay = true }
     }
+
+    var foldingState: CodeFoldingState? {
+        didSet { needsDisplay = true }
+    }
+
+    var onToggleFold: ((Int) -> Void)?
 
     init(textView: NSTextView, scrollView: NSScrollView) {
         self.observedTextView = textView
         super.init(scrollView: scrollView, orientation: .verticalRuler)
         self.reservedThicknessForMarkers = 0
         self.clientView = textView
-        self.ruleThickness = 36
+        self.ruleThickness = 48
         observe(textView: textView, scrollView: scrollView)
     }
 
@@ -112,12 +124,45 @@ final class LineNumberView: NSRulerView {
         })
     }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let gutterTrackingArea {
+            removeTrackingArea(gutterTrackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        gutterTrackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        if !isHoveringGutter {
+            isHoveringGutter = true
+            needsDisplay = true
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        if isHoveringGutter {
+            isHoveringGutter = false
+            needsDisplay = true
+        }
+    }
+
     func updateThickness() {
         guard let textView = observedTextView else { return }
         let info = currentDrawingInfo()
         let lineCount = max(1, (textView.string as NSString).components(separatedBy: "\n").count)
         let digits = max(minimumDigits, String(lineCount).count)
-        let width = max(CGFloat(digits + 2) * info.charWidth, 32).rounded(.up)
+        // Always reserve the fixed fold-chevron lane so line numbers and editor text never shift.
+        let numberWidth = CGFloat(digits + 1) * info.charWidth
+        let width = max(numberWidth + digitToChevronGap + foldGutterWidth, 44).rounded(.up)
         if abs(ruleThickness - width) > 0.5 {
             ruleThickness = width
         }
@@ -176,6 +221,11 @@ final class LineNumberView: NSRulerView {
 
         while charIndex <= maxVisibleChar && charIndex < nsText.length {
             let lineRange = nsText.lineRange(for: NSRange(location: charIndex, length: 0))
+            if foldingState?.isLineHidden(lineNumber) == true {
+                charIndex = NSMaxRange(lineRange)
+                lineNumber += 1
+                continue
+            }
             let glyphRange = layoutManager.glyphRange(forCharacterRange: lineRange, actualCharacterRange: nil)
             if glyphRange.location != NSNotFound {
                 let lineRect = layoutManager.lineFragmentRect(forGlyphAt: glyphRange.location, effectiveRange: nil, withoutAdditionalLayout: true)
@@ -190,6 +240,18 @@ final class LineNumberView: NSRulerView {
                     activeColor: activeColor,
                     in: context
                 )
+
+                if foldingState?.foldableRegion(atLine: lineNumber) != nil {
+                    let isFolded = foldingState?.isFolded(atLine: lineNumber) == true
+                    let chevronCenterY = relativeOriginY + lineRect.midY
+                    drawFoldChevron(
+                        isFolded: isFolded,
+                        centerY: chevronCenterY,
+                        baseColor: baseColor,
+                        activeColor: activeColor,
+                        in: context
+                    )
+                }
             }
             charIndex = NSMaxRange(lineRange)
             lineNumber += 1
@@ -216,6 +278,17 @@ final class LineNumberView: NSRulerView {
     override func mouseDown(with event: NSEvent) {
         guard let textView = observedTextView else { return }
         let point = convert(event.locationInWindow, from: nil)
+
+        // Click inside the reserved fold-chevron lane toggles folding on foldable lines.
+        if point.x >= bounds.maxX - foldGutterWidth,
+           let lineRange = lineRange(atRulerY: point.y) {
+            let lineNumber = lineNumberAt(index: lineRange.location, in: textView.string as NSString)
+            if foldingState?.foldableRegion(atLine: lineNumber) != nil {
+                onToggleFold?(lineNumber)
+                return
+            }
+        }
+
         guard let lineRange = lineRange(atRulerY: point.y) else { return }
         dragStartLineLocation = lineRange.location
         textView.setSelectedRange(lineRange)
@@ -266,7 +339,7 @@ final class LineNumberView: NSRulerView {
             value /= 10
         } while value > 0
 
-        let rightEdge = bounds.maxX - info.charWidth
+        let rightEdge = bounds.maxX - foldGutterWidth - digitToChevronGap
         let glyphTable = isActive ? info.boldDigitGlyphs : info.normalDigitGlyphs
         let glyphs = digits.map { glyphTable[$0] }
         let positions = digits.indices.map { index in
@@ -283,6 +356,46 @@ final class LineNumberView: NSRulerView {
             context.setFillColor(normalColor.cgColor)
             context.setFont(info.normalFont)
         }
+    }
+
+    private func drawFoldChevron(
+        isFolded: Bool,
+        centerY: CGFloat,
+        baseColor: NSColor,
+        activeColor: NSColor,
+        in context: CGContext
+    ) {
+        let centerX = bounds.maxX - foldGutterWidth / 2
+        let halfSpan: CGFloat = 3.0
+        let depth: CGFloat = 2.0
+
+        let color: NSColor
+        if isFolded {
+            color = activeColor.withAlphaComponent(0.85)
+        } else {
+            let alpha: CGFloat = isHoveringGutter ? 0.65 : 0.25
+            color = baseColor.withAlphaComponent(alpha)
+        }
+
+        context.saveGState()
+        context.setStrokeColor(color.cgColor)
+        context.setLineWidth(1.25)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+
+        if isFolded {
+            // Right-pointing chevron ›
+            context.move(to: CGPoint(x: centerX - depth * 0.6, y: centerY - halfSpan))
+            context.addLine(to: CGPoint(x: centerX + depth, y: centerY))
+            context.addLine(to: CGPoint(x: centerX - depth * 0.6, y: centerY + halfSpan))
+        } else {
+            // Down-pointing chevron ⌄
+            context.move(to: CGPoint(x: centerX - halfSpan, y: centerY - depth * 0.6))
+            context.addLine(to: CGPoint(x: centerX, y: centerY + depth))
+            context.addLine(to: CGPoint(x: centerX + halfSpan, y: centerY - depth * 0.6))
+        }
+        context.strokePath()
+        context.restoreGState()
     }
 
     private func currentDrawingInfo() -> DrawingInfo {
