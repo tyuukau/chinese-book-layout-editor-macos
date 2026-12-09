@@ -10,25 +10,52 @@ struct PreviewPageSVG: Identifiable, Hashable, Sendable {
     var id: Int { index }
 }
 
+struct PreviewSyncGeometryItem: Codable, Hashable, Sendable {
+    let pageIndex: Int
+    let x: Double
+    let y: Double
+    let size: Double
+    let scaleX: Double?
+    let file: String?
+    let line: Int?
+    let charIndex: Int?
+}
+
+struct PreviewSyncTarget: Codable, Hashable, Sendable {
+    let file: String?
+    let line: Int
+    let charIndex: Int?
+}
+
+struct PreviewHighlightRequest: Equatable, Sendable {
+    let id = UUID()
+    let targets: [PreviewSyncTarget]
+    let activeFile: String?
+    let showOverlay: Bool
+}
+
 struct PreviewRenderOutput: Sendable {
     let pages: [PreviewPageSVG]
     let fontFaceCSS: String
     let renderDurationMs: Double
     let inspectorItems: [GlyphInspectorItem]
     let problems: [CtexProblem]
+    let syncGeometry: [PreviewSyncGeometryItem]
 
     init(
         pages: [PreviewPageSVG] = [],
         fontFaceCSS: String = "",
         renderDurationMs: Double = 0,
         inspectorItems: [GlyphInspectorItem] = [],
-        problems: [CtexProblem] = []
+        problems: [CtexProblem] = [],
+        syncGeometry: [PreviewSyncGeometryItem] = []
     ) {
         self.pages = pages
         self.fontFaceCSS = fontFaceCSS
         self.renderDurationMs = renderDurationMs
         self.inspectorItems = inspectorItems
         self.problems = problems
+        self.syncGeometry = syncGeometry
     }
 }
 
@@ -104,6 +131,7 @@ struct NodePreviewRenderService: PreviewRenderService {
         let pages: [RawPage]?
         let fonts: [RawFontMapping]?
         let inspectorItems: [RawInspectorItem]?
+        let syncGeometry: [PreviewSyncGeometryItem]?
         let error: String?
     }
 
@@ -192,7 +220,8 @@ struct NodePreviewRenderService: PreviewRenderService {
             pages: pages,
             fontFaceCSS: fontFaceCSS,
             renderDurationMs: durationMs,
-            inspectorItems: inspectorItems
+            inspectorItems: inspectorItems,
+            syncGeometry: decoded.syncGeometry ?? []
         )
     }
 

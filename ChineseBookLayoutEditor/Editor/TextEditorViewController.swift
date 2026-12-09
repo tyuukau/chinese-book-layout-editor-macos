@@ -109,4 +109,14 @@ final class TextEditorViewController: NSSplitViewController {
     func jumpTo(line targetLine: Int) {
         editorTextViewController.jumpTo(line: targetLine)
     }
+
+    @discardableResult
+    func selectAndRevealRange(_ range: NSRange) -> NSRect? {
+        editorTextViewController.selectAndRevealRange(range)
+    }
+
+    var onGoToPreview: ((NSRange) -> Void)? {
+        get { textView.onGoToPreview }
+        set { textView.onGoToPreview = newValue }
+    }
 }

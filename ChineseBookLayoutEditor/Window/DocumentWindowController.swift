@@ -113,6 +113,10 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         splitViewController.previewViewController.refreshPreview()
     }
 
+    @objc func goToPreview(_ sender: Any?) {
+        splitViewController.goToPreviewFromCurrentSelection()
+    }
+
     @objc func exportPDF(_ sender: Any?) {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.pdf]

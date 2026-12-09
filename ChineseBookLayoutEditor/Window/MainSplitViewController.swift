@@ -5,6 +5,7 @@ import AppKit
 /// that can be freely resized by dragging the divider.
 @MainActor
 final class MainSplitViewController: NSSplitViewController {
+    private let document: CtexDocument
     let sidebarViewController: SidebarViewController
     let textEditorViewController: TextEditorViewController
     let previewViewController: PreviewViewController
@@ -47,6 +48,7 @@ final class MainSplitViewController: NSSplitViewController {
     }
 
     init(document: CtexDocument) {
+        self.document = document
         let textVC = TextEditorViewController(document: document)
         self.textEditorViewController = textVC
         self.sidebarViewController = SidebarViewController(document: document) { [weak textVC] line in
@@ -71,6 +73,13 @@ final class MainSplitViewController: NSSplitViewController {
         addSplitViewItem(sidebarItem)
         addSplitViewItem(textItem)
         addSplitViewItem(previewItem)
+
+        textEditorViewController.onGoToPreview = { [weak self] range in
+            self?.goToPreview(for: range)
+        }
+        previewViewController.onGoToSource = { [weak self] sources in
+            self?.goToSource(for: sources)
+        }
     }
 
     override func viewDidAppear() {
@@ -102,5 +111,105 @@ final class MainSplitViewController: NSSplitViewController {
 
     func togglePreview(_ sender: Any?) {
         previewItem.animator().isCollapsed.toggle()
+    }
+
+    // MARK: - Bidirectional Sync (Go to Preview / Go to Source)
+
+    func goToPreviewFromCurrentSelection() {
+        let range = textEditorViewController.textView.selectedRange()
+        goToPreview(for: range)
+    }
+
+    private func activeRelativeFilePath() -> String? {
+        guard let fileURL = document.state.fileURL else { return nil }
+        if let root = document.state.projectRootURL {
+            let rootPath = root.standardizedFileURL.path
+            let filePath = fileURL.standardizedFileURL.path
+            if filePath.hasPrefix(rootPath + "/") {
+                return String(filePath.dropFirst(rootPath.count + 1))
+            }
+        }
+        return fileURL.lastPathComponent
+    }
+
+    func goToPreview(for range: NSRange) {
+        guard document.state.isActiveFileCtex else { return }
+        if previewItem.isCollapsed {
+            previewItem.animator().isCollapsed = false
+        }
+        let docText = document.state.text
+        let activeFile = activeRelativeFilePath()
+        let from = range.location
+        let to = range.location + range.length
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let targets = (try? await WoodblockJSEngine.shared.findPreviewTargets(
+                docText: docText,
+                from: from,
+                to: to,
+                activeFile: activeFile
+            )) ?? []
+            guard !targets.isEmpty else { return }
+            self.previewViewController.highlightTargets(
+                targets,
+                activeFile: activeFile,
+                showOverlay: true
+            )
+        }
+    }
+
+    func goToSource(for sources: [PreviewSyncTarget]) {
+        guard !sources.isEmpty else { return }
+        let activePath = activeRelativeFilePath()
+        let targetFile = sources.first(where: { $0.file != nil })?.file ?? activePath
+
+        let switchedFile: Bool
+        if let targetFile, targetFile != activePath, let root = document.state.projectRootURL {
+            let targetURL = root.appendingPathComponent(targetFile).standardizedFileURL
+            if FileManager.default.fileExists(atPath: targetURL.path) {
+                try? document.switchToProjectFile(at: targetURL)
+                switchedFile = true
+            } else {
+                switchedFile = false
+            }
+        } else {
+            switchedFile = false
+        }
+
+        let fileSources = sources.filter { ($0.file ?? targetFile) == targetFile }
+        let effectiveSources = fileSources.isEmpty ? sources : fileSources
+
+        if switchedFile {
+            previewViewController.highlightTargets(
+                effectiveSources,
+                activeFile: targetFile,
+                showOverlay: false
+            )
+        }
+
+        let docText = document.state.text
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard let range = try? await WoodblockJSEngine.shared.findSourceRange(
+                docText: docText,
+                sources: effectiveSources
+            ) else { return }
+
+            let textView = self.textEditorViewController.textView
+            guard let lineRectInTextView = self.textEditorViewController.selectAndRevealRange(range) else { return }
+
+            // Show the 3-second orbiting pointer arrow straddling the editor's right edge
+            let hostView = self.view
+            let lineRectInHost = textView.convert(lineRectInTextView, to: hostView)
+            let editorFrameInHost = self.textEditorViewController.view.convert(
+                self.textEditorViewController.view.bounds,
+                to: hostView
+            )
+            GoToSourceIndicatorView.show(
+                in: hostView,
+                editorFrameInHost: editorFrameInHost,
+                lineRectInHost: lineRectInHost
+            )
+        }
     }
 }

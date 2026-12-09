@@ -94,6 +94,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let togglePreviewItem = viewMenu.addItem(withTitle: "Hide Preview", action: #selector(DocumentWindowController.togglePreview(_:)), keyEquivalent: "p")
         togglePreviewItem.keyEquivalentModifierMask = [.command, .option]
         viewMenu.addItem(.separator())
+        let goToPreviewItem = viewMenu.addItem(withTitle: "Go to Preview", action: #selector(DocumentWindowController.goToPreview(_:)), keyEquivalent: "p")
+        goToPreviewItem.keyEquivalentModifierMask = [.command, .shift]
+        viewMenu.addItem(.separator())
         let fullScreenItem = viewMenu.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
         fullScreenItem.keyEquivalentModifierMask = [.command, .control]
         viewMenuItem.submenu = viewMenu

@@ -202,6 +202,55 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
         updateCursorPosition()
     }
 
+    /// Selects `range`, centers it vertically in the editor scroll view, focuses the editor,
+    /// and returns the target line's bounding rect in `textView` coordinates.
+    @discardableResult
+    func selectAndRevealRange(_ range: NSRange) -> NSRect? {
+        let nsText = textView.string as NSString
+        let length = nsText.length
+        let safeLoc = max(0, min(length, range.location))
+        let safeLen = max(0, min(length - safeLoc, range.length))
+        let safeRange = NSRange(location: safeLoc, length: safeLen)
+
+        textView.setSelectedRange(safeRange)
+        view.window?.makeFirstResponder(textView)
+        updateCursorPosition()
+
+        guard let layoutManager = textView.layoutManager,
+              let textContainer = textView.textContainer else {
+            textView.scrollRangeToVisible(safeRange)
+            return nil
+        }
+
+        layoutManager.ensureLayout(for: textContainer)
+        let glyphRange = layoutManager.glyphRange(forCharacterRange: safeRange, actualCharacterRange: nil)
+
+        var rect: NSRect
+        if layoutManager.numberOfGlyphs > 0 && glyphRange.location < layoutManager.numberOfGlyphs {
+            rect = layoutManager.lineFragmentRect(forGlyphAt: glyphRange.location, effectiveRange: nil)
+        } else {
+            rect = layoutManager.extraLineFragmentRect
+        }
+        rect.origin.x += textView.textContainerOrigin.x
+        rect.origin.y += textView.textContainerOrigin.y
+
+        if let clipView = scrollView?.contentView {
+            let visibleHeight = clipView.bounds.height - clipView.contentInsets.top - clipView.contentInsets.bottom
+            let centeredY = rect.midY - visibleHeight / 2 - clipView.contentInsets.top
+            let proposed = NSRect(
+                origin: NSPoint(x: clipView.bounds.origin.x, y: centeredY),
+                size: clipView.bounds.size
+            )
+            let constrained = clipView.constrainBoundsRect(proposed)
+            clipView.scroll(to: constrained.origin)
+            scrollView?.reflectScrolledClipView(clipView)
+        } else {
+            textView.scrollRangeToVisible(safeRange)
+        }
+
+        return rect
+    }
+
     func openNativeFontPicker() {
         let fontManager = NSFontManager.shared
         fontManager.target = self

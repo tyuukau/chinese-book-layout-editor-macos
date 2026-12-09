@@ -89,6 +89,8 @@ final class CtexDocumentState {
     var isAutoPreviewEnabled: Bool = AppSettings.shared.autoRenderPreview
     var lastRenderTimestamp: Date?
     var previewPages: [PreviewPageSVG] = []
+    var previewSyncGeometry: [PreviewSyncGeometryItem] = []
+    var pendingPreviewHighlight: PreviewHighlightRequest?
     var previewFontFaceCSS: String = ""
     var isRenderingPreview: Bool = false
     var previewErrorMessage: String?

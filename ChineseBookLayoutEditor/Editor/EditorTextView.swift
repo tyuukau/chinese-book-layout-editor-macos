@@ -30,6 +30,9 @@ final class EditorTextView: NSTextView {
         didSet { applyTypography() }
     }
 
+    var onGoToPreview: ((NSRange) -> Void)?
+    private var contextMenuTargetRange: NSRange?
+
     init(frame frameRect: NSRect = .zero, textStorage: NSTextStorage) {
         let textContainer = NSTextContainer()
         textContainer.widthTracksTextView = true
@@ -245,5 +248,40 @@ final class EditorTextView: NSTextView {
 
         enclosingScrollView?.verticalRulerView?.needsDisplay = true
         setNeedsDisplay(visibleRect, avoidAdditionalLayout: true)
+    }
+
+    // MARK: - Context Menu (Go to Preview)
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let baseMenu = super.menu(for: event) ?? NSMenu()
+        let selected = selectedRange()
+        if selected.length > 0 {
+            contextMenuTargetRange = selected
+        } else {
+            let point = convert(event.locationInWindow, from: nil)
+            let charIdx = characterIndexForInsertion(at: point)
+            let len = (string as NSString).length
+            if len > 0 {
+                let clamped = min(max(0, charIdx), len - 1)
+                contextMenuTargetRange = NSRange(location: clamped, length: 1)
+            } else {
+                contextMenuTargetRange = nil
+            }
+        }
+
+        let item = NSMenuItem(
+            title: "Go to Preview",
+            action: #selector(handleContextMenuGoToPreview(_:)),
+            keyEquivalent: ""
+        )
+        item.target = self
+        baseMenu.insertItem(NSMenuItem.separator(), at: 0)
+        baseMenu.insertItem(item, at: 0)
+        return baseMenu
+    }
+
+    @objc private func handleContextMenuGoToPreview(_ sender: Any?) {
+        let range = contextMenuTargetRange ?? selectedRange()
+        onGoToPreview?(range)
     }
 }

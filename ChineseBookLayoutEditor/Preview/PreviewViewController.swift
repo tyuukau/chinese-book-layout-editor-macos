@@ -8,6 +8,7 @@ final class PreviewViewController: NSViewController {
     private var renderTask: Task<Void, Never>?
     private var lastObservedFileURL: URL?
     private var lastObservedPreviewAssetURL: URL?
+    var onGoToSource: (([PreviewSyncTarget]) -> Void)?
 
     init(
         document: CtexDocument,
@@ -30,7 +31,14 @@ final class PreviewViewController: NSViewController {
         container.wantsLayer = true
 
         // 1. Full-bleed canvas (fills y = 0..height behind titlebar + floating toolbar)
-        let canvasController = NSHostingController(rootView: PreviewCanvasView(state: document.state))
+        let canvasController = NSHostingController(
+            rootView: PreviewCanvasView(
+                state: document.state,
+                onGoToSource: { [weak self] sources in
+                    self?.onGoToSource?(sources)
+                }
+            )
+        )
         canvasController.sizingOptions = []
         canvasController.safeAreaRegions = []
         addChild(canvasController)
@@ -125,6 +133,18 @@ final class PreviewViewController: NSViewController {
         }
     }
 
+    func highlightTargets(
+        _ targets: [PreviewSyncTarget],
+        activeFile: String?,
+        showOverlay: Bool = true
+    ) {
+        document.state.pendingPreviewHighlight = PreviewHighlightRequest(
+            targets: targets,
+            activeFile: activeFile,
+            showOverlay: showOverlay
+        )
+    }
+
     func refreshPreview(debounceMs: UInt64 = 0) {
         renderTask?.cancel()
         let source = document.state.text
@@ -148,6 +168,7 @@ final class PreviewViewController: NSViewController {
                 guard !Task.isCancelled else { return }
 
                 self.document.state.previewPages = output.pages
+                self.document.state.previewSyncGeometry = output.syncGeometry
                 self.document.state.previewFontFaceCSS = output.fontFaceCSS
                 self.document.state.totalPages = max(1, output.pages.count)
                 self.document.state.currentPage = min(

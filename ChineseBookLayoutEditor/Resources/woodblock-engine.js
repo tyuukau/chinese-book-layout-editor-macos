@@ -5436,6 +5436,8 @@ var WoodblockEngine = (() => {
   var woodblock_engine_entry_exports = {};
   __export(woodblock_engine_entry_exports, {
     diagnose: () => diagnose,
+    findPreviewTargets: () => findPreviewTargets,
+    findSourceRange: () => findSourceRange,
     render: () => render
   });
 
@@ -12041,6 +12043,55 @@ ${getLineText(lines[cursor])}`;
   }
 
   // engine/scene/source_sync.js
+  function multiplyAffine(m1, m2) {
+    const [a1, b1, c1, d1, tx1, ty1] = m1;
+    const [a2, b2, c2, d2, tx2, ty2] = m2;
+    return [
+      a1 * a2 + c1 * b2,
+      b1 * a2 + d1 * b2,
+      a1 * c2 + c1 * d2,
+      b1 * c2 + d1 * d2,
+      a1 * tx2 + c1 * ty2 + tx1,
+      b1 * tx2 + d1 * ty2 + ty1
+    ];
+  }
+  function applyAffine(matrix, x, y) {
+    const [a, b, c, d, tx, ty] = matrix;
+    return [a * x + c * y + tx, b * x + d * y + ty];
+  }
+  function collectSceneTextGeometry(scene) {
+    if (!scene?.pages) return [];
+    const items = [];
+    scene.pages.forEach((page, pageIndex) => {
+      const visit = (nodes, matrix) => {
+        for (const node of nodes ?? []) {
+          const nextMatrix = node.transform ? multiplyAffine(matrix, node.transform) : matrix;
+          if (node.type === "text" && node.pdfSelectable !== false && node.source) {
+            const [pageX, pageY] = applyAffine(
+              nextMatrix,
+              (node.x ?? 0) + (node.correction ?? 0),
+              node.y ?? 0
+            );
+            items.push({
+              pageIndex,
+              id: node.id,
+              text: node.text,
+              x: pageX,
+              y: pageY,
+              size: node.size ?? 20,
+              scaleX: node.scaleX ?? 1,
+              source: node.source
+            });
+          }
+          if (node.children?.length) {
+            visit(node.children, nextMatrix);
+          }
+        }
+      };
+      visit(page.children, [1, 0, 0, 1, 0, 0]);
+    });
+    return items;
+  }
   function sourceParagraph(source) {
     if (source?.paragraph != null) return source.paragraph;
     if (source?.line == null) return null;
@@ -13818,6 +13869,317 @@ ${getLineText(lines[cursor])}`;
     return items;
   }
 
+  // web/js/editor/source_sync.js
+  var STOP_COMMANDS = Object.entries(commands_default).filter(([, spec]) => spec.type === "preamble" || spec.type === "block" || spec.type === "environment").map(([name]) => name);
+  var STOP_LINE_RE = new RegExp(`^\\s*\\\\(?:${STOP_COMMANDS.join("|")})\\b`, "u");
+  var WRAPPED_COMMANDS = /* @__PURE__ */ new Set(["dcol", "hcol", "lcol", "rcol", "m", "small", "sm", "juan", "section", "subsection", "col", "topbox"]);
+  function splitLinesWithOffsets(docText) {
+    const source = String(docText ?? "");
+    const lines = [];
+    let lineStart = 0;
+    let lineNumber = 1;
+    for (let i = 0; i < source.length; i += 1) {
+      if (source[i] === "\n" || source[i] === "\r") {
+        const lineEnd = i;
+        if (source[i] === "\r" && source[i + 1] === "\n") {
+          i += 1;
+        }
+        lines.push({
+          lineNumber,
+          start: lineStart,
+          end: lineEnd,
+          raw: source.slice(lineStart, lineEnd)
+        });
+        lineStart = i + 1;
+        lineNumber += 1;
+      }
+    }
+    lines.push({
+      lineNumber,
+      start: lineStart,
+      end: source.length,
+      raw: source.slice(lineStart)
+    });
+    return lines;
+  }
+  function getCommentIndex(lineRaw) {
+    for (let i = 0; i < lineRaw.length; i += 1) {
+      if (lineRaw[i] === "%" && !isEscaped(lineRaw, i)) {
+        return i;
+      }
+    }
+    return lineRaw.length;
+  }
+  var ASCII_WS_RE = /[ \t\r\n]/u;
+  function skipBracketGroup(text, startIndex) {
+    let i = startIndex;
+    while (i < text.length && ASCII_WS_RE.test(text[i])) i += 1;
+    if (text[i] !== "[") return startIndex;
+    return parseBracketArgument(text, i)?.nextIndex ?? text.length;
+  }
+  function findBraceClose(text, openIndex) {
+    return text[openIndex] === "{" ? findMatchingDelimiter(text, openIndex, "{", "}") : -1;
+  }
+  function isStopLine(uncommented) {
+    const trimmed = uncommented.trim();
+    return !trimmed || /^[{}]\s*$/u.test(trimmed) || STOP_LINE_RE.test(uncommented);
+  }
+  function scanInlineSlice(docText, sliceStart, sliceEnd, lineEntries, entries) {
+    let lineCursor = 0;
+    function getCommentStartForOffset(offset) {
+      while (lineCursor < lineEntries.length - 1 && offset > lineEntries[lineCursor].end) {
+        lineCursor += 1;
+      }
+      const line = lineEntries[lineCursor];
+      if (!line || offset < line.start || offset > line.end) return -1;
+      const commentRel = getCommentIndex(line.raw);
+      return commentRel < line.raw.length ? line.start + commentRel : -1;
+    }
+    let index = sliceStart;
+    let pushupProbe = sliceStart;
+    while (pushupProbe < sliceEnd && ASCII_WS_RE.test(docText[pushupProbe])) pushupProbe += 1;
+    if (docText.slice(pushupProbe, sliceEnd).startsWith("\\pushup")) {
+      let cursor = pushupProbe + "\\pushup".length;
+      cursor = skipBracketGroup(docText, cursor);
+      index = cursor;
+    }
+    while (index < sliceEnd) {
+      const commentStart = getCommentStartForOffset(index);
+      if (commentStart !== -1 && index >= commentStart) {
+        const line = lineEntries[lineCursor];
+        index = line ? line.end + 1 : index + 1;
+        continue;
+      }
+      const ch = docText[index];
+      if (ch === " " || ch === "	" || ch === "\n" || ch === "\r") {
+        index += 1;
+        continue;
+      }
+      if (ch === "\\" && index + 1 < sliceEnd && ESCAPABLE.has(docText[index + 1])) {
+        const escapedChar = docText[index + 1];
+        if (TRAILING_PUNCTUATION.has(escapedChar)) {
+          if (entries.length) entries.at(-1).to = index + 2;
+        } else {
+          entries.push({
+            charIndex: entries.length,
+            from: index,
+            to: index + 2,
+            text: escapedChar
+          });
+        }
+        index += 2;
+        continue;
+      }
+      if (ch === "\\" && index + 1 < sliceEnd && /[A-Za-z]/u.test(docText[index + 1])) {
+        const { name: cmdName, nextIndex: cursor0 } = readCommandName(docText, index + 1);
+        let cursor = Math.min(cursor0, sliceEnd);
+        if (cmdName === "nuotai") {
+          entries.push({ charIndex: entries.length, from: index, to: cursor, text: "\u3000" });
+          index = cursor;
+          continue;
+        }
+        if (cmdName === "meta") {
+          const afterBracket = skipBracketGroup(docText, cursor);
+          entries.push({ charIndex: entries.length, from: index, to: afterBracket, text: "\\meta", isMeta: true });
+          index = afterBracket;
+          continue;
+        }
+        if (WRAPPED_COMMANDS.has(cmdName)) {
+          cursor = skipBracketGroup(docText, cursor);
+          while (cursor < sliceEnd && ASCII_WS_RE.test(docText[cursor])) cursor += 1;
+          index = docText[cursor] === "{" ? cursor + 1 : cursor;
+          continue;
+        }
+        index = skipBracketGroup(docText, cursor);
+        continue;
+      }
+      if (ch === "{" || ch === "}") {
+        index += 1;
+        continue;
+      }
+      const codePoint = docText.codePointAt(index);
+      const charStr = String.fromCodePoint(codePoint);
+      const charEnd = index + charStr.length;
+      if (TRAILING_PUNCTUATION.has(charStr)) {
+        if (entries.length) {
+          entries.at(-1).to = charEnd;
+        }
+      } else {
+        entries.push({
+          charIndex: entries.length,
+          from: index,
+          to: charEnd,
+          text: charStr
+        });
+      }
+      index = charEnd;
+    }
+  }
+  function scanParagraphCharOffsets(docText, startLine) {
+    const lines = splitLinesWithOffsets(docText);
+    const startIdx = Math.max(0, Number(startLine) - 1);
+    if (startIdx >= lines.length) return [];
+    const firstLine = lines[startIdx];
+    const firstUncommented = firstLine.raw.slice(0, getCommentIndex(firstLine.raw));
+    const cmdMatch = firstUncommented.match(
+      /^\s*\\(juan|section|subsection|col|topbox)\b/u
+    );
+    if (cmdMatch) {
+      const sliceStart = firstLine.start;
+      let endIdx2 = startIdx;
+      let cursor = sliceStart + firstUncommented.indexOf("\\" + cmdMatch[1]) + cmdMatch[1].length + 1;
+      while (endIdx2 < lines.length) {
+        const currentEnd = lines[endIdx2].end;
+        const sub = docText.slice(sliceStart, currentEnd);
+        let relCursor = cursor - sliceStart;
+        relCursor = skipBracketGroup(sub, relCursor);
+        while (relCursor < sub.length && ASCII_WS_RE.test(sub[relCursor])) relCursor += 1;
+        if (sub[relCursor] === "{") {
+          const closeRel = findBraceClose(sub, relCursor);
+          if (closeRel !== -1) {
+            const entries2 = [];
+            scanInlineSlice(
+              docText,
+              sliceStart + relCursor + 1,
+              sliceStart + closeRel,
+              lines.slice(startIdx, endIdx2 + 1),
+              entries2
+            );
+            return entries2;
+          }
+        }
+        endIdx2 += 1;
+      }
+      return [];
+    }
+    let endIdx = startIdx;
+    let braceDepth = 0;
+    for (let i = startIdx; i < lines.length; i += 1) {
+      const raw = lines[i].raw;
+      const uncommented = raw.slice(0, getCommentIndex(raw));
+      if (i > startIdx) {
+        if (!uncommented.trim() && raw.trim()) {
+          endIdx = i;
+          continue;
+        }
+        if (!uncommented.trim()) {
+          break;
+        }
+        if (braceDepth === 0 && isStopLine(uncommented)) {
+          break;
+        }
+      }
+      for (let c = 0; c < uncommented.length; c += 1) {
+        if (isEscaped(uncommented, c)) continue;
+        if (uncommented[c] === "{") braceDepth += 1;
+        else if (uncommented[c] === "}") braceDepth = Math.max(0, braceDepth - 1);
+      }
+      endIdx = i;
+    }
+    const entries = [];
+    scanInlineSlice(
+      docText,
+      lines[startIdx].start,
+      lines[endIdx].end,
+      lines.slice(startIdx, endIdx + 1),
+      entries
+    );
+    return entries;
+  }
+  function findParagraphsForEditorRange(docText, selFrom, selTo) {
+    const from = Math.min(selFrom, selTo);
+    const to = Math.max(selFrom, selTo);
+    const lines = splitLinesWithOffsets(docText);
+    const results = [];
+    const visitedStartLines = /* @__PURE__ */ new Set();
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      const uncommented = line.raw.slice(0, getCommentIndex(line.raw));
+      const trimmed = uncommented.trim();
+      if (!trimmed) {
+        i += 1;
+        continue;
+      }
+      const cmdMatch = uncommented.match(
+        /^\s*\\(juan|section|subsection|col|topbox)\b/u
+      );
+      if (cmdMatch) {
+        const startLine2 = line.lineNumber;
+        if (!visitedStartLines.has(startLine2)) {
+          visitedStartLines.add(startLine2);
+          const entries = scanParagraphCharOffsets(docText, startLine2);
+          const hasMeta = entries.some((e) => e.isMeta);
+          for (const entry of entries) {
+            if (entry.to > from && entry.from < to) {
+              if (entry.isMeta || hasMeta) {
+                results.push({ line: startLine2, charIndex: null });
+              } else {
+                results.push({ line: startLine2, charIndex: entry.charIndex });
+              }
+            }
+          }
+        }
+        i += 1;
+        continue;
+      }
+      if (isStopLine(uncommented)) {
+        if (/^\s*\\(?:setup|fontsetup|geometry|layoutsetup|metadata|banxinsetup|titlepagesetup|sectionsetup|subsectionsetup|profilesetup)\b/u.test(uncommented)) {
+          let bracketDepth = 0;
+          for (; i < lines.length; i += 1) {
+            const u = lines[i].raw.slice(0, getCommentIndex(lines[i].raw));
+            for (let c = 0; c < u.length; c += 1) {
+              if (isEscaped(u, c)) continue;
+              if (u[c] === "[") bracketDepth += 1;
+              else if (u[c] === "]") bracketDepth -= 1;
+            }
+            if (bracketDepth <= 0) {
+              i += 1;
+              break;
+            }
+          }
+          continue;
+        }
+        i += 1;
+        continue;
+      }
+      const startLine = line.lineNumber;
+      let endIdx = i;
+      let braceDepth = 0;
+      for (let j = i; j < lines.length; j += 1) {
+        const raw = lines[j].raw;
+        const u = raw.slice(0, getCommentIndex(raw));
+        if (j > i) {
+          if (!u.trim() && raw.trim()) {
+            endIdx = j;
+            continue;
+          }
+          if (!u.trim()) break;
+          if (braceDepth === 0 && isStopLine(u)) break;
+        }
+        for (let c = 0; c < u.length; c += 1) {
+          if (isEscaped(u, c)) continue;
+          if (u[c] === "{") braceDepth += 1;
+          else if (u[c] === "}") braceDepth = Math.max(0, braceDepth - 1);
+        }
+        endIdx = j;
+      }
+      const blockStart = lines[i].start;
+      const blockEnd = lines[endIdx].end;
+      if (blockEnd >= from && blockStart <= to && !visitedStartLines.has(startLine)) {
+        visitedStartLines.add(startLine);
+        const entries = scanParagraphCharOffsets(docText, startLine);
+        for (const entry of entries) {
+          if (entry.to > from && entry.from < to) {
+            results.push({ line: startLine, charIndex: entry.charIndex });
+          }
+        }
+      }
+      i = endIdx + 1;
+    }
+    return results;
+  }
+
   // scripts/woodblock-engine-entry.js
   if (typeof globalThis.TextEncoder === "undefined") {
     globalThis.TextEncoder = class TextEncoder {
@@ -14057,7 +14419,17 @@ ${getLineText(lines[cursor])}`;
         svg: scenePageSvg(page, /* @__PURE__ */ new Map(), `page-${idx}`, null, { browserText: true })
       }));
       const inspectorItems = collectSceneInspectorItems(scene);
-      onSuccess(JSON.stringify({ type: "result", pages, fonts, inspectorItems }));
+      const syncGeometry = collectSceneTextGeometry(scene).map((item) => ({
+        pageIndex: item.pageIndex,
+        x: item.x,
+        y: item.y,
+        size: item.size,
+        scaleX: item.scaleX ?? 1,
+        file: item.source?.file ?? null,
+        line: item.source?.line ?? null,
+        charIndex: item.source?.charIndex ?? null
+      }));
+      onSuccess(JSON.stringify({ type: "result", pages, fonts, inspectorItems, syncGeometry }));
     }).catch((error) => {
       const msg = error instanceof Error ? error.message : String(error);
       onError(msg);
@@ -14160,6 +14532,46 @@ ${getLineText(lines[cursor])}`;
       const msg = error instanceof Error ? error.message : String(error);
       onError(msg);
     });
+  }
+  function findPreviewTargets(docText, selFrom, selTo, activeFile) {
+    const from = Math.max(0, Number(selFrom) || 0);
+    const to = Math.max(from, Number(selTo) || from);
+    const effectiveTo = to === from ? Math.min(String(docText ?? "").length, from + 1) : to;
+    const targets = findParagraphsForEditorRange(String(docText ?? ""), from, effectiveTo).map((t) => ({
+      file: activeFile || null,
+      line: t.line,
+      charIndex: t.charIndex ?? null
+    }));
+    return JSON.stringify(targets);
+  }
+  function findSourceRange(docText, sourcesJson) {
+    const text = String(docText ?? "");
+    let sources = [];
+    try {
+      sources = JSON.parse(String(sourcesJson ?? "[]"));
+    } catch {
+      return "null";
+    }
+    let minFrom = Infinity;
+    let maxTo = -Infinity;
+    const byLine = /* @__PURE__ */ new Map();
+    for (const s of sources ?? []) {
+      if (!s || s.line == null) continue;
+      if (!byLine.has(s.line)) {
+        byLine.set(s.line, scanParagraphCharOffsets(text, s.line));
+      }
+      const entries = byLine.get(s.line);
+      if (!entries?.length) continue;
+      const entry = entries.find((e) => e.charIndex === s.charIndex) ?? entries.find((e) => e.isMeta) ?? entries[Math.min(s.charIndex ?? 0, entries.length - 1)];
+      if (entry) {
+        if (entry.from < minFrom) minFrom = entry.from;
+        if (entry.to > maxTo) maxTo = entry.to;
+      }
+    }
+    if (minFrom < Infinity && maxTo >= minFrom) {
+      return JSON.stringify({ from: minFrom, to: maxTo });
+    }
+    return "null";
   }
   return __toCommonJS(woodblock_engine_entry_exports);
 })();

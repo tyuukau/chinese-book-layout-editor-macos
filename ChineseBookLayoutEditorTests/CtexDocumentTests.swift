@@ -852,4 +852,59 @@ final class CtexDocumentTests: XCTestCase {
         XCTAssertGreaterThan(pdfData.count, 500)
         XCTAssertEqual(String(data: pdfData.prefix(5), encoding: .ascii), "%PDF-")
     }
+
+    func testBidirectionalSourceSyncRoundTrip() async throws {
+        let sample = """
+        \\setup[geometry][width:646; height:414;]
+        \\setup[layout][format:.page; grid[cols:8; rows:18;];]
+        \\begin{document}
+        天地玄黃\\dcol{宇宙}洪荒。
+        \\end{document}
+        """
+        let service = NodePreviewRenderService()
+        let output = try await service.render(ctexSource: sample, activeFileURL: nil, projectRoot: nil)
+        XCTAssertFalse(output.syncGeometry.isEmpty, "Expected syncGeometry from live preview render")
+
+        // Find UTF-16 range of "宇宙" inside \dcol{宇宙}
+        let nsSample = sample as NSString
+        let targetRange = nsSample.range(of: "宇宙")
+        XCTAssertNotEqual(targetRange.location, NSNotFound)
+
+        let targets = try await WoodblockJSEngine.shared.findPreviewTargets(
+            docText: sample,
+            from: targetRange.location,
+            to: NSMaxRange(targetRange),
+            activeFile: "main.ctex"
+        )
+        XCTAssertEqual(targets.count, 2, "Expected 2 char targets for 宇宙")
+        XCTAssertEqual(targets.first?.line, 4)
+
+        // Round-trip back from preview targets -> source UTF-16 NSRange
+        let roundTripRange = try await WoodblockJSEngine.shared.findSourceRange(
+            docText: sample,
+            sources: targets
+        )
+        let unwrapped = try XCTUnwrap(roundTripRange)
+        XCTAssertEqual(nsSample.substring(with: unwrapped), "宇宙")
+    }
+
+    func testGoToSourceIndicatorViewCreatesAndCleansUp() {
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+        host.wantsLayer = true
+        let editorFrame = NSRect(x: 200, y: 0, width: 350, height: 600)
+        let lineRect = NSRect(x: 220, y: 240, width: 300, height: 18)
+
+        let indicator = GoToSourceIndicatorView.show(
+            in: host,
+            editorFrameInHost: editorFrame,
+            lineRectInHost: lineRect
+        )
+        XCTAssertTrue(indicator.superview === host)
+        XCTAssertNil(indicator.hitTest(NSPoint(x: 10, y: 10)), "Indicator must be click-through")
+        XCTAssertNotNil(indicator.layer?.animation(forKey: "cm-goto-fade"))
+        XCTAssertEqual(indicator.frame.size, GoToSourceIndicatorView.indicatorSize)
+
+        indicator.dismiss()
+        XCTAssertNil(indicator.superview)
+    }
 }
