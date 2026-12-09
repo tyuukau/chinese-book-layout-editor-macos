@@ -12,6 +12,11 @@ private final class ZoomablePreviewWebView: WKWebView {
         }
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        underPageBackgroundColor = .textBackgroundColor
+    }
+
     override func scrollWheel(with event: NSEvent) {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if flags.contains(.command) || flags.contains(.control) {
@@ -33,6 +38,7 @@ struct PreviewWebView: NSViewRepresentable {
     let zoom: Double
     let revision: Int
     let sourceKey: String
+    let topInset: Double
     let requestedScrollPage: Int?
     let onVisiblePageChanged: (Int) -> Void
     let onZoomChanged: (Double) -> Void
@@ -53,7 +59,7 @@ struct PreviewWebView: NSViewRepresentable {
         config.userContentController = contentController
 
         let webView = ZoomablePreviewWebView(frame: .zero, configuration: config)
-        webView.setValue(false, forKey: "drawsBackground")
+        webView.underPageBackgroundColor = .textBackgroundColor
         webView.allowsMagnification = false
         webView.navigationDelegate = context.coordinator
         webView.onZoomDelta = { [weak coordinator = context.coordinator] factor in
@@ -61,12 +67,14 @@ struct PreviewWebView: NSViewRepresentable {
         }
 
         context.coordinator.webView = webView
+        context.coordinator.applyObscuredInsets(topInset, on: webView)
         context.coordinator.loadIfNeeded(
             pages: pages,
             fontFaceCSS: fontFaceCSS,
             zoom: zoom,
             revision: revision,
-            sourceKey: sourceKey
+            sourceKey: sourceKey,
+            topInset: topInset
         )
         return webView
     }
@@ -79,9 +87,11 @@ struct PreviewWebView: NSViewRepresentable {
             fontFaceCSS: fontFaceCSS,
             zoom: zoom,
             revision: revision,
-            sourceKey: sourceKey
+            sourceKey: sourceKey,
+            topInset: topInset
         )
         context.coordinator.applyZoomIfNeeded(zoom)
+        context.coordinator.applyTopInsetIfNeeded(topInset)
 
         if let targetPage = requestedScrollPage {
             context.coordinator.scrollToPage(targetPage)
@@ -106,6 +116,7 @@ struct PreviewWebView: NSViewRepresentable {
         private var lastLoadedRevision: Int = -1
         private var lastSourceKey: String = ""
         private var lastZoom: Double = 1.0
+        private var lastTopInset: Double = 32.0
         private var savedScrollRatio: Double = 0.0
         private var isDocumentReady = false
 
@@ -118,7 +129,7 @@ struct PreviewWebView: NSViewRepresentable {
         }
 
         func handleInteractiveZoom(factor: Double) {
-            let nextZoom = max(0.25, min(4.0, lastZoom * factor))
+            let nextZoom = max(0.05, min(4.0, lastZoom * factor))
             guard abs(nextZoom - lastZoom) > 0.0005 else { return }
             lastZoom = nextZoom
             if isDocumentReady {
@@ -132,18 +143,20 @@ struct PreviewWebView: NSViewRepresentable {
             fontFaceCSS: String,
             zoom: Double,
             revision: Int,
-            sourceKey: String
+            sourceKey: String,
+            topInset: Double
         ) {
             guard revision != lastLoadedRevision, let webView else { return }
             let switchedSource = !lastSourceKey.isEmpty && sourceKey != lastSourceKey
             lastLoadedRevision = revision
             lastSourceKey = sourceKey
             lastZoom = zoom
+            lastTopInset = topInset
 
             if switchedSource {
                 savedScrollRatio = 0.0
                 isDocumentReady = false
-                let html = Self.buildHTML(pages: pages, fontFaceCSS: fontFaceCSS, zoom: zoom)
+                let html = Self.buildHTML(pages: pages, fontFaceCSS: fontFaceCSS, zoom: zoom, topInset: topInset)
                 webView.loadHTMLString(html, baseURL: nil)
             } else if isDocumentReady {
                 webView.evaluateJavaScript(
@@ -155,13 +168,13 @@ struct PreviewWebView: NSViewRepresentable {
                             self.savedScrollRatio = max(0, min(1, ratio))
                         }
                         self.isDocumentReady = false
-                        let html = Self.buildHTML(pages: pages, fontFaceCSS: fontFaceCSS, zoom: zoom)
+                        let html = Self.buildHTML(pages: pages, fontFaceCSS: fontFaceCSS, zoom: zoom, topInset: self.lastTopInset)
                         webView.loadHTMLString(html, baseURL: nil)
                     }
                 }
             } else {
                 isDocumentReady = false
-                let html = Self.buildHTML(pages: pages, fontFaceCSS: fontFaceCSS, zoom: zoom)
+                let html = Self.buildHTML(pages: pages, fontFaceCSS: fontFaceCSS, zoom: zoom, topInset: topInset)
                 webView.loadHTMLString(html, baseURL: nil)
             }
         }
@@ -174,6 +187,28 @@ struct PreviewWebView: NSViewRepresentable {
             }
         }
 
+        func applyObscuredInsets(_ topInset: Double, on webView: WKWebView) {
+            if #available(macOS 26.0, *) {
+                webView.obscuredContentInsets = NSEdgeInsets(top: topInset, left: 0, bottom: 0, right: 0)
+            }
+        }
+
+        private static var usesNativeObscuredInsets: Bool {
+            if #available(macOS 26.0, *) {
+                return true
+            }
+            return false
+        }
+
+        func applyTopInsetIfNeeded(_ topInset: Double) {
+            guard abs(topInset - lastTopInset) > 0.5, let webView else { return }
+            lastTopInset = topInset
+            applyObscuredInsets(topInset, on: webView)
+            if isDocumentReady && !Self.usesNativeObscuredInsets {
+                webView.evaluateJavaScript("window.__applyTopInset && window.__applyTopInset(\(topInset));")
+            }
+        }
+
         func scrollToPage(_ oneBasedPage: Int) {
             guard let webView, isDocumentReady else { return }
             let index = max(0, oneBasedPage - 1)
@@ -182,6 +217,10 @@ struct PreviewWebView: NSViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             isDocumentReady = true
+            applyObscuredInsets(lastTopInset, on: webView)
+            if !Self.usesNativeObscuredInsets {
+                webView.evaluateJavaScript("window.__applyTopInset && window.__applyTopInset(\(lastTopInset));")
+            }
             webView.evaluateJavaScript("window.__applyZoom && window.__applyZoom(\(lastZoom));")
             if savedScrollRatio > 0.001 {
                 let ratio = savedScrollRatio
@@ -200,7 +239,7 @@ struct PreviewWebView: NSViewRepresentable {
             }
         }
 
-        private static func buildHTML(pages: [PreviewPageSVG], fontFaceCSS: String, zoom: Double) -> String {
+        private static func buildHTML(pages: [PreviewPageSVG], fontFaceCSS: String, zoom: Double, topInset: Double) -> String {
             let shells = pages.map { page in
                 let w = max(1, page.width)
                 let h = max(1, page.height)
@@ -213,28 +252,37 @@ struct PreviewWebView: NSViewRepresentable {
                 """
             }.joined(separator: "\n")
 
+            let cssTopInset = Self.usesNativeObscuredInsets ? 0.0 : topInset
             return """
             <!doctype html>
             <html>
             <head>
             <meta charset="utf-8">
+            <meta name="color-scheme" content="light dark">
             <style>
             \(fontFaceCSS)
-            html, body {
+            :root {
+              color-scheme: light dark;
+              --preview-top-inset: \(cssTopInset)px;
+            }
+            html {
               margin: 0;
               padding: 0;
-              width: 100%;
-              height: 100%;
-              background: transparent;
-              overflow: auto;
+              background: Canvas;
               -webkit-font-smoothing: antialiased;
+            }
+            body {
+              margin: 0;
+              padding: 0;
+              min-height: 100%;
+              background: transparent;
             }
             .pages {
               display: flex;
               flex-direction: column;
               align-items: center;
               gap: 24px;
-              padding: 24px;
+              padding: calc(var(--preview-top-inset) + 24px) 24px 24px 24px;
               min-width: max-content;
               box-sizing: border-box;
             }
@@ -245,6 +293,7 @@ struct PreviewWebView: NSViewRepresentable {
               flex: 0 0 auto;
               overflow: hidden;
               position: relative;
+              scroll-margin-top: calc(var(--preview-top-inset) + 16px);
             }
             .scene-page {
               color-scheme: light;
@@ -401,8 +450,12 @@ struct PreviewWebView: NSViewRepresentable {
                 shell.replaceChildren(fragment);
               });
             })();
+            window.__applyTopInset = function(px) {
+              const inset = Math.max(0, Number(px) || 32);
+              document.documentElement.style.setProperty('--preview-top-inset', inset + 'px');
+            };
             window.__applyZoom = function(z) {
-              const zoom = Math.max(0.25, Math.min(4.0, Number(z) || 1.0));
+              const zoom = Math.max(0.05, Math.min(4.0, Number(z) || 1.0));
               document.querySelectorAll('.page-shell').forEach((el) => {
                 const bw = Number(el.dataset.baseWidth) || 646;
                 const bh = Number(el.dataset.baseHeight) || 460;

@@ -1,20 +1,35 @@
+import AppKit
 import SwiftUI
+
+struct ToolbarBlurBackground: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .headerView
+        view.blendingMode = .withinWindow
+        view.state = .followsWindowActiveState
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+}
 
 private struct ToolbarControlBody<Label: View>: View {
     let label: Label
     let isPressed: Bool
+    @Environment(\.isEnabled) private var isEnabled
     @State private var isHovered = false
 
     var body: some View {
         label
+            .opacity(isEnabled ? 1.0 : 0.35)
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
             .background(
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .fill(
-                        isPressed
+                        isEnabled && isPressed
                             ? Color.primary.opacity(0.14)
-                            : (isHovered ? Color.primary.opacity(0.09) : Color.clear)
+                            : (isEnabled && isHovered ? Color.primary.opacity(0.09) : Color.clear)
                     )
             )
             .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))

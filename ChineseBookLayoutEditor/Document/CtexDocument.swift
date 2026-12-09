@@ -94,6 +94,18 @@ final class CtexDocumentState {
     var previewErrorMessage: String?
     var previewRevision: Int = 0
     var requestedScrollPage: Int?
+    var previewAssetURL: URL?
+    var previewViewportWidth: CGFloat = 0
+    var previewTopSafeAreaInset: CGFloat = 0
+
+    nonisolated static let rasterImageExtensions: Set<String> = [
+        "png", "jpg", "jpeg", "webp", "gif", "tiff", "tif", "bmp", "heic"
+    ]
+
+    var isActiveFileCtex: Bool {
+        guard let ext = fileURL?.pathExtension.lowercased(), !ext.isEmpty else { return true }
+        return ext == "ctex"
+    }
 
     var editorFontSize: Double = AppSettings.shared.editorFontSize
     var isLineWrapEnabled: Bool = AppSettings.shared.editorLineWrap
@@ -128,6 +140,10 @@ final class CtexDocumentState {
 
     func scheduleDiagnostics(debounceMs: UInt64 = 250) {
         diagnosticsTask?.cancel()
+        guard isActiveFileCtex else {
+            problems = []
+            return
+        }
         let snapshotText = text
         let snapshotFile = fileURL
         let snapshotRoot = projectRootURL
@@ -147,6 +163,10 @@ final class CtexDocumentState {
     }
 
     func recomputeGlyphInspector() {
+        guard isActiveFileCtex else {
+            glyphInspectorItems = []
+            return
+        }
         glyphInspectorItems = GlyphInspectorAnalyzer.analyze(
             text: text,
             fileURL: fileURL,
@@ -379,8 +399,8 @@ final class CtexDocumentState {
                 let ext = entry.pathExtension.lowercased()
                 let allowedExtensions: Set<String> = [
                     "ctex", "json", "md", "txt",
-                    "svg", "png", "jpg", "jpeg", "webp", "pdf",
-                    "ttf", "otf"
+                    "svg", "png", "jpg", "jpeg", "webp", "gif", "tiff", "tif", "bmp", "heic",
+                    "pdf", "ttf", "otf"
                 ]
                 guard allowedExtensions.contains(ext) else { return nil }
                 return ProjectFileNode(id: entry, name: entry.lastPathComponent, url: entry, isDirectory: false, children: nil)
@@ -466,6 +486,7 @@ final class CtexDocument: NSDocument {
 
     @MainActor
     func switchToProjectFile(at url: URL) throws {
+        state.previewAssetURL = nil
         guard url != state.fileURL else { return }
 
         if isDocumentEdited, let currentURL = fileURL {

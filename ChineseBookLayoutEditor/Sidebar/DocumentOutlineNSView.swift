@@ -18,8 +18,12 @@ struct DocumentOutlineNSView: NSViewRepresentable {
         outlineView.backgroundColor = .clear
         outlineView.floatsGroupRows = false
         outlineView.indentationPerLevel = 12
+        outlineView.autoresizesOutlineColumn = false
+        outlineView.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("OutlineColumn"))
+        column.minWidth = 80
+        column.maxWidth = 10_000
         column.resizingMask = .autoresizingMask
         outlineView.addTableColumn(column)
         outlineView.outlineTableColumn = column
@@ -35,7 +39,7 @@ struct DocumentOutlineNSView: NSViewRepresentable {
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
         scrollView.automaticallyAdjustsContentInsets = false
-        scrollView.contentInsets = NSEdgeInsets(top: 0, left: -4, bottom: 0, right: -4)
+        scrollView.contentInsets = NSEdgeInsets(top: -8, left: -4, bottom: 0, right: -4)
 
         context.coordinator.outlineView = outlineView
         context.coordinator.updateItems(items)
@@ -45,6 +49,7 @@ struct DocumentOutlineNSView: NSViewRepresentable {
     func updateNSView(_ nsView: NSScrollView, context: Context) {
         context.coordinator.onJumpToLine = onJumpToLine
         context.coordinator.updateItems(items)
+        context.coordinator.outlineView?.sizeLastColumnToFit()
     }
 
     @MainActor
@@ -64,6 +69,7 @@ struct DocumentOutlineNSView: NSViewRepresentable {
             rootNodes = Self.buildTree(from: newItems)
             outlineView?.reloadData()
             outlineView?.expandItem(nil, expandChildren: true)
+            outlineView?.sizeLastColumnToFit()
         }
 
         private static func buildTree(from items: [OutlineItem]) -> [OutlineItemNode] {
@@ -113,6 +119,14 @@ struct DocumentOutlineNSView: NSViewRepresentable {
         }
 
         // MARK: - NSOutlineViewDelegate
+
+        func outlineViewItemDidExpand(_ notification: Notification) {
+            outlineView?.sizeLastColumnToFit()
+        }
+
+        func outlineViewItemDidCollapse(_ notification: Notification) {
+            outlineView?.sizeLastColumnToFit()
+        }
 
         func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
             guard let node = item as? OutlineItemNode else { return nil }

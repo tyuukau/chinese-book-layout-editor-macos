@@ -1,115 +1,62 @@
 import SwiftUI
 
-struct PreviewView: View {
+struct PreviewCanvasView: View {
     @Bindable var state: CtexDocumentState
-    let onRefresh: () -> Void
-
-    @State private var pageInputText: String = "1"
-    @State private var viewportWidth: CGFloat = 0
-    @FocusState private var isPageFieldFocused: Bool
-
-    private static let zoomPresets: [Double] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0]
 
     var body: some View {
-        VStack(spacing: 0) {
-            previewHeader
-
-            Divider()
-
-            ZStack(alignment: .top) {
-                if state.previewPages.isEmpty {
-                    emptyOrErrorState
-                } else {
-                    PreviewWebView(
-                        pages: state.previewPages,
-                        fontFaceCSS: state.previewFontFaceCSS,
-                        zoom: state.previewZoom,
-                        revision: state.previewRevision,
-                        sourceKey: state.fileURL?.standardizedFileURL.path ?? "",
-                        requestedScrollPage: state.requestedScrollPage,
-                        onVisiblePageChanged: { page in
-                            if state.currentPage != page {
-                                state.currentPage = page
-                            }
-                        },
-                        onZoomChanged: { newZoom in
-                            if abs(state.previewZoom - newZoom) > 0.0005 {
-                                state.previewZoom = newZoom
-                            }
-                        },
-                        onHandledScrollRequest: {
-                            state.requestedScrollPage = nil
+        ZStack(alignment: .top) {
+            if state.previewPages.isEmpty {
+                emptyOrErrorState
+                    .padding(.top, state.previewTopSafeAreaInset + 32)
+            } else {
+                PreviewWebView(
+                    pages: state.previewPages,
+                    fontFaceCSS: state.previewFontFaceCSS,
+                    zoom: state.previewZoom,
+                    revision: state.previewRevision,
+                    sourceKey: (state.previewAssetURL ?? state.fileURL)?.standardizedFileURL.path ?? "",
+                    topInset: Double(state.previewTopSafeAreaInset) + 32,
+                    requestedScrollPage: state.requestedScrollPage,
+                    onVisiblePageChanged: { page in
+                        if state.currentPage != page {
+                            state.currentPage = page
                         }
-                    )
-                    .background(Color(nsColor: .textBackgroundColor).opacity(0.6))
-                }
-
-                if let errorMessage = state.previewErrorMessage, !state.previewPages.isEmpty {
-                    HStack(spacing: 6) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                        Text(errorMessage)
-                            .font(.caption)
-                            .lineLimit(2)
-                        Spacer()
+                    },
+                    onZoomChanged: { newZoom in
+                        if abs(state.previewZoom - newZoom) > 0.0005 {
+                            state.previewZoom = newZoom
+                        }
+                    },
+                    onHandledScrollRequest: {
+                        state.requestedScrollPage = nil
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(.regularMaterial)
-                    .overlay(alignment: .bottom) { Divider() }
-                }
+                )
+                .background(Color(nsColor: .textBackgroundColor))
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.size.width
-            } action: { newWidth in
-                viewportWidth = newWidth
+
+            if let errorMessage = state.previewErrorMessage, !state.previewPages.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text(errorMessage)
+                        .font(.caption)
+                        .lineLimit(2)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(.regularMaterial)
+                .overlay(alignment: .bottom) { Divider() }
+                .padding(.top, state.previewTopSafeAreaInset + 32)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear {
-            pageInputText = "\(state.currentPage)"
+        .ignoresSafeArea(edges: .top)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { newWidth in
+            state.previewViewportWidth = newWidth
         }
-        .onChange(of: state.currentPage) { _, newPage in
-            if !isPageFieldFocused {
-                pageInputText = "\(newPage)"
-            }
-        }
-        .onChange(of: isPageFieldFocused) { _, focused in
-            if !focused {
-                pageInputText = "\(state.currentPage)"
-            }
-        }
-    }
-
-    private func navigateToPage(_ requested: Int) {
-        let maxPage = max(1, state.totalPages)
-        let clamped = max(1, min(maxPage, requested))
-        state.currentPage = clamped
-        pageInputText = "\(clamped)"
-        state.requestedScrollPage = clamped
-    }
-
-    private func commitPageInput() {
-        let trimmed = pageInputText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let parsed = Int(trimmed) {
-            navigateToPage(parsed)
-        } else {
-            pageInputText = "\(state.currentPage)"
-        }
-        isPageFieldFocused = false
-    }
-
-    private func fitPreviewToWidth() {
-        guard viewportWidth > 64 else { return }
-        let pageIndex = max(0, min(state.previewPages.count - 1, state.currentPage - 1))
-        let baseWidth: Double = state.previewPages.indices.contains(pageIndex)
-            ? max(1, state.previewPages[pageIndex].width)
-            : 646
-        // Match the 24pt horizontal padding on each side of .pages in PreviewWebView
-        let availableWidth = max(100, Double(viewportWidth) - 48)
-        let fitZoom = max(0.25, min(4.0, availableWidth / baseWidth))
-        state.previewZoom = (fitZoom * 100).rounded() / 100
     }
 
     @ViewBuilder
@@ -123,7 +70,7 @@ struct PreviewView: View {
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .textBackgroundColor).opacity(0.6))
+            .background(Color(nsColor: .textBackgroundColor))
         } else if let errorMessage = state.previewErrorMessage {
             ContentUnavailableView(
                 "Preview Unavailable",
@@ -131,7 +78,18 @@ struct PreviewView: View {
                 description: Text(errorMessage)
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .textBackgroundColor).opacity(0.6))
+            .background(Color(nsColor: .textBackgroundColor))
+        } else if let fileURL = state.previewAssetURL ?? state.fileURL,
+                  fileURL.pathExtension.lowercased() != "ctex",
+                  fileURL.pathExtension.lowercased() != "svg",
+                  !CtexDocumentState.rasterImageExtensions.contains(fileURL.pathExtension.lowercased()) {
+            ContentUnavailableView(
+                "No Preview",
+                systemImage: "doc.plaintext",
+                description: Text("Preview is not available for \(fileURL.lastPathComponent).")
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(nsColor: .textBackgroundColor))
         } else {
             ContentUnavailableView(
                 "CTEX Layout Preview",
@@ -139,11 +97,21 @@ struct PreviewView: View {
                 description: Text("Click Refresh or edit your document to render pages.")
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .textBackgroundColor).opacity(0.6))
+            .background(Color(nsColor: .textBackgroundColor))
         }
     }
+}
 
-    private var previewHeader: some View {
+struct PreviewToolbarView: View {
+    @Bindable var state: CtexDocumentState
+    let onRefresh: () -> Void
+
+    @State private var pageInputText: String = "1"
+    @FocusState private var isPageFieldFocused: Bool
+
+    private static let zoomPresets: [Double] = [0.1, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0]
+
+    var body: some View {
         HStack(spacing: 6) {
             HStack(spacing: 2) {
                 Button {
@@ -196,7 +164,8 @@ struct PreviewView: View {
 
             HStack(spacing: 2) {
                 Button {
-                    state.previewZoom = max(0.25, ((state.previewZoom - 0.1) * 100).rounded() / 100)
+                    let step = state.previewZoom <= 0.25 ? 0.05 : 0.1
+                    state.previewZoom = max(0.05, ((state.previewZoom - step) * 100).rounded() / 100)
                 } label: {
                     Image(systemName: "minus.magnifyingglass")
                 }
@@ -263,6 +232,65 @@ struct PreviewView: View {
         }
         .padding(.horizontal, 8)
         .frame(height: 32)
-        .background(.background)
+        .frame(maxWidth: .infinity)
+        .background(.clear)
+        .overlay(alignment: .bottom) {
+            Divider()
+        }
+        .onAppear {
+            pageInputText = "\(state.currentPage)"
+        }
+        .onChange(of: state.currentPage) { _, newPage in
+            if !isPageFieldFocused {
+                pageInputText = "\(newPage)"
+            }
+        }
+        .onChange(of: isPageFieldFocused) { _, focused in
+            if !focused {
+                pageInputText = "\(state.currentPage)"
+            }
+        }
+    }
+
+    private func navigateToPage(_ requested: Int) {
+        let maxPage = max(1, state.totalPages)
+        let clamped = max(1, min(maxPage, requested))
+        state.currentPage = clamped
+        pageInputText = "\(clamped)"
+        state.requestedScrollPage = clamped
+    }
+
+    private func commitPageInput() {
+        let trimmed = pageInputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let parsed = Int(trimmed) {
+            navigateToPage(parsed)
+        } else {
+            pageInputText = "\(state.currentPage)"
+        }
+        isPageFieldFocused = false
+    }
+
+    private func fitPreviewToWidth() {
+        guard state.previewViewportWidth > 64 else { return }
+        let pageIndex = max(0, min(state.previewPages.count - 1, state.currentPage - 1))
+        let baseWidth: Double = state.previewPages.indices.contains(pageIndex)
+            ? max(1, state.previewPages[pageIndex].width)
+            : 646
+        let availableWidth = max(100, Double(state.previewViewportWidth) - 48)
+        let fitZoom = max(0.05, min(4.0, availableWidth / baseWidth))
+        state.previewZoom = (fitZoom * 100).rounded() / 100
+    }
+}
+
+struct PreviewView: View {
+    @Bindable var state: CtexDocumentState
+    let onRefresh: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            PreviewCanvasView(state: state)
+            PreviewToolbarView(state: state, onRefresh: onRefresh)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

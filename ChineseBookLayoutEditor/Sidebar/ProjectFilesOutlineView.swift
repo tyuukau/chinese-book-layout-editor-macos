@@ -19,8 +19,12 @@ struct ProjectFilesOutlineView: NSViewRepresentable {
         outlineView.backgroundColor = .clear
         outlineView.floatsGroupRows = false
         outlineView.indentationPerLevel = 12
+        outlineView.autoresizesOutlineColumn = false
+        outlineView.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("FileColumn"))
+        column.minWidth = 80
+        column.maxWidth = 10_000
         column.resizingMask = .autoresizingMask
         outlineView.addTableColumn(column)
         outlineView.outlineTableColumn = column
@@ -36,7 +40,7 @@ struct ProjectFilesOutlineView: NSViewRepresentable {
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
         scrollView.automaticallyAdjustsContentInsets = false
-        scrollView.contentInsets = NSEdgeInsets(top: 0, left: -4, bottom: 0, right: -4)
+        scrollView.contentInsets = NSEdgeInsets(top: -8, left: -4, bottom: 0, right: -4)
 
         context.coordinator.outlineView = outlineView
         context.coordinator.updateNodes(nodes, activeFileURL: activeFileURL)

@@ -7,6 +7,7 @@ final class PreviewViewController: NSViewController {
     private let renderService: any PreviewRenderService
     private var renderTask: Task<Void, Never>?
     private var lastObservedFileURL: URL?
+    private var lastObservedPreviewAssetURL: URL?
 
     init(
         document: CtexDocument,
@@ -15,6 +16,7 @@ final class PreviewViewController: NSViewController {
         self.document = document
         self.renderService = renderService
         self.lastObservedFileURL = document.state.fileURL
+        self.lastObservedPreviewAssetURL = document.state.previewAssetURL
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -24,17 +26,55 @@ final class PreviewViewController: NSViewController {
     }
 
     override func loadView() {
-        let rootView = PreviewView(
-            state: document.state,
-            onRefresh: { [weak self] in
-                self?.refreshPreview(debounceMs: 0)
-            }
+        let container = NSView()
+        container.wantsLayer = true
+
+        // 1. Full-bleed canvas (fills y = 0..height behind titlebar + floating toolbar)
+        let canvasController = NSHostingController(rootView: PreviewCanvasView(state: document.state))
+        canvasController.sizingOptions = []
+        canvasController.safeAreaRegions = []
+        addChild(canvasController)
+        canvasController.view.autoresizingMask = [.width, .height]
+        canvasController.view.frame = container.bounds
+        container.addSubview(canvasController.view)
+
+        // 2. Floating frosted toolbar overlay pinned to safeAreaLayoutGuide.topAnchor
+        let toolbarController = NSHostingController(
+            rootView: PreviewToolbarView(
+                state: document.state,
+                onRefresh: { [weak self] in
+                    self?.refreshPreview(debounceMs: 0)
+                }
+            )
         )
-        let hostingController = NSHostingController(rootView: rootView)
-        hostingController.sizingOptions = []
-        addChild(hostingController)
-        hostingController.view.autoresizingMask = [.width, .height]
-        self.view = hostingController.view
+        toolbarController.sizingOptions = []
+        addChild(toolbarController)
+
+        let blurBar = NSVisualEffectView()
+        blurBar.material = .headerView
+        blurBar.blendingMode = .withinWindow
+        blurBar.state = .followsWindowActiveState
+        blurBar.translatesAutoresizingMaskIntoConstraints = false
+
+        let barView = toolbarController.view
+        barView.translatesAutoresizingMaskIntoConstraints = false
+        blurBar.addSubview(barView)
+        NSLayoutConstraint.activate([
+            barView.bottomAnchor.constraint(equalTo: blurBar.bottomAnchor),
+            barView.leadingAnchor.constraint(equalTo: blurBar.leadingAnchor),
+            barView.trailingAnchor.constraint(equalTo: blurBar.trailingAnchor),
+            barView.heightAnchor.constraint(equalToConstant: 32)
+        ])
+
+        container.addSubview(blurBar, positioned: .above, relativeTo: canvasController.view)
+        NSLayoutConstraint.activate([
+            blurBar.topAnchor.constraint(equalTo: container.topAnchor),
+            blurBar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            blurBar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            blurBar.bottomAnchor.constraint(equalTo: container.safeAreaLayoutGuide.topAnchor, constant: 32)
+        ])
+
+        self.view = container
     }
 
     override func viewDidLoad() {
@@ -49,20 +89,31 @@ final class PreviewViewController: NSViewController {
         }
     }
 
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        let topInset = view.safeAreaInsets.top
+        if abs(document.state.previewTopSafeAreaInset - topInset) > 0.5 {
+            document.state.previewTopSafeAreaInset = topInset
+        }
+    }
+
     private func observeDocumentChanges() {
         withObservationTracking {
             _ = document.state.text
             _ = document.state.fileURL
+            _ = document.state.previewAssetURL
             _ = document.state.projectRootURL
             _ = document.state.isAutoPreviewEnabled
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let switchedFile = self.document.state.fileURL != self.lastObservedFileURL
+                    || self.document.state.previewAssetURL != self.lastObservedPreviewAssetURL
                 if switchedFile {
                     self.lastObservedFileURL = self.document.state.fileURL
+                    self.lastObservedPreviewAssetURL = self.document.state.previewAssetURL
                     self.document.state.currentPage = 1
-                    if self.document.state.isAutoPreviewEnabled {
+                    if self.document.state.isAutoPreviewEnabled || self.document.state.previewAssetURL != nil {
                         self.refreshPreview(debounceMs: 0)
                     }
                 } else if self.document.state.isAutoPreviewEnabled {
@@ -77,7 +128,7 @@ final class PreviewViewController: NSViewController {
     func refreshPreview(debounceMs: UInt64 = 0) {
         renderTask?.cancel()
         let source = document.state.text
-        let fileURL = document.state.fileURL
+        let fileURL = document.state.previewAssetURL ?? document.state.fileURL
         let root = document.state.projectRootURL
         let service = renderService
 

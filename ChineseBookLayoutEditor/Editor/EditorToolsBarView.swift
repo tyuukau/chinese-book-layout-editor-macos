@@ -91,7 +91,10 @@ struct EditorToolsBarView: View {
         }
         .frame(height: 32)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.background)
+        .background(.clear)
+        .overlay(alignment: .bottom) {
+            Divider()
+        }
     }
 
     private var toolbarContent: some View {

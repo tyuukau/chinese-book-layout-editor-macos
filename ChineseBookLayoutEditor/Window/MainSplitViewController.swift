@@ -23,7 +23,7 @@ final class MainSplitViewController: NSSplitViewController {
 
     private(set) lazy var textItem: NSSplitViewItem = {
         let item = NSSplitViewItem(viewController: textEditorViewController)
-        item.minimumThickness = 524
+        item.minimumThickness = 480
         item.holdingPriority = NSLayoutConstraint.Priority(250)
         return item
     }()

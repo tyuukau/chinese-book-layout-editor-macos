@@ -29,6 +29,20 @@ final class TextEditorViewController: NSSplitViewController {
         splitView.isVertical = false
         splitView.dividerStyle = .thin
 
+        let editorItem = NSSplitViewItem(viewController: editorTextViewController)
+        editorItem.holdingPriority = NSLayoutConstraint.Priority(200)
+
+        let statusBarController = NSHostingController(rootView: StatusBarView(state: document.state))
+        statusBarController.sizingOptions = []
+        let statusBarItem = NSSplitViewItem(viewController: statusBarController)
+        statusBarItem.minimumThickness = 24
+        statusBarItem.maximumThickness = 24
+        statusBarItem.holdingPriority = .required
+
+        addSplitViewItem(editorItem)
+        addSplitViewItem(statusBarItem)
+
+        // Float the frosted tools bar over the top of the scrolling editor view
         let toolsBarView = EditorToolsBarView(
             onInsertSnippet: { [weak self] snippet, offset in
                 self?.editorTextViewController.insertSnippet(snippet, cursorOffsetFromEnd: offset)
@@ -41,24 +55,31 @@ final class TextEditorViewController: NSSplitViewController {
         )
         let toolsBarController = NSHostingController(rootView: toolsBarView)
         toolsBarController.sizingOptions = []
-        let toolsBarItem = NSSplitViewItem(viewController: toolsBarController)
-        toolsBarItem.minimumThickness = 32
-        toolsBarItem.maximumThickness = 32
-        toolsBarItem.holdingPriority = .required
+        editorTextViewController.addChild(toolsBarController)
 
-        let editorItem = NSSplitViewItem(viewController: editorTextViewController)
-        editorItem.holdingPriority = NSLayoutConstraint.Priority(200)
+        let blurBar = NSVisualEffectView()
+        blurBar.material = .headerView
+        blurBar.blendingMode = .withinWindow
+        blurBar.state = .followsWindowActiveState
+        blurBar.translatesAutoresizingMaskIntoConstraints = false
 
-        let statusBarController = NSHostingController(rootView: StatusBarView(state: document.state))
-        statusBarController.sizingOptions = []
-        let statusBarItem = NSSplitViewItem(viewController: statusBarController)
-        statusBarItem.minimumThickness = 24
-        statusBarItem.maximumThickness = 24
-        statusBarItem.holdingPriority = .required
+        let barView = toolsBarController.view
+        barView.translatesAutoresizingMaskIntoConstraints = false
+        blurBar.addSubview(barView)
+        NSLayoutConstraint.activate([
+            barView.bottomAnchor.constraint(equalTo: blurBar.bottomAnchor),
+            barView.leadingAnchor.constraint(equalTo: blurBar.leadingAnchor),
+            barView.trailingAnchor.constraint(equalTo: blurBar.trailingAnchor),
+            barView.heightAnchor.constraint(equalToConstant: 32)
+        ])
 
-        addSplitViewItem(toolsBarItem)
-        addSplitViewItem(editorItem)
-        addSplitViewItem(statusBarItem)
+        editorTextViewController.view.addSubview(blurBar, positioned: .above, relativeTo: editorTextViewController.scrollView)
+        NSLayoutConstraint.activate([
+            blurBar.topAnchor.constraint(equalTo: editorTextViewController.view.topAnchor),
+            blurBar.leadingAnchor.constraint(equalTo: editorTextViewController.view.leadingAnchor),
+            blurBar.trailingAnchor.constraint(equalTo: editorTextViewController.view.trailingAnchor),
+            blurBar.bottomAnchor.constraint(equalTo: editorTextViewController.view.safeAreaLayoutGuide.topAnchor, constant: 32)
+        ])
     }
 
     // Keep the toolbar and status bar separators non-draggable 1pt hairlines.

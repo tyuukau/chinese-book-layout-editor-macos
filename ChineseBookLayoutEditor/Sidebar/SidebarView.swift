@@ -44,8 +44,6 @@ struct SidebarView: View {
             .padding(.horizontal, 10)
             .frame(height: 32)
 
-            Divider()
-
             switch selectedTab {
             case .files:
                 filesAndOutlineSplit
@@ -98,7 +96,7 @@ struct SidebarView: View {
         }
         .padding(.horizontal, 10)
         .padding(.top, 6)
-        .padding(.bottom, 2)
+        .padding(.bottom, 0)
     }
 
     @ViewBuilder
@@ -113,7 +111,7 @@ struct SidebarView: View {
         } else {
             ProjectFilesOutlineView(
                 nodes: state.projectFiles,
-                activeFileURL: state.fileURL,
+                activeFileURL: state.previewAssetURL ?? state.fileURL,
                 onOpenFile: onOpenFile
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -39,8 +39,12 @@ final class SidebarViewController: NSViewController {
 
     private func openProjectFile(_ url: URL, line: Int?) {
         let ext = url.pathExtension.lowercased()
-        let binaryAssetExtensions: Set<String> = ["png", "jpg", "jpeg", "webp", "pdf", "ttf", "otf"]
-        if binaryAssetExtensions.contains(ext) {
+        if CtexDocumentState.rasterImageExtensions.contains(ext) {
+            document.state.previewAssetURL = url
+            return
+        }
+        let externalBinaryExtensions: Set<String> = ["pdf", "ttf", "otf"]
+        if externalBinaryExtensions.contains(ext) {
             NSWorkspace.shared.open(url)
             return
         }

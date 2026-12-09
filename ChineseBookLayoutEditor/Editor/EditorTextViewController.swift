@@ -31,9 +31,12 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
         textView.delegate = self
 
         let scrollView = NSScrollView()
+        scrollView.wantsLayer = true
         scrollView.hasVerticalScroller = true
         scrollView.borderType = .noBorder
         scrollView.drawsBackground = true
+        scrollView.automaticallyAdjustsContentInsets = false
+        scrollView.contentInsets = NSEdgeInsets(top: 32, left: 0, bottom: 0, right: 0)
         scrollView.contentView.postsBoundsChangedNotifications = true
         scrollView.documentView = textView
 
@@ -44,6 +47,7 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
         scrollView.autoresizingMask = [.width, .height]
 
         let view = NSView()
+        view.wantsLayer = true
         scrollView.frame = view.bounds
         view.addSubview(scrollView)
 
@@ -70,6 +74,14 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
         applyAppearanceAndTheme()
         document.syntaxController.highlightAll()
         lineNumberView?.updateThickness()
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        let topInset = view.safeAreaInsets.top + 32
+        if abs(scrollView.contentInsets.top - topInset) > 0.5 {
+            scrollView.contentInsets = NSEdgeInsets(top: topInset, left: 0, bottom: 0, right: 0)
+        }
     }
 
     // MARK: - Observation
