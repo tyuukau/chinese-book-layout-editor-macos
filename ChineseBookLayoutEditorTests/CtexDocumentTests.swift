@@ -513,11 +513,18 @@ final class CtexDocumentTests: XCTestCase {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
 
         let splitVC = try XCTUnwrap(window.contentViewController as? MainSplitViewController)
-        let editorSplitVC = splitVC.textEditorViewController
-        XCTAssertEqual(editorSplitVC.splitViewItems.count, 2)
+        let editorContainerVC = splitVC.textEditorViewController
+        let statusBarView = editorContainerVC.statusBarViewController.view
+        let editorView = editorContainerVC.editorTextViewController.view
+        XCTAssertNotNil(statusBarView.window, "StatusBarView should be attached to the window")
+        XCTAssertFalse(statusBarView.isHidden, "StatusBarView should not be hidden")
+        XCTAssertEqual(statusBarView.frame.height, StatusBarView.height, accuracy: 0.5)
+        XCTAssertEqual(statusBarView.frame.minY, 0, accuracy: 0.5)
+        XCTAssertEqual(statusBarView.frame.width, editorContainerVC.view.bounds.width, accuracy: 0.5)
+        XCTAssertGreaterThanOrEqual(editorView.frame.minY, statusBarView.frame.maxY)
 
-        let textView = editorSplitVC.textView
-        let scrollView = try XCTUnwrap(editorSplitVC.editorTextViewController.scrollView)
+        let textView = editorContainerVC.textView
+        let scrollView = try XCTUnwrap(editorContainerVC.editorTextViewController.scrollView)
         XCTAssertNil(textView.textLayoutManager, "EditorTextView should use TextKit 1")
         XCTAssertTrue(textView.layoutManager is LayoutManager)
         XCTAssertEqual(textView.string, sample)

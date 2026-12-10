@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct StatusBarView: View {
+    static let height: CGFloat = 24
+
     let state: CtexDocumentState
 
     private var formattedCJKVCount: String {
@@ -32,7 +34,8 @@ struct StatusBarView: View {
         .lineLimit(1)
         .foregroundStyle(.secondary)
         .padding(.horizontal, 12)
-        .frame(height: 24)
+        .frame(height: Self.height)
+        .frame(maxWidth: .infinity)
         .background(.bar)
     }
 }

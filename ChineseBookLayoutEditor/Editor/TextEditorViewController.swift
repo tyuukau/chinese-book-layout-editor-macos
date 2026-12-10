@@ -1,12 +1,13 @@
 import AppKit
 import SwiftUI
 
-/// Vertical split container for the editor toolbar, text view, and status bar:
-/// `[ToolsBar (NSHostingController)] / [EditorTextViewController (pure AppKit)] / [StatusBar (NSHostingController)]`
+/// Vertical container for the editor header (macOS 15 overlay or macOS 26+ accessory),
+/// text view (`EditorTextViewController`), and bottom status bar (`StatusBarView`).
 @MainActor
-final class TextEditorViewController: NSSplitViewController {
+final class TextEditorViewController: NSViewController {
     private let document: CtexDocument
     let editorTextViewController: EditorTextViewController
+    let statusBarViewController: NSHostingController<StatusBarView>
     private var headerBottomConstraint: NSLayoutConstraint?
     private var headerHeightConstraint: NSLayoutConstraint?
 
@@ -17,6 +18,7 @@ final class TextEditorViewController: NSSplitViewController {
     init(document: CtexDocument) {
         self.document = document
         self.editorTextViewController = EditorTextViewController(document: document)
+        self.statusBarViewController = NSHostingController(rootView: StatusBarView(state: document.state))
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -31,24 +33,49 @@ final class TextEditorViewController: NSSplitViewController {
             : (EditorTabBarView.height + EditorToolsBarView.height)
     }
 
+    override func loadView() {
+        let container = NSView()
+        container.wantsLayer = true
+
+        addChild(editorTextViewController)
+        let editorView = editorTextViewController.view
+        editorView.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(editorView)
+
+        let separator = NSBox()
+        separator.boxType = .separator
+        separator.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(separator)
+
+        statusBarViewController.sizingOptions = []
+        statusBarViewController.safeAreaRegions = []
+        addChild(statusBarViewController)
+        let statusBarView = statusBarViewController.view
+        statusBarView.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(statusBarView)
+
+        NSLayoutConstraint.activate([
+            editorView.topAnchor.constraint(equalTo: container.topAnchor),
+            editorView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            editorView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            editorView.bottomAnchor.constraint(equalTo: separator.topAnchor),
+
+            separator.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            separator.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            separator.bottomAnchor.constraint(equalTo: statusBarView.topAnchor),
+            separator.heightAnchor.constraint(equalToConstant: 1),
+
+            statusBarView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            statusBarView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            statusBarView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            statusBarView.heightAnchor.constraint(equalToConstant: StatusBarView.height)
+        ])
+
+        self.view = container
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
-
-        splitView.isVertical = false
-        splitView.dividerStyle = .thin
-
-        let editorItem = NSSplitViewItem(viewController: editorTextViewController)
-        editorItem.holdingPriority = NSLayoutConstraint.Priority(200)
-
-        let statusBarController = NSHostingController(rootView: StatusBarView(state: document.state))
-        statusBarController.sizingOptions = []
-        let statusBarItem = NSSplitViewItem(viewController: statusBarController)
-        statusBarItem.minimumThickness = 24
-        statusBarItem.maximumThickness = 24
-        statusBarItem.holdingPriority = .required
-
-        addSplitViewItem(editorItem)
-        addSplitViewItem(statusBarItem)
 
         if #available(macOS 26.0, *) {
             // Top header (tab bar + tools bar) is hosted natively via NSSplitViewItemAccessoryViewController
@@ -58,6 +85,7 @@ final class TextEditorViewController: NSSplitViewController {
             let headerView = makeHeaderBarView()
             let headerController = NSHostingController(rootView: headerView)
             headerController.sizingOptions = []
+            headerController.safeAreaRegions = []
             editorTextViewController.addChild(headerController)
 
             let blurBar = NSVisualEffectView()
@@ -247,16 +275,6 @@ final class TextEditorViewController: NSSplitViewController {
         } catch {
             NSApp.presentError(error)
         }
-    }
-
-    // Keep the toolbar and status bar separators non-draggable 1pt hairlines.
-    override func splitView(
-        _ splitView: NSSplitView,
-        effectiveRect proposedEffectiveRect: NSRect,
-        forDrawnRect drawnRect: NSRect,
-        ofDividerAt dividerIndex: Int
-    ) -> NSRect {
-        .zero
     }
 
     // MARK: - Public Forwarding API
