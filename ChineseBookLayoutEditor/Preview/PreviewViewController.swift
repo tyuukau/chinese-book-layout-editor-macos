@@ -48,7 +48,55 @@ final class PreviewViewController: NSViewController {
         canvasController.view.frame = container.bounds
         container.addSubview(canvasController.view)
 
-        // 2. Floating frosted toolbar overlay pinned to safeAreaLayoutGuide.topAnchor
+        // 2. Floating frosted toolbar overlay (macOS 15 fallback; macOS 26+ uses NSSplitViewItemAccessoryViewController)
+        if #unavailable(macOS 26.0) {
+            let toolbarController = NSHostingController(
+                rootView: PreviewToolbarView(
+                    state: document.state,
+                    onRefresh: { [weak self] in
+                        self?.refreshPreview(debounceMs: 0)
+                    }
+                )
+            )
+            toolbarController.sizingOptions = []
+            addChild(toolbarController)
+
+            let blurBar = NSVisualEffectView()
+            blurBar.material = .titlebar
+            blurBar.blendingMode = .withinWindow
+            blurBar.state = .followsWindowActiveState
+            blurBar.translatesAutoresizingMaskIntoConstraints = false
+
+            let barView = toolbarController.view
+            barView.translatesAutoresizingMaskIntoConstraints = false
+            blurBar.addSubview(barView)
+            NSLayoutConstraint.activate([
+                barView.bottomAnchor.constraint(equalTo: blurBar.bottomAnchor),
+                barView.leadingAnchor.constraint(equalTo: blurBar.leadingAnchor),
+                barView.trailingAnchor.constraint(equalTo: blurBar.trailingAnchor),
+                barView.heightAnchor.constraint(equalToConstant: PreviewToolbarView.height)
+            ])
+
+            container.addSubview(blurBar, positioned: .above, relativeTo: canvasController.view)
+            NSLayoutConstraint.activate([
+                blurBar.topAnchor.constraint(equalTo: container.topAnchor),
+                blurBar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                blurBar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+                blurBar.bottomAnchor.constraint(equalTo: container.safeAreaLayoutGuide.topAnchor, constant: PreviewToolbarView.height)
+            ])
+        }
+
+        self.view = container
+    }
+
+    @available(macOS 26.0, *)
+    func makeTopAccessoryViewController() -> NSSplitViewItemAccessoryViewController {
+        let accessory = NSSplitViewItemAccessoryViewController()
+        accessory.automaticallyAppliesContentInsets = false
+        if #available(macOS 26.1, *) {
+            accessory.preferredScrollEdgeEffectStyle = .hard
+        }
+
         let toolbarController = NSHostingController(
             rootView: PreviewToolbarView(
                 state: document.state,
@@ -58,33 +106,22 @@ final class PreviewViewController: NSViewController {
             )
         )
         toolbarController.sizingOptions = []
-        addChild(toolbarController)
+        toolbarController.safeAreaRegions = []
+        accessory.addChild(toolbarController)
 
-        let blurBar = NSVisualEffectView()
-        blurBar.material = .headerView
-        blurBar.blendingMode = .withinWindow
-        blurBar.state = .followsWindowActiveState
-        blurBar.translatesAutoresizingMaskIntoConstraints = false
-
+        let container = NSView()
         let barView = toolbarController.view
         barView.translatesAutoresizingMaskIntoConstraints = false
-        blurBar.addSubview(barView)
+        container.addSubview(barView)
         NSLayoutConstraint.activate([
-            barView.bottomAnchor.constraint(equalTo: blurBar.bottomAnchor),
-            barView.leadingAnchor.constraint(equalTo: blurBar.leadingAnchor),
-            barView.trailingAnchor.constraint(equalTo: blurBar.trailingAnchor),
-            barView.heightAnchor.constraint(equalToConstant: 32)
+            barView.topAnchor.constraint(equalTo: container.topAnchor),
+            barView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            barView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            barView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            container.heightAnchor.constraint(equalToConstant: PreviewToolbarView.height)
         ])
-
-        container.addSubview(blurBar, positioned: .above, relativeTo: canvasController.view)
-        NSLayoutConstraint.activate([
-            blurBar.topAnchor.constraint(equalTo: container.topAnchor),
-            blurBar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            blurBar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            blurBar.bottomAnchor.constraint(equalTo: container.safeAreaLayoutGuide.topAnchor, constant: 32)
-        ])
-
-        self.view = container
+        accessory.view = container
+        return accessory
     }
 
     override func viewDidLoad() {

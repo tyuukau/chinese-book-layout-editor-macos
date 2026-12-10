@@ -26,7 +26,9 @@ final class TextEditorViewController: NSSplitViewController {
     }
 
     private var currentHeaderHeight: CGFloat {
-        document.state.openBuffers.isEmpty ? 32 : (EditorTabBarView.height + 32)
+        document.state.openBuffers.isEmpty
+            ? EditorToolsBarView.height
+            : (EditorTabBarView.height + EditorToolsBarView.height)
     }
 
     override func viewDidLoad() {
@@ -48,6 +50,85 @@ final class TextEditorViewController: NSSplitViewController {
         addSplitViewItem(editorItem)
         addSplitViewItem(statusBarItem)
 
+        if #available(macOS 26.0, *) {
+            // Top header (tab bar + tools bar) is hosted natively via NSSplitViewItemAccessoryViewController
+            // attached in MainSplitViewController; safeAreaInsets.top already accounts for its height.
+            editorTextViewController.topBarHeight = 0
+        } else {
+            let headerView = makeHeaderBarView()
+            let headerController = NSHostingController(rootView: headerView)
+            headerController.sizingOptions = []
+            editorTextViewController.addChild(headerController)
+
+            let blurBar = NSVisualEffectView()
+            blurBar.material = .titlebar
+            blurBar.blendingMode = .withinWindow
+            blurBar.state = .followsWindowActiveState
+            blurBar.translatesAutoresizingMaskIntoConstraints = false
+
+            let initialHeight = currentHeaderHeight
+            editorTextViewController.topBarHeight = initialHeight
+
+            let barView = headerController.view
+            barView.translatesAutoresizingMaskIntoConstraints = false
+            blurBar.addSubview(barView)
+            let heightConstraint = barView.heightAnchor.constraint(equalToConstant: initialHeight)
+            self.headerHeightConstraint = heightConstraint
+            NSLayoutConstraint.activate([
+                barView.bottomAnchor.constraint(equalTo: blurBar.bottomAnchor),
+                barView.leadingAnchor.constraint(equalTo: blurBar.leadingAnchor),
+                barView.trailingAnchor.constraint(equalTo: blurBar.trailingAnchor),
+                heightConstraint
+            ])
+
+            editorTextViewController.view.addSubview(blurBar, positioned: .above, relativeTo: editorTextViewController.scrollView)
+            let bottomConstraint = blurBar.bottomAnchor.constraint(
+                equalTo: editorTextViewController.view.safeAreaLayoutGuide.topAnchor,
+                constant: initialHeight
+            )
+            self.headerBottomConstraint = bottomConstraint
+            NSLayoutConstraint.activate([
+                blurBar.topAnchor.constraint(equalTo: editorTextViewController.view.topAnchor),
+                blurBar.leadingAnchor.constraint(equalTo: editorTextViewController.view.leadingAnchor),
+                blurBar.trailingAnchor.constraint(equalTo: editorTextViewController.view.trailingAnchor),
+                bottomConstraint
+            ])
+        }
+
+        observeTabBarVisibility()
+    }
+
+    @available(macOS 26.0, *)
+    func makeTopAccessoryViewController() -> NSSplitViewItemAccessoryViewController {
+        let accessory = NSSplitViewItemAccessoryViewController()
+        accessory.automaticallyAppliesContentInsets = false
+        if #available(macOS 26.1, *) {
+            accessory.preferredScrollEdgeEffectStyle = .hard
+        }
+
+        let headerController = NSHostingController(rootView: makeHeaderBarView())
+        headerController.sizingOptions = []
+        headerController.safeAreaRegions = []
+        accessory.addChild(headerController)
+
+        let container = NSView()
+        let barView = headerController.view
+        barView.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(barView)
+        let heightConstraint = container.heightAnchor.constraint(equalToConstant: currentHeaderHeight)
+        self.headerHeightConstraint = heightConstraint
+        NSLayoutConstraint.activate([
+            barView.topAnchor.constraint(equalTo: container.topAnchor),
+            barView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            barView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            barView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            heightConstraint
+        ])
+        accessory.view = container
+        return accessory
+    }
+
+    private func makeHeaderBarView() -> EditorHeaderBarView {
         let tabActions = EditorTabBarActions(
             onActivate: { [weak self] id in
                 guard let self else { return }
@@ -79,10 +160,13 @@ final class TextEditorViewController: NSSplitViewController {
             },
             onRevealInFinder: { url in
                 NSWorkspace.shared.activateFileViewerSelecting([url])
+            },
+            onReorder: { [weak self] sourceID, targetID in
+                self?.document.state.moveBuffer(id: sourceID, toID: targetID)
             }
         )
 
-        let headerView = EditorHeaderBarView(
+        return EditorHeaderBarView(
             state: document.state,
             tabActions: tabActions,
             onInsertSnippet: { [weak self] snippet, offset in
@@ -102,46 +186,6 @@ final class TextEditorViewController: NSSplitViewController {
                 self?.editorTextViewController.applyFontSetupSelection(font)
             }
         )
-
-        let headerController = NSHostingController(rootView: headerView)
-        headerController.sizingOptions = []
-        editorTextViewController.addChild(headerController)
-
-        let blurBar = NSVisualEffectView()
-        blurBar.material = .headerView
-        blurBar.blendingMode = .withinWindow
-        blurBar.state = .followsWindowActiveState
-        blurBar.translatesAutoresizingMaskIntoConstraints = false
-
-        let initialHeight = currentHeaderHeight
-        editorTextViewController.topBarHeight = initialHeight
-
-        let barView = headerController.view
-        barView.translatesAutoresizingMaskIntoConstraints = false
-        blurBar.addSubview(barView)
-        let heightConstraint = barView.heightAnchor.constraint(equalToConstant: initialHeight)
-        self.headerHeightConstraint = heightConstraint
-        NSLayoutConstraint.activate([
-            barView.bottomAnchor.constraint(equalTo: blurBar.bottomAnchor),
-            barView.leadingAnchor.constraint(equalTo: blurBar.leadingAnchor),
-            barView.trailingAnchor.constraint(equalTo: blurBar.trailingAnchor),
-            heightConstraint
-        ])
-
-        editorTextViewController.view.addSubview(blurBar, positioned: .above, relativeTo: editorTextViewController.scrollView)
-        let bottomConstraint = blurBar.bottomAnchor.constraint(
-            equalTo: editorTextViewController.view.safeAreaLayoutGuide.topAnchor,
-            constant: initialHeight
-        )
-        self.headerBottomConstraint = bottomConstraint
-        NSLayoutConstraint.activate([
-            blurBar.topAnchor.constraint(equalTo: editorTextViewController.view.topAnchor),
-            blurBar.leadingAnchor.constraint(equalTo: editorTextViewController.view.leadingAnchor),
-            blurBar.trailingAnchor.constraint(equalTo: editorTextViewController.view.trailingAnchor),
-            bottomConstraint
-        ])
-
-        observeTabBarVisibility()
     }
 
     private func observeTabBarVisibility() {
@@ -152,8 +196,10 @@ final class TextEditorViewController: NSSplitViewController {
                 guard let self else { return }
                 let nextHeight = self.currentHeaderHeight
                 self.headerHeightConstraint?.constant = nextHeight
-                self.headerBottomConstraint?.constant = nextHeight
-                self.editorTextViewController.topBarHeight = nextHeight
+                if #unavailable(macOS 26.0) {
+                    self.headerBottomConstraint?.constant = nextHeight
+                    self.editorTextViewController.topBarHeight = nextHeight
+                }
                 self.observeTabBarVisibility()
             }
         }
@@ -275,6 +321,8 @@ private struct EditorHeaderBarView: View {
         VStack(spacing: 0) {
             if !state.openBuffers.isEmpty {
                 EditorTabBarView(state: state, actions: tabActions)
+            } else if #unavailable(macOS 26.0) {
+                Divider()
             }
             EditorToolsBarView(
                 onInsertSnippet: onInsertSnippet,

@@ -152,6 +152,58 @@ enum ProjectFileService {
     }
 
     @discardableResult
+    static func createUntitledFile(
+        in directoryURL: URL,
+        projectRoot: URL,
+        initialContent: String = ""
+    ) throws -> URL {
+        let canonicalDir = canonicalURL(directoryURL)
+        guard isInsideProject(canonicalDir, projectRoot: projectRoot) else {
+            throw ProjectFileError.outsideProjectRoot
+        }
+
+        var index = 1
+        while true {
+            let name = index == 1 ? "untitled.ctex" : "untitled \(index).ctex"
+            let candidate = canonicalDir.appendingPathComponent(name, isDirectory: false)
+            if !FileManager.default.fileExists(atPath: candidate.path) {
+                return try createFile(
+                    named: name,
+                    in: canonicalDir,
+                    projectRoot: projectRoot,
+                    initialContent: initialContent
+                )
+            }
+            index += 1
+        }
+    }
+
+    @discardableResult
+    static func createUntitledFolder(
+        in directoryURL: URL,
+        projectRoot: URL
+    ) throws -> URL {
+        let canonicalDir = canonicalURL(directoryURL)
+        guard isInsideProject(canonicalDir, projectRoot: projectRoot) else {
+            throw ProjectFileError.outsideProjectRoot
+        }
+
+        var index = 1
+        while true {
+            let name = index == 1 ? "untitled" : "untitled \(index)"
+            let candidate = canonicalDir.appendingPathComponent(name, isDirectory: true)
+            if !FileManager.default.fileExists(atPath: candidate.path) {
+                return try createFolder(
+                    named: name,
+                    in: canonicalDir,
+                    projectRoot: projectRoot
+                )
+            }
+            index += 1
+        }
+    }
+
+    @discardableResult
     static func rename(
         itemAt url: URL,
         to rawName: String,

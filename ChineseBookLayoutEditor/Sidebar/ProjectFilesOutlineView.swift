@@ -238,8 +238,8 @@ struct ProjectFilesOutlineView: NSViewRepresentable {
             } ?? false
 
             if node.isDirectory {
-                menu.addItem(makeMenuItem("New File…", action: #selector(contextNewFile(_:))))
-                menu.addItem(makeMenuItem("New Folder…", action: #selector(contextNewFolder(_:))))
+                menu.addItem(makeMenuItem("New File", action: #selector(contextNewFile(_:))))
+                menu.addItem(makeMenuItem("New Folder", action: #selector(contextNewFolder(_:))))
                 menu.addItem(.separator())
             }
 
@@ -253,8 +253,8 @@ struct ProjectFilesOutlineView: NSViewRepresentable {
 
         private func populateRootMenu(_ menu: NSMenu) {
             guard projectRootURL != nil else { return }
-            menu.addItem(makeMenuItem("New File…", action: #selector(contextNewFile(_:))))
-            menu.addItem(makeMenuItem("New Folder…", action: #selector(contextNewFolder(_:))))
+            menu.addItem(makeMenuItem("New File", action: #selector(contextNewFile(_:))))
+            menu.addItem(makeMenuItem("New Folder", action: #selector(contextNewFolder(_:))))
             menu.addItem(.separator())
             menu.addItem(makeMenuItem("Reveal in Finder", action: #selector(contextRevealInFinder(_:))))
         }

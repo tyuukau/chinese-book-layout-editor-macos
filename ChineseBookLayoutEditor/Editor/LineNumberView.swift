@@ -51,6 +51,7 @@ final class LineNumberView: NSRulerView {
     private var cachedDrawingInfo: DrawingInfo?
     private var gutterTrackingArea: NSTrackingArea?
     private var isHoveringGutter = false
+    private var visibleChevronHitTargets: [(lineNumber: Int, rect: NSRect)] = []
 
     var theme: Theme? {
         didSet { needsDisplay = true }
@@ -218,6 +219,7 @@ final class LineNumberView: NSRulerView {
         var lineNumber = lineNumberAt(index: visibleCharRange.location, in: nsText)
         var charIndex = nsText.lineRange(for: NSRange(location: visibleCharRange.location, length: 0)).location
         let maxVisibleChar = NSMaxRange(visibleCharRange)
+        visibleChevronHitTargets.removeAll(keepingCapacity: true)
 
         while charIndex <= maxVisibleChar && charIndex < nsText.length {
             let lineRange = nsText.lineRange(for: NSRange(location: charIndex, length: 0))
@@ -227,30 +229,39 @@ final class LineNumberView: NSRulerView {
                 continue
             }
             let glyphRange = layoutManager.glyphRange(forCharacterRange: lineRange, actualCharacterRange: nil)
-            if glyphRange.location != NSNotFound {
+            if glyphRange.location != NSNotFound && glyphRange.location < layoutManager.numberOfGlyphs {
                 let lineRect = layoutManager.lineFragmentRect(forGlyphAt: glyphRange.location, effectiveRange: nil, withoutAdditionalLayout: true)
-                let baselineY = relativeOriginY + lineRect.minY + uniformBaseline
-                let isActive = lineRange.location == activeLineRange.location
-                drawLineNumber(
-                    lineNumber,
-                    baselineY: baselineY,
-                    isActive: isActive,
-                    info: info,
-                    normalColor: normalColor,
-                    activeColor: activeColor,
-                    in: context
-                )
-
-                if foldingState?.foldableRegion(atLine: lineNumber) != nil {
-                    let isFolded = foldingState?.isFolded(atLine: lineNumber) == true
-                    let chevronCenterY = relativeOriginY + lineRect.midY
-                    drawFoldChevron(
-                        isFolded: isFolded,
-                        centerY: chevronCenterY,
-                        baseColor: baseColor,
+                if !lineRect.isEmpty {
+                    let baselineY = relativeOriginY + lineRect.minY + uniformBaseline
+                    let isActive = lineRange.location == activeLineRange.location
+                    drawLineNumber(
+                        lineNumber,
+                        baselineY: baselineY,
+                        isActive: isActive,
+                        info: info,
+                        normalColor: normalColor,
                         activeColor: activeColor,
                         in: context
                     )
+
+                    if foldingState?.foldableRegion(atLine: lineNumber) != nil {
+                        let isFolded = foldingState?.isFolded(atLine: lineNumber) == true
+                        let chevronCenterY = relativeOriginY + lineRect.midY
+                        drawFoldChevron(
+                            isFolded: isFolded,
+                            centerY: chevronCenterY,
+                            baseColor: baseColor,
+                            activeColor: activeColor,
+                            in: context
+                        )
+                        let hitRect = NSRect(
+                            x: bounds.maxX - foldGutterWidth - 2,
+                            y: relativeOriginY + lineRect.minY,
+                            width: foldGutterWidth + 2,
+                            height: lineRect.height
+                        )
+                        visibleChevronHitTargets.append((lineNumber: lineNumber, rect: hitRect))
+                    }
                 }
             }
             charIndex = NSMaxRange(lineRange)
@@ -279,7 +290,13 @@ final class LineNumberView: NSRulerView {
         guard let textView = observedTextView else { return }
         let point = convert(event.locationInWindow, from: nil)
 
-        // Click inside the reserved fold-chevron lane toggles folding on foldable lines.
+        // Direct hit-test against drawn chevron rects (immune to wrapped lines and folded .null glyphs).
+        if let hit = visibleChevronHitTargets.first(where: { $0.rect.contains(point) }) {
+            onToggleFold?(hit.lineNumber)
+            return
+        }
+
+        // Fallback if clicked in the chevron lane before a draw pass refreshed hit targets.
         if point.x >= bounds.maxX - foldGutterWidth,
            let lineRange = lineRange(atRulerY: point.y) {
             let lineNumber = lineNumberAt(index: lineRange.location, in: textView.string as NSString)

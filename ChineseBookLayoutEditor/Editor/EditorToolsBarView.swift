@@ -73,6 +73,8 @@ private struct PopoverAnchorCapture: NSViewRepresentable {
 }
 
 struct EditorToolsBarView: View {
+    static let height: CGFloat = 28
+
     let onInsertSnippet: (String, Int) -> Void
     let onWrapSelection: (String, String) -> Void
     let onToggleComment: () -> Void
@@ -93,11 +95,17 @@ struct EditorToolsBarView: View {
                 toolbarContent
             }
         }
-        .frame(height: 32)
+        .frame(height: Self.height)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.clear)
+        .background {
+            if #unavailable(macOS 26.0) {
+                ToolbarBlurBackground()
+            }
+        }
         .overlay(alignment: .bottom) {
-            Divider()
+            if #unavailable(macOS 26.0) {
+                Divider()
+            }
         }
     }
 

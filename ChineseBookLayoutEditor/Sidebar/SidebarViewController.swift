@@ -20,10 +20,10 @@ final class SidebarViewController: NSViewController {
     override func loadView() {
         let actions = ProjectFileActions(
             onNewFile: { [weak self] dir in
-                self?.promptNewFile(in: dir)
+                self?.createUntitledFile(in: dir)
             },
             onNewFolder: { [weak self] dir in
-                self?.promptNewFolder(in: dir)
+                self?.createUntitledFolder(in: dir)
             },
             onRename: { [weak self] url in
                 self?.promptRename(itemAt: url)
@@ -97,56 +97,30 @@ final class SidebarViewController: NSViewController {
 
     // MARK: - Project File CRUD
 
-    private func promptNewFile(in directoryURL: URL) {
+    private func createUntitledFile(in directoryURL: URL) {
         guard let projectRoot = document.state.projectRootURL else { return }
-        let relDir = ProjectFileService.relativePath(of: directoryURL, from: projectRoot)
-        let locationLabel = relDir.isEmpty ? projectRoot.lastPathComponent : relDir
-
-        presentNamePrompt(
-            title: "New File",
-            message: "Create a new file in “\(locationLabel)” (.ctex, .md, .txt, or .json).",
-            defaultValue: "untitled.ctex",
-            confirmTitle: "Create",
-            selectStem: true
-        ) { [weak self] name in
-            guard let self else { return }
-            do {
-                let createdURL = try ProjectFileService.createFile(
-                    named: name,
-                    in: directoryURL,
-                    projectRoot: projectRoot
-                )
-                self.document.state.reloadProjectFiles()
-                try self.document.switchToProjectFile(at: createdURL)
-            } catch {
-                NSApp.presentError(error)
-            }
+        do {
+            let createdURL = try ProjectFileService.createUntitledFile(
+                in: directoryURL,
+                projectRoot: projectRoot
+            )
+            document.state.reloadProjectFiles()
+            try document.switchToProjectFile(at: createdURL)
+        } catch {
+            NSApp.presentError(error)
         }
     }
 
-    private func promptNewFolder(in directoryURL: URL) {
+    private func createUntitledFolder(in directoryURL: URL) {
         guard let projectRoot = document.state.projectRootURL else { return }
-        let relDir = ProjectFileService.relativePath(of: directoryURL, from: projectRoot)
-        let locationLabel = relDir.isEmpty ? projectRoot.lastPathComponent : relDir
-
-        presentNamePrompt(
-            title: "New Folder",
-            message: "Create a new folder in “\(locationLabel)”.",
-            defaultValue: "untitled",
-            confirmTitle: "Create",
-            selectStem: false
-        ) { [weak self] name in
-            guard let self else { return }
-            do {
-                _ = try ProjectFileService.createFolder(
-                    named: name,
-                    in: directoryURL,
-                    projectRoot: projectRoot
-                )
-                self.document.state.reloadProjectFiles()
-            } catch {
-                NSApp.presentError(error)
-            }
+        do {
+            _ = try ProjectFileService.createUntitledFolder(
+                in: directoryURL,
+                projectRoot: projectRoot
+            )
+            document.state.reloadProjectFiles()
+        } catch {
+            NSApp.presentError(error)
         }
     }
 
@@ -287,7 +261,7 @@ final class SidebarViewController: NSViewController {
         alert.accessoryView = textField
         alert.window.initialFirstResponder = textField
 
-        let focusSelection: () -> Void = {
+        let focusSelection: @MainActor @Sendable () -> Void = {
             textField.selectText(nil)
             if selectStem,
                let dotIndex = defaultValue.lastIndex(of: "."),

@@ -101,6 +101,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         toggleSidebarItem.keyEquivalentModifierMask = [.command, .option]
         let togglePreviewItem = viewMenu.addItem(withTitle: "Hide Preview", action: #selector(DocumentWindowController.togglePreview(_:)), keyEquivalent: "p")
         togglePreviewItem.keyEquivalentModifierMask = [.command, .option]
+        let toggleToolbarItem = viewMenu.addItem(withTitle: "Hide Toolbar", action: #selector(DocumentWindowController.toggleToolbar(_:)), keyEquivalent: "t")
+        toggleToolbarItem.keyEquivalentModifierMask = [.command, .option]
         viewMenu.addItem(.separator())
         let goToPreviewItem = viewMenu.addItem(withTitle: "Go to Preview", action: #selector(DocumentWindowController.goToPreview(_:)), keyEquivalent: "p")
         goToPreviewItem.keyEquivalentModifierMask = [.command, .shift]
@@ -134,6 +136,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         prevTabItem.keyEquivalentModifierMask = [.command, .shift]
         let nextTabItem = windowMenu.addItem(withTitle: "Show Next Tab", action: #selector(DocumentWindowController.selectNextTab(_:)), keyEquivalent: "]")
         nextTabItem.keyEquivalentModifierMask = [.command, .shift]
+        let selectTabMenuItem = NSMenuItem(title: "Select Tab", action: nil, keyEquivalent: "")
+        let selectTabMenu = NSMenu(title: "Select Tab")
+        for idx in 1...8 {
+            let item = selectTabMenu.addItem(
+                withTitle: "Tab \(idx)",
+                action: #selector(DocumentWindowController.selectTabByIndex(_:)),
+                keyEquivalent: "\(idx)"
+            )
+            item.keyEquivalentModifierMask = [.command]
+            item.tag = idx
+        }
+        let lastTabItem = selectTabMenu.addItem(
+            withTitle: "Last Tab",
+            action: #selector(DocumentWindowController.selectTabByIndex(_:)),
+            keyEquivalent: "9"
+        )
+        lastTabItem.keyEquivalentModifierMask = [.command]
+        lastTabItem.tag = 9
+        selectTabMenuItem.submenu = selectTabMenu
+        windowMenu.addItem(selectTabMenuItem)
         windowMenuItem.submenu = windowMenu
         mainMenu.addItem(windowMenuItem)
         NSApp.windowsMenu = windowMenu

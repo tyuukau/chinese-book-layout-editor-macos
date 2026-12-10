@@ -1273,4 +1273,28 @@ final class CtexDocumentTests: XCTestCase {
         XCTAssertNil(document.state.currentCJKVCount)
         XCTAssertEqual(document.state.projectCJKVCount, 4)
     }
+
+    func testToggleToolbarActionAndMenuValidation() {
+        let document = CtexDocument()
+        let windowController = DocumentWindowController(document: document)
+        let toolbarItem = NSMenuItem(
+            title: "Hide Toolbar",
+            action: #selector(DocumentWindowController.toggleToolbar(_:)),
+            keyEquivalent: "t"
+        )
+
+        XCTAssertTrue(windowController.validateMenuItem(toolbarItem))
+        XCTAssertEqual(toolbarItem.title, "Hide Toolbar")
+        XCTAssertEqual(windowController.window?.toolbar?.isVisible, true)
+
+        windowController.toggleToolbar(nil)
+        XCTAssertEqual(windowController.window?.toolbar?.isVisible, false)
+        XCTAssertTrue(windowController.validateMenuItem(toolbarItem))
+        XCTAssertEqual(toolbarItem.title, "Show Toolbar")
+
+        windowController.toggleToolbar(nil)
+        XCTAssertEqual(windowController.window?.toolbar?.isVisible, true)
+        XCTAssertTrue(windowController.validateMenuItem(toolbarItem))
+        XCTAssertEqual(toolbarItem.title, "Hide Toolbar")
+    }
 }

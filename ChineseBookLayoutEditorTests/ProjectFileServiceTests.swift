@@ -214,4 +214,31 @@ final class ProjectFileServiceTests: XCTestCase {
         XCTAssertEqual(ProjectFileService.canonicalURL(try XCTUnwrap(document.fileURL)), mainURL)
         XCTAssertEqual(document.state.text, "\\title{主書}")
     }
+
+    func testCreateUntitledFileAndFolderDeduplicatesNames() throws {
+        let root = try makeTempProject()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let file1 = try ProjectFileService.createUntitledFile(in: root, projectRoot: root)
+        let file2 = try ProjectFileService.createUntitledFile(in: root, projectRoot: root)
+        let file3 = try ProjectFileService.createUntitledFile(in: root, projectRoot: root)
+
+        XCTAssertEqual(file1.lastPathComponent, "untitled.ctex")
+        XCTAssertEqual(file2.lastPathComponent, "untitled 2.ctex")
+        XCTAssertEqual(file3.lastPathComponent, "untitled 3.ctex")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file1.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file2.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file3.path))
+
+        let folder1 = try ProjectFileService.createUntitledFolder(in: root, projectRoot: root)
+        let folder2 = try ProjectFileService.createUntitledFolder(in: root, projectRoot: root)
+        let folder3 = try ProjectFileService.createUntitledFolder(in: root, projectRoot: root)
+
+        XCTAssertEqual(folder1.lastPathComponent, "untitled")
+        XCTAssertEqual(folder2.lastPathComponent, "untitled 2")
+        XCTAssertEqual(folder3.lastPathComponent, "untitled 3")
+        XCTAssertTrue((try? folder1.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true)
+        XCTAssertTrue((try? folder2.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true)
+        XCTAssertTrue((try? folder3.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true)
+    }
 }

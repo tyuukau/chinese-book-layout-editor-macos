@@ -202,7 +202,8 @@ actor NativeRenderWorkerClient {
         buffer.reserveCapacity(count)
         while buffer.count < count {
             guard let chunk = try handle.read(upToCount: count - buffer.count), !chunk.isEmpty else {
-                let stderrMsg = (try? stderrHandle?.availableData).flatMap { String(data: $0, encoding: .utf8) }?
+                let stderrData = (try? stderrHandle?.readToEnd()) ?? nil
+                let stderrMsg = stderrData.flatMap { String(data: $0, encoding: .utf8) }?
                     .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 throw NativeRenderWorkerError.workerExitedUnexpectedly(stderrMsg)
             }

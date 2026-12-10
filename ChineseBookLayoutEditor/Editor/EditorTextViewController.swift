@@ -23,7 +23,7 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
     let foldingState = CodeFoldingState()
     private var foldedLinesByBufferID: [UUID: Set<Int>] = [:]
 
-    var topBarHeight: CGFloat = 32 {
+    var topBarHeight: CGFloat = EditorToolsBarView.height {
         didSet {
             guard isViewLoaded, abs(oldValue - topBarHeight) > 0.5 else { return }
             updateScrollViewTopInset()
@@ -567,10 +567,21 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
     }
 
     private func applyFoldingInvalidation(_ range: NSRange?) {
-        guard let range else { return }
-        (textView.layoutManager as? LayoutManager)?.invalidateFolding(for: range)
+        guard let range,
+              let layoutManager = textView.layoutManager as? LayoutManager,
+              let textContainer = textView.textContainer else { return }
+        layoutManager.invalidateFolding(for: range)
+        layoutManager.ensureLayout(for: textContainer)
+        textView.sizeToFit()
+        if let clipView = scrollView?.contentView {
+            let constrained = clipView.constrainBoundsRect(clipView.bounds)
+            if constrained.origin != clipView.bounds.origin {
+                clipView.scroll(to: constrained.origin)
+            }
+            scrollView?.reflectScrolledClipView(clipView)
+        }
+        textView.needsDisplay = true
         lineNumberView?.needsDisplay = true
-        textView.setNeedsDisplay(textView.visibleRect, avoidAdditionalLayout: true)
     }
 
     func toggleFold(atLine line: Int) {

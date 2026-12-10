@@ -166,7 +166,7 @@ struct PreviewWebView: NSViewRepresentable {
         private var lastSourceKey: String = ""
         private var lastPageBaseSVGs: [String] = []
         private var lastZoom: Double = 1.0
-        private var lastTopInset: Double = 32.0
+        private var lastTopInset: Double = 28.0
         private var lastHighlightFillCSS: String = ""
         private var lastHighlightOutlineCSS: String = ""
         private var savedScrollRatio: Double = 0.0
@@ -695,7 +695,7 @@ struct PreviewWebView: NSViewRepresentable {
               });
             };
             window.__applyTopInset = function(px) {
-              const inset = Math.max(0, Number(px) || 32);
+              const inset = Math.max(0, Number(px) || 28);
               document.documentElement.style.setProperty('--preview-top-inset', inset + 'px');
             };
             window.__applyHighlightColors = function(fill, outline) {

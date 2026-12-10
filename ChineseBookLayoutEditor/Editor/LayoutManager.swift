@@ -170,10 +170,21 @@ final class LayoutManager: NSLayoutManager, ValidationIgnorable, NSLayoutManager
         font aFont: NSFont,
         forGlyphRange glyphRange: NSRange
     ) -> Int {
-        guard let foldingState, foldingState.hasFoldedRegions, glyphRange.length > 0 else {
+        guard let foldingState,
+              let firstFold = foldingState.effectiveFoldedRanges.first,
+              let lastFold = foldingState.effectiveFoldedRanges.last,
+              glyphRange.length > 0 else {
             return 0
         }
 
+        // Fast O(1) skip when this glyph chunk does not overlap any folded range.
+        let chunkFirstChar = charIndexes[0]
+        let chunkLastChar = charIndexes[glyphRange.length - 1]
+        if chunkLastChar < firstFold.range.location || chunkFirstChar >= NSMaxRange(lastFold.range) {
+            return 0
+        }
+
+        let nsString = textStorage?.string as NSString?
         var modifiedProps: [NSLayoutManager.GlyphProperty]?
         for i in 0..<glyphRange.length {
             let charIndex = charIndexes[i]
@@ -183,6 +194,18 @@ final class LayoutManager: NSLayoutManager, ValidationIgnorable, NSLayoutManager
                 }
                 if charIndex == fold.range.location {
                     modifiedProps?[i] = .controlCharacter
+                } else if let nsString, charIndex < nsString.length {
+                    let ch = nsString.character(at: charIndex)
+                    // Keep interior newlines as line breaks for large folds (and block/heading folds)
+                    // so NSATSTypesetter never overflows its 8192-glyph run buffer; `shouldSetLineFragmentRect`
+                    // collapses those hidden line fragments to 0 height.
+                    let isNewline = (ch == 0x0A || ch == 0x0D)
+                    let isLastCharOfFold = (charIndex == NSMaxRange(fold.range) - 1)
+                    if isNewline && (!isLastCharOfFold || fold.range.length > 2048) {
+                        // Preserve original line-break control property
+                    } else {
+                        modifiedProps?[i] = .null
+                    }
                 } else {
                     modifiedProps?[i] = .null
                 }
@@ -235,6 +258,19 @@ final class LayoutManager: NSLayoutManager, ValidationIgnorable, NSLayoutManager
         in textContainer: NSTextContainer,
         forGlyphRange glyphRange: NSRange
     ) -> Bool {
+        // Collapse phantom line fragments that TextKit 1 splits across >8192 consecutive `.null` glyphs.
+        if let foldingState, foldingState.hasFoldedRegions, glyphRange.length > 0 {
+            let charRange = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+            if charRange.length > 0,
+               let fold = foldingState.foldedRange(containing: charRange.location),
+               charRange.location > fold.range.location,
+               NSMaxRange(charRange) <= NSMaxRange(fold.range) {
+                lineFragmentRect.pointee.size.height = 0
+                lineFragmentUsedRect.pointee.size.height = 0
+                baselineOffset.pointee = 0
+                return true
+            }
+        }
         lineFragmentRect.pointee.size.height = lineHeight
         lineFragmentUsedRect.pointee.size.height = lineHeight
         baselineOffset.pointee = self.baselineOffset

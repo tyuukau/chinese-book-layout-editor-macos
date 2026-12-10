@@ -74,6 +74,14 @@ final class MainSplitViewController: NSSplitViewController {
         addSplitViewItem(textItem)
         addSplitViewItem(previewItem)
 
+        if #available(macOS 26.0, *) {
+            textItem.titlebarSeparatorStyle = .none
+            textItem.addTopAlignedAccessoryViewController(textEditorViewController.makeTopAccessoryViewController())
+
+            previewItem.titlebarSeparatorStyle = .none
+            previewItem.addTopAlignedAccessoryViewController(previewViewController.makeTopAccessoryViewController())
+        }
+
         textEditorViewController.onGoToPreview = { [weak self] range in
             self?.goToPreview(for: range)
         }

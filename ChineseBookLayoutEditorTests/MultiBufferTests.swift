@@ -210,4 +210,83 @@ final class MultiBufferTests: XCTestCase {
         doc.activatePreviousBuffer()
         XCTAssertEqual(doc.state.activeBufferID, id2)
     }
+
+    func testTabBarHeightMatchesPreviewToolbarHeight() {
+        XCTAssertEqual(EditorTabBarView.height, 28)
+        XCTAssertEqual(EditorToolsBarView.height, 28)
+        XCTAssertEqual(PreviewToolbarView.height, 28)
+    }
+
+    func testMoveBufferReordersOpenBuffersAndPreservesActiveSelection() throws {
+        let f1 = try writeFile("a.ctex", content: "1")
+        let f2 = try writeFile("b.ctex", content: "2")
+        let f3 = try writeFile("c.ctex", content: "3")
+
+        let doc = CtexDocument()
+        doc.state.setProjectRoot(tempDir)
+        try doc.switchToProjectFile(at: f1)
+        try doc.switchToProjectFile(at: f2)
+        try doc.switchToProjectFile(at: f3)
+
+        let id1 = doc.state.openBuffers[0].id
+        let id2 = doc.state.openBuffers[1].id
+        let id3 = doc.state.openBuffers[2].id
+        XCTAssertEqual(doc.state.activeBufferID, id3)
+
+        doc.state.moveBuffer(id: id3, toID: id1)
+        XCTAssertEqual(doc.state.openBuffers.map(\.id), [id3, id1, id2])
+        XCTAssertEqual(doc.state.activeBufferID, id3)
+
+        // No-op when source == target or unknown ID
+        doc.state.moveBuffer(id: id1, toID: id1)
+        doc.state.moveBuffer(id: UUID(), toID: id2)
+        XCTAssertEqual(doc.state.openBuffers.map(\.id), [id3, id1, id2])
+    }
+
+    func testActivateBufferByOneBasedIndexSupportsCmd1Through9() throws {
+        let urls = try (1...4).map { i in try writeFile("f\(i).ctex", content: "\(i)") }
+        let doc = CtexDocument()
+        doc.state.setProjectRoot(tempDir)
+        for url in urls {
+            try doc.switchToProjectFile(at: url)
+        }
+
+        let ids = doc.state.openBuffers.map(\.id)
+        doc.activateBuffer(atOneBasedIndex: 1)
+        XCTAssertEqual(doc.state.activeBufferID, ids[0])
+
+        doc.activateBuffer(atOneBasedIndex: 3)
+        XCTAssertEqual(doc.state.activeBufferID, ids[2])
+
+        // Out-of-range (e.g., Cmd+7 with 4 tabs) leaves selection unchanged
+        doc.activateBuffer(atOneBasedIndex: 7)
+        XCTAssertEqual(doc.state.activeBufferID, ids[2])
+
+        // Cmd+9 jumps to the last tab
+        doc.activateBuffer(atOneBasedIndex: 9)
+        XCTAssertEqual(doc.state.activeBufferID, ids[3])
+    }
+
+    func testPreviewToolbarAccessoryLayoutInUnifiedMode() throws {
+        let previousStyle = AppSettings.shared.windowToolbarStyle
+        defer { AppSettings.shared.windowToolbarStyle = previousStyle }
+
+        AppSettings.shared.windowToolbarStyle = .unified
+        let doc = CtexDocument()
+        let wc = DocumentWindowController(document: doc)
+        let window = try XCTUnwrap(wc.window)
+        window.layoutIfNeeded()
+
+        XCTAssertEqual(window.toolbarStyle, .unified)
+        if #available(macOS 26.0, *) {
+            let splitVC = try XCTUnwrap(window.contentViewController as? MainSplitViewController)
+            let previewAccessory = try XCTUnwrap(splitVC.previewItem.topAlignedAccessoryViewControllers.first)
+            XCTAssertEqual(previewAccessory.view.frame.height, PreviewToolbarView.height, accuracy: 0.5)
+            XCTAssertGreaterThan(previewAccessory.view.frame.width, 100)
+            let barView = try XCTUnwrap(previewAccessory.view.subviews.first)
+            XCTAssertEqual(barView.frame.height, PreviewToolbarView.height, accuracy: 0.5)
+            XCTAssertEqual(barView.frame.origin.y, 0, accuracy: 0.5)
+            XCTAssertGreaterThan(doc.state.previewTopSafeAreaInset, PreviewToolbarView.height)
+        }
+    }
 }

@@ -44,7 +44,7 @@ struct SidebarView: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10)
-            .frame(height: 32)
+            .frame(height: 28)
 
             switch selectedTab {
             case .files:
@@ -104,31 +104,25 @@ struct SidebarView: View {
     }
 
     private var filesSectionHeader: some View {
-        HStack(spacing: 4) {
+        HStack(alignment: .center, spacing: 2) {
             Text("FILES")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(.secondary)
             Spacer()
             if let targetDir = targetDirectoryForHeaderCreate {
-                Button {
+                SidebarHeaderIconButton(
+                    systemName: "doc.badge.plus",
+                    helpText: "New File"
+                ) {
                     fileActions.onNewFile(targetDir)
-                } label: {
-                    Image(systemName: "doc.badge.plus")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.borderless)
-                .help("New File")
 
-                Button {
+                SidebarHeaderIconButton(
+                    systemName: "folder.badge.plus",
+                    helpText: "New Folder"
+                ) {
                     fileActions.onNewFolder(targetDir)
-                } label: {
-                    Image(systemName: "folder.badge.plus")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.borderless)
-                .help("New Folder")
             }
         }
         .padding(.horizontal, 10)
@@ -194,5 +188,30 @@ struct SidebarView: View {
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+}
+
+private struct SidebarHeaderIconButton: View {
+    let systemName: String
+    let helpText: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .frame(width: 20, height: 18, alignment: .center)
+                .foregroundStyle(isHovered ? Color.primary : Color.primary.opacity(0.85))
+                .background(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(isHovered ? Color.primary.opacity(0.10) : .clear)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        }
+        .buttonStyle(.borderless)
+        .controlSize(.small)
+        .onHover { isHovered = $0 }
+        .help(helpText)
     }
 }

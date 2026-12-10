@@ -105,6 +105,8 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         if let window, window.toolbarStyle != targetStyle {
             window.toolbarStyle = targetStyle
             window.contentView?.needsLayout = true
+            splitViewController.previewViewController.view.needsLayout = true
+            splitViewController.textEditorViewController.editorTextViewController.view.needsLayout = true
             window.contentView?.layoutSubtreeIfNeeded()
         }
         updateWindowTitle()
@@ -118,6 +120,14 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
 
     @objc func togglePreview(_ sender: Any?) {
         splitViewController.togglePreview(sender)
+    }
+
+    @objc func toggleToolbar(_ sender: Any?) {
+        window?.toggleToolbarShown(sender)
+        window?.contentView?.needsLayout = true
+        splitViewController.previewViewController.view.needsLayout = true
+        splitViewController.textEditorViewController.editorTextViewController.view.needsLayout = true
+        window?.contentView?.layoutSubtreeIfNeeded()
     }
 
     @objc func saveDocumentAction(_ sender: Any?) {
@@ -156,6 +166,12 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
     @objc func selectNextTab(_ sender: Any?) {
         splitViewController.textEditorViewController.editorTextViewController.captureActiveBufferViewState()
         ctexDocument.activateNextBuffer()
+    }
+
+    @objc func selectTabByIndex(_ sender: Any?) {
+        guard let item = sender as? NSMenuItem, item.tag >= 1 else { return }
+        splitViewController.textEditorViewController.editorTextViewController.captureActiveBufferViewState()
+        ctexDocument.activateBuffer(atOneBasedIndex: item.tag)
     }
 
     @objc func findInDocument(_ sender: Any?) {
@@ -246,6 +262,11 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
             menuItem.title = splitViewController.isPreviewCollapsed ? "Show Preview" : "Hide Preview"
             return true
         }
+        if menuItem.action == #selector(toggleToolbar(_:)) {
+            let isVisible = window?.toolbar?.isVisible ?? true
+            menuItem.title = isVisible ? "Hide Toolbar" : "Show Toolbar"
+            return window?.toolbar != nil
+        }
         if menuItem.action == #selector(closeTabOrWindow(_:)) {
             menuItem.title = ctexDocument.state.openBuffers.count > 1 ? "Close Tab" : "Close Window"
             return true
@@ -265,6 +286,12 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         if menuItem.action == #selector(selectPreviousTab(_:))
             || menuItem.action == #selector(selectNextTab(_:)) {
             return ctexDocument.state.openBuffers.count > 1
+        }
+        if menuItem.action == #selector(selectTabByIndex(_:)) {
+            if menuItem.tag == 9 {
+                return !ctexDocument.state.openBuffers.isEmpty
+            }
+            return menuItem.tag >= 1 && menuItem.tag <= ctexDocument.state.openBuffers.count
         }
         if menuItem.action == #selector(foldCurrentBlock(_:)) {
             return splitViewController.textEditorViewController.canFoldCurrent

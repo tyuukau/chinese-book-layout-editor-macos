@@ -165,6 +165,16 @@ final class CtexDocumentState {
         return openBuffers.first(where: { $0.canonicalURL == canonical })
     }
 
+    func moveBuffer(id sourceID: UUID, toID targetID: UUID) {
+        guard sourceID != targetID,
+              let fromIndex = openBuffers.firstIndex(where: { $0.id == sourceID }),
+              let toIndex = openBuffers.firstIndex(where: { $0.id == targetID }) else {
+            return
+        }
+        let item = openBuffers.remove(at: fromIndex)
+        openBuffers.insert(item, at: toIndex)
+    }
+
     func unsavedFileOverrides() -> [URL: String] {
         var overrides: [URL: String] = [:]
         for buffer in openBuffers where buffer.isDirty {
@@ -1044,6 +1054,19 @@ final class CtexDocument: NSDocument {
         }
         let nextIdx = (idx + 1) % state.openBuffers.count
         activateBuffer(id: state.openBuffers[nextIdx].id)
+    }
+
+    @MainActor
+    func activateBuffer(atOneBasedIndex index: Int) {
+        guard !state.openBuffers.isEmpty, index >= 1 else { return }
+        let targetIdx: Int
+        if index == 9 {
+            targetIdx = state.openBuffers.count - 1
+        } else {
+            guard index <= state.openBuffers.count else { return }
+            targetIdx = index - 1
+        }
+        activateBuffer(id: state.openBuffers[targetIdx].id)
     }
 
     @MainActor

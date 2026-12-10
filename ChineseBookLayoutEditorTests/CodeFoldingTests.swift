@@ -262,4 +262,57 @@ final class CodeFoldingTests: XCTestCase {
         XCTAssertEqual(thicknessBefore, thicknessFolded, accuracy: 0.01)
         XCTAssertEqual(thicknessBefore, thicknessNoFolds, accuracy: 0.01)
     }
+
+    @MainActor
+    func testLargeCJKFoldExceeding8192GlyphsCollapsesToSingleLineHeight() throws {
+        var lines: [String] = [
+            "\\juan[short:{射學正宗};]{楊修齡先生較定武經射學正宗}",
+            "",
+            "\\section{辨惑門}",
+        ]
+        let longPara = String(repeating: "初習射之人、挟弓矢升場、𭛁矢輕鬆脆裂、𨿽其學法既成之後、", count: 40)
+        for i in 1...10 {
+            lines.append("\\subsection[short:{惑\(i)};]{第\(i)惑}")
+            lines.append(longPara)
+        }
+        let source = lines.joined(separator: "\n")
+        XCTAssertGreaterThan((source as NSString).length, 10_000)
+
+        let storage = NSTextStorage(string: source)
+        let textView = EditorTextView(frame: NSRect(x: 0, y: 0, width: 500, height: 400), textStorage: storage)
+        let layoutManager = try XCTUnwrap(textView.layoutManager as? LayoutManager)
+        let textContainer = try XCTUnwrap(textView.textContainer)
+
+        let foldingState = CodeFoldingState()
+        foldingState.updateFoldableRegions(for: source)
+        layoutManager.foldingState = foldingState
+        textView.foldingState = foldingState
+
+        layoutManager.ensureLayout(for: textContainer)
+        let expandedHeight = layoutManager.usedRect(for: textContainer).height
+        XCTAssertGreaterThan(expandedHeight, 1000)
+
+        // Fold \juan (line 1 to EOF, >10,000 UTF-16 chars / >8192 glyphs)
+        let invalidated = foldingState.fold(atLine: 1)
+        layoutManager.invalidateFolding(for: invalidated)
+        layoutManager.ensureLayout(for: textContainer)
+        let collapsedHeight = layoutManager.usedRect(for: textContainer).height
+
+        // Phantom line fragments beyond 8192 `.null` glyphs must collapse to 0 height.
+        var nonZeroFrags: [(NSRect, NSRange)] = []
+        layoutManager.enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: layoutManager.numberOfGlyphs)) { rect, _, _, gRange, _ in
+            if rect.height > 0.1 {
+                nonZeroFrags.append((rect, layoutManager.characterRange(forGlyphRange: gRange, actualGlyphRange: nil)))
+            }
+        }
+        XCTAssertEqual(nonZeroFrags.count, 1, "Expected 1 visible line fragment, got: \(nonZeroFrags)")
+        XCTAssertEqual(nonZeroFrags[0].0.height, layoutManager.lineHeight, accuracy: 0.5)
+        XCTAssertLessThanOrEqual(collapsedHeight, layoutManager.lineHeight * 2 + 1.0)
+
+        let unfolded = foldingState.unfold(atLine: 1)
+        layoutManager.invalidateFolding(for: unfolded)
+        layoutManager.ensureLayout(for: textContainer)
+        let restoredHeight = layoutManager.usedRect(for: textContainer).height
+        XCTAssertEqual(restoredHeight, expandedHeight, accuracy: 0.5)
+    }
 }

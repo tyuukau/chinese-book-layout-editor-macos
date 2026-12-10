@@ -5,11 +5,21 @@ struct PreviewCanvasView: View {
     @Bindable private var settings = AppSettings.shared
     var onGoToSource: ([PreviewSyncTarget]) -> Void = { _ in }
 
+    private var effectiveTopInset: CGFloat {
+        if #available(macOS 26.0, *) {
+            // NSSplitViewItemAccessoryViewController already expands safeAreaInsets.top
+            // to include PreviewToolbarView.height.
+            return state.previewTopSafeAreaInset
+        } else {
+            return state.previewTopSafeAreaInset + PreviewToolbarView.height
+        }
+    }
+
     var body: some View {
         ZStack(alignment: .top) {
             if state.previewPages.isEmpty {
                 emptyOrErrorState
-                    .padding(.top, state.previewTopSafeAreaInset + 32)
+                    .padding(.top, effectiveTopInset)
             } else {
                 PreviewWebView(
                     pages: state.previewPages,
@@ -21,7 +31,7 @@ struct PreviewCanvasView: View {
                     zoom: state.previewZoom,
                     revision: state.previewRevision,
                     sourceKey: (state.previewAssetURL ?? state.fileURL)?.standardizedFileURL.path ?? "",
-                    topInset: Double(state.previewTopSafeAreaInset) + 32,
+                    topInset: Double(effectiveTopInset),
                     requestedScrollPage: state.requestedScrollPage,
                     highlightRequest: state.pendingPreviewHighlight,
                     onVisiblePageChanged: { page in
@@ -58,7 +68,7 @@ struct PreviewCanvasView: View {
                 .padding(.vertical, 6)
                 .background(.regularMaterial)
                 .overlay(alignment: .bottom) { Divider() }
-                .padding(.top, state.previewTopSafeAreaInset + 32)
+                .padding(.top, effectiveTopInset)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -114,6 +124,8 @@ struct PreviewCanvasView: View {
 }
 
 struct PreviewToolbarView: View {
+    static let height: CGFloat = 28
+
     @Bindable var state: CtexDocumentState
     let onRefresh: () -> Void
 
@@ -274,11 +286,13 @@ struct PreviewToolbarView: View {
             .help("Refresh Preview")
         }
         .padding(.horizontal, 6)
-        .frame(height: 32)
+        .frame(height: Self.height)
         .frame(maxWidth: .infinity)
         .background(.clear)
         .overlay(alignment: .bottom) {
-            Divider()
+            if #unavailable(macOS 26.0) {
+                Divider()
+            }
         }
         .onAppear {
             pageInputText = "\(state.currentPage)"
