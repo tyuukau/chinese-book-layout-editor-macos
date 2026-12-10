@@ -174,7 +174,11 @@ extension NSColor {
     }
 
     var hexStringWithOptionalAlpha: String {
-        let converted = usingColorSpace(.sRGB) ?? self
+        let converted = usingColorSpace(.sRGB)
+            ?? NSColor(cgColor: cgColor)?.usingColorSpace(.sRGB)
+        guard let converted else {
+            return "#000000"
+        }
         let r = Int(round(converted.redComponent * 255))
         let g = Int(round(converted.greenComponent * 255))
         let b = Int(round(converted.blueComponent * 255))

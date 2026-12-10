@@ -50,8 +50,6 @@ final class AppSettings {
     static let defaultCJKVFontName = "PlangothicP1"
 
     private enum Keys {
-        static let reopenLastProject = "settings.general.reopenLastProject"
-        static let autoSaveEnabled = "settings.general.autoSaveEnabled"
         static let editorFontName = "settings.editor.fontName"
         static let editorCJKVFontName = "settings.editor.cjkvFontName"
         static let editorFontSize = "settings.editor.fontSize"
@@ -71,14 +69,6 @@ final class AppSettings {
         static let defaultPreviewZoom = "settings.preview.defaultZoom"
         static let previewHighlightFillHex = "settings.preview.highlightFillHex"
         static let previewHighlightOutlineHex = "settings.preview.highlightOutlineHex"
-    }
-
-    var reopenLastProject: Bool {
-        didSet { UserDefaults.standard.set(reopenLastProject, forKey: Keys.reopenLastProject) }
-    }
-
-    var autoSaveEnabled: Bool {
-        didSet { UserDefaults.standard.set(autoSaveEnabled, forKey: Keys.autoSaveEnabled) }
     }
 
     var editorFontName: String {
@@ -258,8 +248,6 @@ final class AppSettings {
     private init() {
         let defaults = UserDefaults.standard
         defaults.register(defaults: [
-            Keys.reopenLastProject: true,
-            Keys.autoSaveEnabled: true,
             Keys.editorFontName: "",
             Keys.editorCJKVFontName: Self.defaultCJKVFontName,
             Keys.editorFontSize: 13.0,
@@ -281,8 +269,6 @@ final class AppSettings {
             Keys.previewHighlightOutlineHex: ""
         ])
 
-        self.reopenLastProject = defaults.bool(forKey: Keys.reopenLastProject)
-        self.autoSaveEnabled = defaults.bool(forKey: Keys.autoSaveEnabled)
         self.editorFontName = defaults.string(forKey: Keys.editorFontName) ?? ""
         self.editorCJKVFontName = defaults.string(forKey: Keys.editorCJKVFontName) ?? Self.defaultCJKVFontName
         self.editorFontSize = defaults.double(forKey: Keys.editorFontSize)

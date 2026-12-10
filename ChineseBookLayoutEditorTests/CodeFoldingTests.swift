@@ -315,4 +315,49 @@ final class CodeFoldingTests: XCTestCase {
         let restoredHeight = layoutManager.usedRect(for: textContainer).height
         XCTAssertEqual(restoredHeight, expandedHeight, accuracy: 0.5)
     }
+
+    @MainActor
+    func testUnfoldAllDoesNotResurrectFoldsOnSubsequentEdit() {
+        let original = """
+        header
+        \\setup[layout][
+          format: .folio;
+        ]
+        """
+
+        let state = CodeFoldingState()
+        state.updateFoldableRegions(for: original)
+        XCTAssertNotNil(state.fold(atLine: 2))
+        XCTAssertEqual(state.foldedStartLines, [2])
+
+        XCTAssertNotNil(state.unfoldAll())
+        XCTAssertTrue(state.foldedStartLines.isEmpty)
+        XCTAssertTrue(state.effectiveFoldedRanges.isEmpty)
+
+        // Editing after unfoldAll must not resurrect the previously folded block.
+        let edited = "\n" + original
+        state.adjustForEdit(range: NSRange(location: 0, length: 0), changeInLength: 1)
+        state.updateFoldableRegions(for: edited)
+
+        XCTAssertTrue(state.foldedStartLines.isEmpty)
+        XCTAssertTrue(state.effectiveFoldedRanges.isEmpty)
+    }
+
+    func testEscapedSurrogatePairDoesNotBreakDelimiterDetection() throws {
+        // U+20000 (𠀀) is a UTF-16 surrogate pair; escaping it must skip both surrogates.
+        let source = """
+        \\setup[layout][
+          note: \\\u{20000}% ];
+          format: .folio;
+        ]
+        """
+
+        let regions = CtexFoldDetector.detectRegions(in: source)
+        let setup = try XCTUnwrap(regions.first(where: { $0.startLine == 1 }))
+        XCTAssertEqual(setup.kind, .delimiter("["))
+        XCTAssertEqual(setup.endLine, 4)
+
+        let stripped = CtexFoldDetector.stripLineComment("text \\\u{20000}% comment")
+        XCTAssertEqual(stripped, "text \\\u{20000}")
+    }
 }

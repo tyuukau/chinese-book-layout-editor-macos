@@ -373,9 +373,10 @@ enum GlyphInspectorAnalyzer {
         let matches = setupRegex?.matches(in: stripped, range: NSRange(location: 0, length: nsText.length)) ?? []
 
         for match in matches {
-            let openBracketOffset = NSMaxRange(match.range) - 1
-            guard let block = readBalancedBracket(in: stripped, openOffset: openBracketOffset) else { continue }
-            results.append(contentsOf: parseFontEntries(in: block))
+            guard let matchRange = Range(match.range, in: stripped) else { continue }
+            let openIndex = stripped.index(before: matchRange.upperBound)
+            guard let parsed = readBalancedBracket(in: stripped, openIndex: openIndex) else { continue }
+            results.append(contentsOf: parseFontEntries(in: parsed.content))
         }
         return results
     }
@@ -415,10 +416,9 @@ enum GlyphInspectorAnalyzer {
                 continue
             }
 
-            let openOffset = block.distance(from: block.startIndex, to: idx)
-            guard let body = readBalancedBracket(in: block, openOffset: openOffset) else { break }
-            let endOffset = openOffset + body.count + 2
-            idx = block.index(block.startIndex, offsetBy: min(endOffset, block.count))
+            guard let parsed = readBalancedBracket(in: block, openIndex: idx) else { break }
+            let body = parsed.content
+            idx = parsed.afterClose
 
             let installedName = parseBracedProperty(named: "installed", in: body)
             let substitutions = parseSubstitutions(in: body)
@@ -436,11 +436,12 @@ enum GlyphInspectorAnalyzer {
         if let namedRegex = try? NSRegularExpression(pattern: #"\\setup\s*\[\s*layout\s*\]\s*\[\s*([A-Za-z0-9_-]+)\s*\]\s*\["#) {
             let ns = stripped as NSString
             for match in namedRegex.matches(in: stripped, range: NSRange(location: 0, length: ns.length)) {
-                guard let nameRange = Range(match.range(at: 1), in: stripped) else { continue }
+                guard let nameRange = Range(match.range(at: 1), in: stripped),
+                      let matchRange = Range(match.range, in: stripped) else { continue }
                 let layoutName = String(stripped[nameRange])
-                let openOffset = NSMaxRange(match.range) - 1
-                if let body = readBalancedBracket(in: stripped, openOffset: openOffset),
-                   let fontAlias = parseFontAlias(in: body) {
+                let openIndex = stripped.index(before: matchRange.upperBound)
+                if let parsed = readBalancedBracket(in: stripped, openIndex: openIndex),
+                   let fontAlias = parseFontAlias(in: parsed.content) {
                     namedFonts[layoutName] = fontAlias
                 }
             }
@@ -450,20 +451,18 @@ enum GlyphInspectorAnalyzer {
         if let defaultRegex = try? NSRegularExpression(pattern: #"\\setup\s*\[\s*layout\s*\]\s*\["#) {
             let ns = stripped as NSString
             for match in defaultRegex.matches(in: stripped, range: NSRange(location: 0, length: ns.length)) {
-                let openOffset = NSMaxRange(match.range) - 1
-                guard let body = readBalancedBracket(in: stripped, openOffset: openOffset) else { continue }
+                guard let matchRange = Range(match.range, in: stripped) else { continue }
+                let openIndex = stripped.index(before: matchRange.upperBound)
+                guard let parsed = readBalancedBracket(in: stripped, openIndex: openIndex) else { continue }
                 // Skip if this is actually the [name] block of a named layout (followed by another '[')
-                let afterClose = openOffset + body.count + 2
-                if afterClose < stripped.count {
-                    var probe = stripped.index(stripped.startIndex, offsetBy: afterClose)
-                    while probe < stripped.endIndex && stripped[probe].isWhitespace {
-                        probe = stripped.index(after: probe)
-                    }
-                    if probe < stripped.endIndex && stripped[probe] == "[" {
-                        continue
-                    }
+                var probe = parsed.afterClose
+                while probe < stripped.endIndex && stripped[probe].isWhitespace {
+                    probe = stripped.index(after: probe)
                 }
-                if defaultFont == nil, let fontAlias = parseFontAlias(in: body) {
+                if probe < stripped.endIndex && stripped[probe] == "[" {
+                    continue
+                }
+                if defaultFont == nil, let fontAlias = parseFontAlias(in: parsed.content) {
                     defaultFont = fontAlias
                 }
             }
@@ -478,9 +477,10 @@ enum GlyphInspectorAnalyzer {
               let match = regex.firstMatch(in: stripped, range: NSRange(location: 0, length: (stripped as NSString).length)) else {
             return nil
         }
-        let openOffset = NSMaxRange(match.range) - 1
-        guard let body = readBalancedBracket(in: stripped, openOffset: openOffset) else { return nil }
-        return parseFontAlias(in: body)
+        guard let matchRange = Range(match.range, in: stripped) else { return nil }
+        let openIndex = stripped.index(before: matchRange.upperBound)
+        guard let parsed = readBalancedBracket(in: stripped, openIndex: openIndex) else { return nil }
+        return parseFontAlias(in: parsed.content)
     }
 
     private static func parseFontAlias(in body: String) -> String? {
@@ -518,8 +518,10 @@ enum GlyphInspectorAnalyzer {
               let match = regex.firstMatch(in: body, range: NSRange(location: 0, length: (body as NSString).length)) else {
             return [:]
         }
-        let openOffset = NSMaxRange(match.range) - 1
-        guard let block = readBalancedBracket(in: body, openOffset: openOffset) else { return [:] }
+        guard let matchRange = Range(match.range, in: body) else { return [:] }
+        let openIndex = body.index(before: matchRange.upperBound)
+        guard let parsed = readBalancedBracket(in: body, openIndex: openIndex) else { return [:] }
+        let block = parsed.content
 
         var map: [Unicode.Scalar: Unicode.Scalar] = [:]
         guard let pairRegex = try? NSRegularExpression(pattern: #"\{([^}]+)\}\s*:\s*\{([^}]+)\}"#) else {
@@ -796,13 +798,14 @@ enum GlyphInspectorAnalyzer {
             .joined(separator: "\n")
     }
 
-    private static func readBalancedBracket(in text: String, openOffset: Int) -> String? {
-        guard openOffset >= 0, openOffset < text.count else { return nil }
-        let start = text.index(text.startIndex, offsetBy: openOffset)
-        guard text[start] == "[" else { return nil }
+    private static func readBalancedBracket(
+        in text: String,
+        openIndex: String.Index
+    ) -> (content: String, afterClose: String.Index)? {
+        guard openIndex < text.endIndex, text[openIndex] == "[" else { return nil }
         var depth = 0
         var escaped = false
-        var cursor = start
+        var cursor = openIndex
         while cursor < text.endIndex {
             let ch = text[cursor]
             if escaped {
@@ -814,8 +817,9 @@ enum GlyphInspectorAnalyzer {
             } else if ch == "]" {
                 depth -= 1
                 if depth == 0 {
-                    let contentStart = text.index(after: start)
-                    return String(text[contentStart..<cursor])
+                    let contentStart = text.index(after: openIndex)
+                    let afterClose = text.index(after: cursor)
+                    return (String(text[contentStart..<cursor]), afterClose)
                 }
             }
             cursor = text.index(after: cursor)

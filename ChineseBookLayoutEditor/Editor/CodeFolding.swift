@@ -210,7 +210,7 @@ enum CtexFoldDetector {
                 while col < units.count {
                     let ch = units[col]
                     if ch == 0x5C { // \
-                        col += 2
+                        col = nextUTF16IndexAfterEscape(in: units, from: col)
                         continue
                     }
                     if ch == 0x25 { // %
@@ -244,13 +244,25 @@ enum CtexFoldDetector {
 
     // MARK: - Helpers
 
+    private static func nextUTF16IndexAfterEscape(in units: [UInt16], from backslashIndex: Int) -> Int {
+        let next = backslashIndex + 1
+        guard next < units.count else { return units.count }
+        let unit = units[next]
+        if (0xD800...0xDBFF).contains(unit),
+           next + 1 < units.count,
+           (0xDC00...0xDFFF).contains(units[next + 1]) {
+            return next + 2
+        }
+        return next + 1
+    }
+
     static func stripLineComment(_ text: String) -> String {
         let units = Array(text.utf16)
         var i = 0
         while i < units.count {
             let ch = units[i]
             if ch == 0x5C { // \
-                i += 2
+                i = nextUTF16IndexAfterEscape(in: units, from: i)
                 continue
             }
             if ch == 0x25 { // %
@@ -287,7 +299,7 @@ enum CtexFoldDetector {
         while i < units.count {
             let ch = units[i]
             if ch == 0x5C { // \
-                i += 2
+                i = nextUTF16IndexAfterEscape(in: units, from: i)
                 continue
             }
             if ch == 0x25 { // %
@@ -511,10 +523,12 @@ final class CodeFoldingState {
 
     @discardableResult
     func unfoldAll() -> NSRange? {
-        guard !foldedStartLines.isEmpty else { return nil }
+        guard !foldedStartLines.isEmpty || !activeFolds.isEmpty else { return nil }
         let invalidated = unionOfRanges(effectiveFoldedRanges.map(\.range))
         foldedStartLines.removeAll()
+        activeFolds.removeAll()
         effectiveFoldedRanges.removeAll()
+        hasPendingEditAdjustment = false
         return invalidated
     }
 

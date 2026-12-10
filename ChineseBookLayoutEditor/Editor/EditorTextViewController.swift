@@ -400,14 +400,25 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
             let targetURL = await self.resolveFontSetupTargetURL()
             if let targetURL,
                targetURL.standardizedFileURL != self.document.state.fileURL?.standardizedFileURL {
-                try? self.document.switchToProjectFile(at: targetURL)
+                do {
+                    try self.document.switchToProjectFile(at: targetURL)
+                } catch {
+                    NSApp.presentError(error)
+                    return
+                }
             }
 
-            let currentText = self.textView.string
+            let expectedBufferID = self.document.state.activeBufferID
+            let currentText = self.document.state.text
             guard let result = try? await WoodblockJSEngine.shared.upsertFontSetupEntry(
                 sourceText: currentText,
                 fontInfo: fontInfo
             ) else {
+                return
+            }
+
+            guard self.document.state.activeBufferID == expectedBufferID,
+                  self.textView.string == currentText else {
                 return
             }
 
@@ -475,11 +486,7 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
         }
     }
 
-    func toggleLineComment() {
-        let nsText = textView.string as NSString
-        let selectedRange = textView.selectedRange()
-        let lineRange = nsText.lineRange(for: selectedRange)
-        let block = nsText.substring(with: lineRange)
+    static func toggledLineComment(for block: String) -> String {
         let hasTrailingNewline = block.hasSuffix("\n")
         var lines = block.components(separatedBy: "\n")
         if hasTrailingNewline, lines.last == "" {
@@ -493,19 +500,34 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
 
         let updatedLines = lines.map { line -> String in
             if allCommented {
-                if let range = line.range(of: "% ") {
-                    return line.replacingCharacters(in: range, with: "")
+                guard let firstNonWS = line.firstIndex(where: { !$0.isWhitespace }),
+                      line[firstNonWS] == "%" else {
+                    return line
                 }
-                if let range = line.range(of: "%") {
-                    return line.replacingCharacters(in: range, with: "")
+                let afterPercent = line.index(after: firstNonWS)
+                let removeEnd: String.Index
+                if afterPercent < line.endIndex, line[afterPercent] == " " {
+                    removeEnd = line.index(after: afterPercent)
+                } else {
+                    removeEnd = afterPercent
                 }
-                return line
+                var copy = line
+                copy.removeSubrange(firstNonWS..<removeEnd)
+                return copy
             } else {
                 return "% " + line
             }
         }
 
-        let replacement = updatedLines.joined(separator: "\n") + (hasTrailingNewline ? "\n" : "")
+        return updatedLines.joined(separator: "\n") + (hasTrailingNewline ? "\n" : "")
+    }
+
+    func toggleLineComment() {
+        let nsText = textView.string as NSString
+        let selectedRange = textView.selectedRange()
+        let lineRange = nsText.lineRange(for: selectedRange)
+        let block = nsText.substring(with: lineRange)
+        let replacement = Self.toggledLineComment(for: block)
         if textView.shouldChangeText(in: lineRange, replacementString: replacement) {
             textView.replaceCharacters(in: lineRange, with: replacement)
             textView.didChangeText()

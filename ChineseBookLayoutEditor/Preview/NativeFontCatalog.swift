@@ -198,7 +198,7 @@ final class NativeFontCatalog: @unchecked Sendable {
         guard let cfArray = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) else {
             return []
         }
-        return (cfArray as NSArray).compactMap { $0 as! CTFontDescriptor? }
+        return (cfArray as? [CTFontDescriptor]) ?? []
     }
 
     func fontContainsScalar(_ font: CTFont, scalar: UnicodeScalar) -> Bool {
@@ -407,8 +407,8 @@ final class NativeFontCatalog: @unchecked Sendable {
         guard let projectRoot else {
             throw NativeFontCatalogError.fontNotFound("Font \"\(alias)\": Project folder is required to load \"\(relPath)\".")
         }
-        let rootStd = projectRoot.standardizedFileURL
-        let candidate = rootStd.appendingPathComponent(relPath).standardizedFileURL
+        let rootStd = projectRoot.resolvingSymlinksInPath().standardizedFileURL
+        let candidate = rootStd.appendingPathComponent(relPath).resolvingSymlinksInPath().standardizedFileURL
         guard candidate.path == rootStd.path || candidate.path.hasPrefix(rootStd.path + "/") else {
             throw NativeFontCatalogError.pathOutsideProject("Font \"\(alias)\": Font path \"\(relPath)\" escapes project folder.")
         }

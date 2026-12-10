@@ -34,8 +34,28 @@ final class NativeFontBoundsService: @unchecked Sendable {
         var runs: [String: [Int]] = [:]
     }
 
+    private static let maxCachedFonts = 64
+    private static let maxCachedRunsPerFont = 8192
+
     private let lock = NSLock()
     private var cache: [String: CachedFontMetrics] = [:]
+
+    func clearCache() {
+        lock.lock()
+        cache.removeAll()
+        lock.unlock()
+    }
+
+    static func cacheKey(for spec: ResolvedFontSpec) -> String {
+        guard !spec.substitutions.isEmpty else {
+            return spec.identity
+        }
+        let sortedSubs = spec.substitutions
+            .sorted { $0.key < $1.key }
+            .map { "\($0.key)=\($0.value)" }
+            .joined(separator: ",")
+        return "\(spec.identity)|subs:\(sortedSubs)"
+    }
 
     func computeBounds(
         queries: [FontBoundsQuery],
@@ -84,9 +104,10 @@ final class NativeFontBoundsService: @unchecked Sendable {
         for (name, spec) in resolved {
             let requestedChars = charsByFont[name] ?? []
             let requestedRuns = runsByFont[name] ?? []
+            let key = Self.cacheKey(for: spec)
 
             lock.lock()
-            var cached = cache[spec.identity]
+            var cached = cache[key]
             lock.unlock()
 
             let missingChars = requestedChars.filter { cached?.glyphs.keys.contains($0) != true }
@@ -100,23 +121,23 @@ final class NativeFontBoundsService: @unchecked Sendable {
                 let upm = Int(CTFontGetUnitsPerEm(baseFont))
                 let metricsFont = catalog.makeCTFont(at: fontURL, index: spec.index, size: CGFloat(upm)) ?? baseFont
 
-                var updated = cached ?? CachedFontMetrics(unitsPerEm: upm)
-
+                var newlyComputedGlyphs: [String: GlyphInkBounds?] = [:]
                 for ch in missingChars {
                     guard let scalar = ch.unicodeScalars.first else {
-                        updated.glyphs[ch] = nil
+                        newlyComputedGlyphs[ch] = nil
                         continue
                     }
                     let targetCP = spec.substitutions[String(scalar.value)] ?? Int(scalar.value)
                     guard let targetScalar = UnicodeScalar(targetCP) else {
-                        updated.glyphs[ch] = nil
+                        newlyComputedGlyphs[ch] = nil
                         continue
                     }
-                    updated.glyphs[ch] = computeInkBounds(for: targetScalar, in: metricsFont)
+                    newlyComputedGlyphs[ch] = computeInkBounds(for: targetScalar, in: metricsFont)
                 }
 
+                var newlyComputedRuns: [String: [Int]] = [:]
                 for run in missingRuns {
-                    updated.runs[run] = computeVerticalAdvances(
+                    newlyComputedRuns[run] = computeVerticalAdvances(
                         for: run,
                         in: metricsFont,
                         substitutions: spec.substitutions,
@@ -125,9 +146,22 @@ final class NativeFontBoundsService: @unchecked Sendable {
                 }
 
                 lock.lock()
-                cache[spec.identity] = updated
+                if cache.count >= Self.maxCachedFonts && cache[key] == nil {
+                    cache.removeAll()
+                }
+                var merged = cache[key] ?? CachedFontMetrics(unitsPerEm: upm)
+                for (ch, bounds) in newlyComputedGlyphs {
+                    merged.glyphs[ch] = bounds
+                }
+                if merged.runs.count + newlyComputedRuns.count > Self.maxCachedRunsPerFont {
+                    merged.runs.removeAll()
+                }
+                for (run, advances) in newlyComputedRuns {
+                    merged.runs[run] = advances
+                }
+                cache[key] = merged
+                cached = merged
                 lock.unlock()
-                cached = updated
             }
 
             if let metrics = cached {

@@ -267,8 +267,7 @@ final class SidebarViewController: NSViewController {
                let dotIndex = defaultValue.lastIndex(of: "."),
                dotIndex > defaultValue.startIndex,
                let editor = textField.currentEditor() {
-                let stemLength = defaultValue.distance(from: defaultValue.startIndex, to: dotIndex)
-                editor.selectedRange = NSRange(location: 0, length: stemLength)
+                editor.selectedRange = NSRange(defaultValue.startIndex..<dotIndex, in: defaultValue)
             }
         }
 

@@ -85,13 +85,6 @@ final class SettingsWindowController: NSWindowController {
 
         tabViewController.addTabViewItem(
             Self.makeTabItem(
-                label: "General",
-                symbolName: "gearshape",
-                rootView: GeneralSettingsView(settings: settings)
-            )
-        )
-        tabViewController.addTabViewItem(
-            Self.makeTabItem(
                 label: "Appearance",
                 symbolName: "paintbrush",
                 rootView: AppearanceSettingsView(settings: settings)
@@ -113,7 +106,7 @@ final class SettingsWindowController: NSWindowController {
         )
 
         let window = NSWindow(contentViewController: tabViewController)
-        window.title = "General"
+        window.title = "Appearance"
         window.styleMask = [.titled, .closable]
         window.toolbarStyle = .preference
         window.minSize = NSSize(width: AppearanceSettingsView.minimumWidth, height: 220)

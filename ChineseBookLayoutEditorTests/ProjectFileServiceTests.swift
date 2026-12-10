@@ -241,4 +241,31 @@ final class ProjectFileServiceTests: XCTestCase {
         XCTAssertTrue((try? folder2.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true)
         XCTAssertTrue((try? folder3.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true)
     }
+
+    func testDestinationDirectoriesSkipsSymlinkCyclesAndExternalTargets() throws {
+        let root = try makeTempProject()
+        let external = try makeTempProject()
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: external)
+        }
+
+        let subDir = root.appendingPathComponent("chapters", isDirectory: true)
+        try FileManager.default.createDirectory(at: subDir, withIntermediateDirectories: true)
+
+        // Create both a parent symlink cycle and a symlink pointing outside the project.
+        let cycleLink = subDir.appendingPathComponent("loop_to_root")
+        let externalLink = root.appendingPathComponent("external_link")
+        try FileManager.default.createSymbolicLink(at: cycleLink, withDestinationURL: root)
+        try FileManager.default.createSymbolicLink(at: externalLink, withDestinationURL: external)
+
+        let mainURL = root.appendingPathComponent("main.ctex")
+        let destinations = ProjectFileService.destinationDirectories(for: mainURL, in: root)
+        let canonicalRoot = ProjectFileService.canonicalURL(root)
+        let canonicalSub = ProjectFileService.canonicalURL(subDir)
+        let canonicalExternal = ProjectFileService.canonicalURL(external)
+
+        XCTAssertEqual(destinations, [canonicalRoot, canonicalSub])
+        XCTAssertFalse(destinations.contains(canonicalExternal))
+    }
 }

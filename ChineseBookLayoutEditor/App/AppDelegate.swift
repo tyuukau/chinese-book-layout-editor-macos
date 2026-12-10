@@ -98,7 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let viewMenuItem = NSMenuItem()
         let viewMenu = NSMenu(title: "View")
         let toggleSidebarItem = viewMenu.addItem(withTitle: "Hide Sidebar", action: #selector(DocumentWindowController.toggleSidebar(_:)), keyEquivalent: "s")
-        toggleSidebarItem.keyEquivalentModifierMask = [.command, .option]
+        toggleSidebarItem.keyEquivalentModifierMask = [.command, .control]
         let togglePreviewItem = viewMenu.addItem(withTitle: "Hide Preview", action: #selector(DocumentWindowController.togglePreview(_:)), keyEquivalent: "p")
         togglePreviewItem.keyEquivalentModifierMask = [.command, .option]
         let toggleToolbarItem = viewMenu.addItem(withTitle: "Hide Toolbar", action: #selector(DocumentWindowController.toggleToolbar(_:)), keyEquivalent: "t")

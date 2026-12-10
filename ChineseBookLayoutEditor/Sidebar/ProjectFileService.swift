@@ -334,21 +334,33 @@ enum ProjectFileService {
         let canonicalRoot = canonicalURL(projectRoot)
         let canonicalItem = canonicalURL(itemURL)
         var results: [URL] = [canonicalRoot]
+        var visited: Set<URL> = [canonicalRoot]
 
         func collect(in dir: URL) {
             guard let entries = try? FileManager.default.contentsOfDirectory(
                 at: dir,
-                includingPropertiesForKeys: [.isDirectoryKey],
+                includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
                 options: [.skipsHiddenFiles]
             ) else {
                 return
             }
             let subdirs = entries
-                .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+                .filter { entry in
+                    guard let values = try? entry.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else {
+                        return false
+                    }
+                    return values.isSymbolicLink != true && values.isDirectory == true
+                }
                 .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
             for subdir in subdirs {
                 let canonicalSubdir = canonicalURL(subdir)
+                guard isInsideProject(canonicalSubdir, projectRoot: canonicalRoot) else {
+                    continue
+                }
                 if isSameOrDescendant(canonicalSubdir, of: canonicalItem) {
+                    continue
+                }
+                guard visited.insert(canonicalSubdir).inserted else {
                     continue
                 }
                 results.append(canonicalSubdir)

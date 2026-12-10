@@ -584,7 +584,7 @@ final class CtexDocumentTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(settingsWindow.contentMinSize.width, AppearanceSettingsView.minimumWidth)
 
         let tabVC = try XCTUnwrap(settingsWindow.contentViewController as? NSTabViewController)
-        XCTAssertEqual(tabVC.tabViewItems.map(\.label), ["General", "Appearance", "Editor", "Preview"])
+        XCTAssertEqual(tabVC.tabViewItems.map(\.label), ["Appearance", "Editor", "Preview"])
         for item in tabVC.tabViewItems {
             let paneView = try XCTUnwrap(item.viewController?.view)
             paneView.layoutSubtreeIfNeeded()
@@ -1178,7 +1178,7 @@ final class CtexDocumentTests: XCTestCase {
         )
 
         let tabController = try XCTUnwrap(SettingsWindowController.shared.contentViewController as? NSTabViewController)
-        XCTAssertEqual(tabController.tabViewItems.map(\.label), ["General", "Appearance", "Editor", "Preview"])
+        XCTAssertEqual(tabController.tabViewItems.map(\.label), ["Appearance", "Editor", "Preview"])
     }
 
     func testCountCJKVCharactersIgnoresCommentsSetupAndSyntax() {
@@ -1296,5 +1296,93 @@ final class CtexDocumentTests: XCTestCase {
         XCTAssertEqual(windowController.window?.toolbar?.isVisible, true)
         XCTAssertTrue(windowController.validateMenuItem(toolbarItem))
         XCTAssertEqual(toolbarItem.title, "Hide Toolbar")
+    }
+
+    func testGlyphInspectorParsesSetupAfterNonBMPCJKAndCRLF() {
+        let sample = "% \u{20000}\u{20001}\r\n" +
+            "\\title{\u{20002}\u{20003}}\r\n" +
+            "\\setup[font][\r\n" +
+            "  testfont[\r\n" +
+            "    installed:{Helvetica};\r\n" +
+            "    substitutions[\r\n" +
+            "      {\u{E001}}:{A};\r\n" +
+            "    ];\r\n" +
+            "  ];\r\n" +
+            "]\r\n" +
+            "\\setup[layout][\r\n" +
+            "  text[font:.testfont;];\r\n" +
+            "]\r\n" +
+            "\\begin{document}\r\n" +
+            "\u{E001}\r\n" +
+            "\\end{document}\r\n"
+
+        let defs = GlyphInspectorAnalyzer.parseFontDefinitions(from: sample)
+        XCTAssertEqual(defs.count, 1)
+        XCTAssertEqual(defs.first?.alias, "testfont")
+        XCTAssertEqual(defs.first?.installedName, "Helvetica")
+        XCTAssertEqual(defs.first?.substitutions[Unicode.Scalar(0xE001)!], Unicode.Scalar("A"))
+
+        let items = GlyphInspectorAnalyzer.analyze(
+            text: sample,
+            fileURL: URL(fileURLWithPath: "/tmp/project/main.ctex"),
+            projectRootURL: URL(fileURLWithPath: "/tmp/project")
+        )
+        XCTAssertEqual(items.count, 1)
+        XCTAssertEqual(items.first?.kind, .substitution)
+        XCTAssertEqual(items.first?.font, "testfont")
+    }
+
+    func testToggleLineCommentOnlyRemovesLeadingMarker() {
+        XCTAssertEqual(
+            EditorTextViewController.toggledLineComment(for: "  %foo % bar\n"),
+            "  foo % bar\n"
+        )
+        XCTAssertEqual(
+            EditorTextViewController.toggledLineComment(for: "  % foo % bar\n"),
+            "  foo % bar\n"
+        )
+        XCTAssertEqual(
+            EditorTextViewController.toggledLineComment(for: "foo % bar\n"),
+            "% foo % bar\n"
+        )
+    }
+
+    func testNativeFontBoundsCacheKeyDistinguishesSubstitutions() {
+        let base = ResolvedFontSpec(
+            path: "/System/Library/Fonts/Helvetica.ttc",
+            index: 0,
+            identity: "abc:0",
+            opticalCorrection: false,
+            substitutions: ["65": 66]
+        )
+        let altered = ResolvedFontSpec(
+            path: "/System/Library/Fonts/Helvetica.ttc",
+            index: 0,
+            identity: "abc:0",
+            opticalCorrection: false,
+            substitutions: ["65": 67]
+        )
+        let empty = ResolvedFontSpec(
+            path: "/System/Library/Fonts/Helvetica.ttc",
+            index: 0,
+            identity: "abc:0",
+            opticalCorrection: false,
+            substitutions: [:]
+        )
+
+        XCTAssertNotEqual(
+            NativeFontBoundsService.cacheKey(for: base),
+            NativeFontBoundsService.cacheKey(for: altered)
+        )
+        XCTAssertNotEqual(
+            NativeFontBoundsService.cacheKey(for: base),
+            NativeFontBoundsService.cacheKey(for: empty)
+        )
+    }
+
+    func testNonSRGBColorHexStringDoesNotCrash() {
+        let patternImage = NSImage(size: NSSize(width: 2, height: 2))
+        let patternColor = NSColor(patternImage: patternImage)
+        XCTAssertEqual(patternColor.hexStringWithOptionalAlpha, "#000000")
     }
 }
