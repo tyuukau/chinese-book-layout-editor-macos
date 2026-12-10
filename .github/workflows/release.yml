@@ -1,0 +1,108 @@
+name: Release macOS App
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-native-worker:
+    name: Build native render-worker (macOS 15, arm64)
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install native C++ rendering dependencies
+        run: |
+          brew update
+          brew install cairo harfbuzz freetype librsvg qpdf nlohmann-json pkg-config
+
+      - name: Compile and vendor render-worker (minos 15.0)
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "15.0"
+        run: |
+          ./scripts/build.sh \
+            --skip-js \
+            --strict-minos \
+            --export-worker-dir build/native-worker-macos15-arm64
+
+      - name: Upload macOS 15 native worker artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-worker-macos15-arm64
+          path: build/native-worker-macos15-arm64
+          retention-days: 14
+
+  package-release:
+    name: Build Woodblock.app and arm64 DMG
+    runs-on: macos-latest
+    needs: build-native-worker
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Download macOS 15 native worker artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: native-worker-macos15-arm64
+          path: build/native-worker-macos15-arm64
+
+      - name: Restore executable permissions on prebuilt worker and dylibs
+        run: |
+          chmod 755 build/native-worker-macos15-arm64/Helpers/render-worker
+          chmod 755 build/native-worker-macos15-arm64/Frameworks/*.dylib
+
+      - name: Build standalone Release app and arm64 DMG
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "15.0"
+        run: |
+          ./scripts/build.sh \
+            --release \
+            --dmg \
+            --strict-minos \
+            --skip-cpp \
+            --skip-js \
+            --prebuilt-worker-dir build/native-worker-macos15-arm64
+
+      - name: Upload DMG workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: woodblock-macos-arm64-dmg
+          path: |
+            build/Woodblock-*-arm64.dmg
+            build/Woodblock-*-arm64.dmg.sha256
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          NOTES=$(cat <<'EOF'
+          ### Requirements
+          - macOS 15.0 or later
+          - Apple Silicon (`arm64`) Mac
+
+          ### First-Launch Note (Ad-Hoc Signed Build)
+          This release is ad-hoc signed (not Apple notarized). On first launch, macOS Gatekeeper may block the app:
+          1. Open **System Settings → Privacy & Security** and click **Open Anyway**, **or**
+          2. Run `xattr -cr /Applications/Woodblock.app` in Terminal after dragging `Woodblock.app` into Applications.
+          EOF
+          )
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" build/Woodblock-*-arm64.dmg build/Woodblock-*-arm64.dmg.sha256 --clobber
+          else
+            gh release create "${TAG}" build/Woodblock-*-arm64.dmg build/Woodblock-*-arm64.dmg.sha256 \
+              --title "Woodblock ${TAG}" \
+              --notes "${NOTES}"
+          fi
