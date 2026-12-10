@@ -63,6 +63,12 @@ jobs:
           chmod 755 build/native-worker-macos15-arm64/Helpers/render-worker
           chmod 755 build/native-worker-macos15-arm64/Frameworks/*.dylib
 
+      - name: Generate Xcode project.pbxproj for Xcode 26 compatibility
+        run: |
+          brew install xcodegen
+          rm -rf ChineseBookLayoutEditor.xcodeproj
+          xcodegen generate --spec project.yml
+
       - name: Build standalone Release app and arm64 DMG
         env:
           MACOSX_DEPLOYMENT_TARGET: "15.0"
