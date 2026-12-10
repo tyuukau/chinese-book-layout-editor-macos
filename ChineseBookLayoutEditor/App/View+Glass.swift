@@ -1,6 +1,19 @@
 import AppKit
 import SwiftUI
 
+@MainActor
+enum ToolbarMetrics {
+    /// Native AppKit `.small` bordered control height on the current macOS version.
+    static let smallControlHeight: CGFloat = {
+        let button = NSButton(title: "Fit", target: nil, action: nil)
+        button.bezelStyle = .automatic
+        button.controlSize = .small
+        return button.fittingSize.height
+    }()
+
+    static let compactIconButtonSize = NSSize(width: 24, height: smallControlHeight)
+}
+
 struct ToolbarBlurBackground: NSViewRepresentable {
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
@@ -22,8 +35,10 @@ private struct ToolbarControlBody<Label: View>: View {
     var body: some View {
         label
             .opacity(isEnabled ? 1.0 : 0.35)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
+            .frame(
+                width: ToolbarMetrics.compactIconButtonSize.width,
+                height: ToolbarMetrics.compactIconButtonSize.height
+            )
             .background(
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .fill(
