@@ -90,9 +90,11 @@ struct RegexHighlightParser: Sendable {
         priorityOrder: [SyntaxType]
     ) -> [Highlight] {
         var accepted: [Highlight] = []
+        // Kept strictly sorted by `location` and mutually non-overlapping for O(log M) binary-search lookup.
         var occupiedRanges: [NSRange] = []
 
         for type in priorityOrder {
+            if Task.isCancelled { return [] }
             guard let ranges = buckets[type], !ranges.isEmpty else { continue }
             let sorted = ranges.sorted {
                 if $0.location != $1.location { return $0.location < $1.location }
@@ -100,9 +102,9 @@ struct RegexHighlightParser: Sendable {
             }
 
             for candidate in sorted {
-                if !overlaps(candidate, with: occupiedRanges) {
+                if let insertIdx = nonOverlappingInsertionIndex(for: candidate, in: occupiedRanges) {
                     accepted.append(Highlight(type: type, range: candidate))
-                    occupiedRanges.append(candidate)
+                    occupiedRanges.insert(candidate, at: insertIdx)
                 }
             }
         }
@@ -110,13 +112,28 @@ struct RegexHighlightParser: Sendable {
         return accepted.sorted { $0.range.location < $1.range.location }
     }
 
-    private static func overlaps(_ candidate: NSRange, with occupied: [NSRange]) -> Bool {
+    /// Returns the sorted insertion index if `candidate` does not overlap any range in `occupied`, or `nil` if it overlaps.
+    private static func nonOverlappingInsertionIndex(for candidate: NSRange, in occupied: [NSRange]) -> Int? {
+        let candidateStart = candidate.location
         let candidateEnd = NSMaxRange(candidate)
-        for existing in occupied {
-            if candidate.location < NSMaxRange(existing) && candidateEnd > existing.location {
-                return true
+
+        var lo = 0
+        var hi = occupied.count
+        while lo < hi {
+            let mid = (lo + hi) >> 1
+            if occupied[mid].location < candidateStart {
+                lo = mid + 1
+            } else {
+                hi = mid
             }
         }
-        return false
+
+        if lo > 0 && NSMaxRange(occupied[lo - 1]) > candidateStart {
+            return nil
+        }
+        if lo < occupied.count && occupied[lo].location < candidateEnd {
+            return nil
+        }
+        return lo
     }
 }

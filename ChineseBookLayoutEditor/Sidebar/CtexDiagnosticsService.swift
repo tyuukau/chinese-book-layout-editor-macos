@@ -93,7 +93,8 @@ enum CtexDiagnosticsService {
         results.append(contentsOf: detectMissingInstalledFonts(
             activeText: text,
             fileURL: fileURL,
-            projectRootURL: projectRootURL
+            projectRootURL: projectRootURL,
+            allowDiskReads: false
         ))
         return deduplicate(results)
     }
@@ -214,7 +215,8 @@ enum CtexDiagnosticsService {
     static func detectMissingInstalledFonts(
         activeText: String,
         fileURL: URL?,
-        projectRootURL: URL?
+        projectRootURL: URL?,
+        allowDiskReads: Bool = true
     ) -> [CtexProblem] {
         let activeStdURL = fileURL?.standardizedFileURL
         var filesToScan: [(relPath: String?, text: String)] = []
@@ -223,6 +225,7 @@ enum CtexDiagnosticsService {
         let readText: (URL) -> String? = { url in
             let std = url.standardizedFileURL
             if std == activeStdURL { return activeText }
+            guard allowDiskReads else { return nil }
             return try? String(contentsOf: std, encoding: .utf8)
         }
 

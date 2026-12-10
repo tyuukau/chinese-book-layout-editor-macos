@@ -567,6 +567,17 @@ enum GlyphInspectorAnalyzer {
         var inDocument = !hasDocumentEnv
         var inTitlepage = false
         var currentFont = defaultFont
+        var charSetCache: [ObjectIdentifier: CFCharacterSet] = [:]
+
+        func cachedCharSet(for font: ResolvedFont) -> CFCharacterSet {
+            let key = ObjectIdentifier(font.ctFont)
+            if let existing = charSetCache[key] {
+                return existing
+            }
+            let set = CTFontCopyCharacterSet(font.ctFont)
+            charSetCache[key] = set
+            return set
+        }
 
         let lines = text.components(separatedBy: .newlines)
         var skipSetupBracketDepth = 0
@@ -708,17 +719,18 @@ enum GlyphInspectorAnalyzer {
                 }
 
                 let checkFont = inTitlepage ? activeFont : currentFont
+                let charSet = cachedCharSet(for: checkFont)
                 for scalar in ch.unicodeScalars {
                     if scalar.properties.generalCategory == .control
                         || scalar.properties.generalCategory == .format {
                         continue
                     }
-                    if fontHasGlyph(checkFont.ctFont, scalar: scalar) {
+                    if CFCharacterSetIsLongCharacterMember(charSet, scalar.value) {
                         continue
                     }
 
                     if let target = checkFont.substitutions[scalar],
-                       fontHasGlyph(checkFont.ctFont, scalar: target) {
+                       CFCharacterSetIsLongCharacterMember(charSet, target.value) {
                         items.append(GlyphInspectorItem(
                             kind: .substitution,
                             character: String(scalar),

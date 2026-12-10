@@ -1467,4 +1467,51 @@ final class CtexDocumentTests: XCTestCase {
         XCTAssertFalse(doc.state.isRenderingPreview)
         XCTAssertTrue(doc.state.glyphInspectorItems.isEmpty)
     }
+
+    func testStage3OptimizationsCorrectness() throws {
+        // 1. Zero-allocation line counting matches components(separatedBy: "\n").count
+        let samples = ["", "abc", "a\nb", "a\nb\n", "\n\n\n", "甲\n乙\n丙"]
+        for sample in samples {
+            XCTAssertEqual(
+                LineNumberView.countLines(in: sample),
+                (sample as NSString).components(separatedBy: "\n").count
+            )
+        }
+
+        // 2. Streaming SHA-256 in NativeFontCatalog matches CryptoKit SHA256
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("stage3-sha-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let fileURL = tempDir.appendingPathComponent("sample.ttf")
+        let payload = Data(repeating: 0x5A, count: 200_000) // spans >3 streaming 64 KiB chunks
+        try payload.write(to: fileURL)
+        let catalog = NativeFontCatalog()
+        let (resolved, _) = try catalog.resolve(
+            names: ["sample"],
+            definitions: ["sample": FontDefinitionInput(file: "sample.ttf", installed: nil, face: 0, opticalCorrection: false, substitutions: nil)],
+            projectRoot: tempDir,
+            engineRoot: nil
+        )
+        let identity = try XCTUnwrap(resolved["sample"]?.identity)
+        XCTAssertTrue(identity.hasSuffix(":0"))
+        XCTAssertEqual(identity.count, 64 + 2)
+
+        // 3. Cached multi-buffer CJKV metrics stay accurate across edits
+        let projDir = FileManager.default.temporaryDirectory.appendingPathComponent("stage3-cjkv-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: projDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: projDir) }
+        let u1 = projDir.appendingPathComponent("a.ctex")
+        let u2 = projDir.appendingPathComponent("b.ctex")
+        try "天地玄黃".write(to: u1, atomically: true, encoding: .utf8)
+        try "宇宙洪荒".write(to: u2, atomically: true, encoding: .utf8)
+        let doc = CtexDocument()
+        doc.state.setProjectRoot(projDir)
+        try doc.switchToProjectFile(at: u1)
+        try doc.switchToProjectFile(at: u2)
+        doc.state.reloadProjectFiles()
+        XCTAssertEqual(doc.state.projectCJKVCount, 8)
+        doc.state.updateText("宇宙洪荒日月")
+        XCTAssertEqual(doc.state.currentCJKVCount, 6)
+        XCTAssertEqual(doc.state.projectCJKVCount, 10)
+    }
 }

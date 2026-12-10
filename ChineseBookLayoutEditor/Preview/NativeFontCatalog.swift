@@ -1,5 +1,6 @@
 import CoreText
 import CryptoKit
+import Darwin
 import Foundation
 
 struct FontDefinitionInput: Decodable, Sendable {
@@ -486,8 +487,31 @@ final class NativeFontCatalog: @unchecked Sendable {
         }
         lock.unlock()
 
-        let data = try Data(contentsOf: url)
-        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let fd = Darwin.open(path, O_RDONLY)
+        guard fd >= 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        defer { Darwin.close(fd) }
+
+        var hasher = SHA256()
+        let chunkSize = 64 * 1024
+        var buffer = [UInt8](repeating: 0, count: chunkSize)
+        while true {
+            let bytesRead = buffer.withUnsafeMutableBytes { rawBuf in
+                Darwin.read(fd, rawBuf.baseAddress, chunkSize)
+            }
+            if bytesRead < 0 {
+                if errno == EINTR { continue }
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+            if bytesRead == 0 {
+                break
+            }
+            buffer.withUnsafeBytes { rawBuf in
+                hasher.update(bufferPointer: UnsafeRawBufferPointer(start: rawBuf.baseAddress, count: bytesRead))
+            }
+        }
+        let digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
 
         lock.lock()
         if digestCache.count > 128 {

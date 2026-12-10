@@ -40,21 +40,31 @@ final class SyntaxController {
         parseTask?.cancel()
         let content = textStorage.string
         let fullRange = NSRange(location: 0, length: (content as NSString).length)
-        guard fullRange.length > 0 else { return }
+        guard fullRange.length > 0 else {
+            textStorage.apply(highlights: [], theme: theme, in: fullRange)
+            return
+        }
 
         let parser = self.parser
         parseTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(30))
             guard !Task.isCancelled else { return }
 
-            let highlights = await Task.detached(priority: .userInitiated) {
-                parser.parseHighlights(in: content, range: fullRange)
-            }.value
+            let highlights = await Self.parseOffMain(parser: parser, content: content, range: fullRange)
 
             guard !Task.isCancelled, let self else { return }
             guard self.textStorage.string == content else { return }
 
             self.textStorage.apply(highlights: highlights, theme: self.theme, in: fullRange)
         }
+    }
+
+    /// Structured nonisolated async hop so cancelling `parseTask` propagates `Task.isCancelled` into `parseHighlights`.
+    private nonisolated static func parseOffMain(
+        parser: RegexHighlightParser,
+        content: String,
+        range: NSRange
+    ) async -> [Highlight] {
+        parser.parseHighlights(in: content, range: range)
     }
 }

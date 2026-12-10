@@ -156,10 +156,18 @@ final class LineNumberView: NSRulerView {
         }
     }
 
+    static func countLines(in string: String) -> Int {
+        var count = 1
+        for unit in string.utf16 where unit == 0x0A {
+            count += 1
+        }
+        return count
+    }
+
     func updateThickness() {
         guard let textView = observedTextView else { return }
         let info = currentDrawingInfo()
-        let lineCount = max(1, (textView.string as NSString).components(separatedBy: "\n").count)
+        let lineCount = Self.countLines(in: textView.string)
         let digits = max(minimumDigits, String(lineCount).count)
         // Always reserve the fixed fold-chevron lane so line numbers and editor text never shift.
         let numberWidth = CGFloat(digits + 1) * info.charWidth

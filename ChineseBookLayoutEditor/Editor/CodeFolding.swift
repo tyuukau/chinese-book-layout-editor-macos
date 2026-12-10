@@ -42,7 +42,10 @@ enum CtexFoldDetector {
         let contentEnd: Int   // UTF-16 offset before trailing newline
         let fullEnd: Int      // UTF-16 offset after trailing newline (or EOF)
         let utf16: [UInt16]
-        let text: String
+        let trimmed: String   // comment-stripped & whitespace-trimmed (computed once)
+        let isBlank: Bool     // raw line has only whitespace
+        let beginEnvName: String?
+        let headingLevel: Int?
     }
 
     private static let headingLevels: [String: Int] = [
@@ -81,7 +84,17 @@ enum CtexFoldDetector {
         let nsText = text as NSString
         let totalLength = nsText.length
         if totalLength == 0 {
-            return [LineInfo(number: 1, from: 0, contentEnd: 0, fullEnd: 0, utf16: [], text: "")]
+            return [LineInfo(
+                number: 1,
+                from: 0,
+                contentEnd: 0,
+                fullEnd: 0,
+                utf16: [],
+                trimmed: "",
+                isBlank: true,
+                beginEnvName: nil,
+                headingLevel: nil
+            )]
         }
 
         var lines: [LineInfo] = []
@@ -97,6 +110,20 @@ enum CtexFoldDetector {
             let contentLen = contentsEnd - lineStart
             let contentString = nsText.substring(with: NSRange(location: lineStart, length: contentLen))
             let utf16 = Array(contentString.utf16)
+            let isBlank = utf16.allSatisfy { $0 == 0x20 || $0 == 0x09 }
+            let trimmed: String
+            let beginEnvName: String?
+            let headingLevel: Int?
+            if isBlank {
+                trimmed = ""
+                beginEnvName = nil
+                headingLevel = nil
+            } else {
+                let stripped = stripLineComment(contentString, utf16: utf16)
+                trimmed = stripped.trimmingCharacters(in: .whitespaces)
+                beginEnvName = matchBeginEnvironment(trimmed)
+                headingLevel = beginEnvName == nil ? matchHeadingLevel(trimmed) : nil
+            }
 
             lines.append(LineInfo(
                 number: lineNumber,
@@ -104,7 +131,10 @@ enum CtexFoldDetector {
                 contentEnd: contentsEnd,
                 fullEnd: lineEnd,
                 utf16: utf16,
-                text: contentString
+                trimmed: trimmed,
+                isBlank: isBlank,
+                beginEnvName: beginEnvName,
+                headingLevel: headingLevel
             ))
 
             cursor = lineEnd
@@ -120,7 +150,10 @@ enum CtexFoldDetector {
                 contentEnd: totalLength,
                 fullEnd: totalLength,
                 utf16: [],
-                text: ""
+                trimmed: "",
+                isBlank: true,
+                beginEnvName: nil,
+                headingLevel: nil
             ))
         }
 
@@ -131,18 +164,15 @@ enum CtexFoldDetector {
 
     private static func detectRegion(startingAtIndex startIdx: Int, in lines: [LineInfo]) -> FoldableRegion? {
         let startLine = lines[startIdx]
-        let stripped = stripLineComment(startLine.text)
-        let trimmed = stripped.trimmingCharacters(in: .whitespaces)
 
         // 1. \begin{env} ... \end{env}
-        if let envName = matchBeginEnvironment(trimmed) {
+        if let envName = startLine.beginEnvName {
             let beginPrefix = "\\begin{\(envName)}"
             let endPrefix = "\\end{\(envName)}"
             var depth = 1
             if startIdx + 1 < lines.count {
                 for nextIdx in (startIdx + 1)..<lines.count {
-                    let nextLine = lines[nextIdx]
-                    let nextTrimmed = stripLineComment(nextLine.text).trimmingCharacters(in: .whitespaces)
+                    let nextTrimmed = lines[nextIdx].trimmed
                     if nextTrimmed.hasPrefix(beginPrefix) {
                         depth += 1
                     } else if nextTrimmed.hasPrefix(endPrefix) {
@@ -167,18 +197,17 @@ enum CtexFoldDetector {
         }
 
         // 2. \juan / \section / \subsection
-        if let level = matchHeadingLevel(trimmed) {
+        if let level = startLine.headingLevel {
             var endIdx = lines.count - 1
             if startIdx + 1 < lines.count {
                 for nextIdx in (startIdx + 1)..<lines.count {
-                    let nextTrimmed = stripLineComment(lines[nextIdx].text).trimmingCharacters(in: .whitespaces)
-                    if let nextLevel = matchHeadingLevel(nextTrimmed), nextLevel <= level {
+                    if let nextLevel = lines[nextIdx].headingLevel, nextLevel <= level {
                         endIdx = nextIdx - 1
                         break
                     }
                 }
             }
-            while endIdx > startIdx && lines[endIdx].text.trimmingCharacters(in: .whitespaces).isEmpty {
+            while endIdx > startIdx && lines[endIdx].isBlank {
                 endIdx -= 1
             }
             if endIdx > startIdx {
@@ -257,7 +286,10 @@ enum CtexFoldDetector {
     }
 
     static func stripLineComment(_ text: String) -> String {
-        let units = Array(text.utf16)
+        stripLineComment(text, utf16: Array(text.utf16))
+    }
+
+    private static func stripLineComment(_ text: String, utf16 units: [UInt16]) -> String {
         var i = 0
         while i < units.count {
             let ch = units[i]

@@ -169,14 +169,13 @@ struct ProjectFilesOutlineView: NSViewRepresentable {
         private func buildWrapper(from node: ProjectFileNode) -> OutlineNodeWrapper {
             let children = (node.children ?? []).map { buildWrapper(from: $0) }
             let wrapper = OutlineNodeWrapper(node: node, children: children)
-            itemWrappers[ProjectFileService.canonicalURL(node.url)] = wrapper
+            itemWrappers[wrapper.canonicalURL] = wrapper
             return wrapper
         }
 
         private func restoreExpansion(for wrappers: [OutlineNodeWrapper]) {
             for wrapper in wrappers where wrapper.node.isDirectory {
-                let canonical = ProjectFileService.canonicalURL(wrapper.node.url)
-                if expandedDirectories.contains(canonical) {
+                if expandedDirectories.contains(wrapper.canonicalURL) {
                     outlineView?.expandItem(wrapper)
                     restoreExpansion(for: wrapper.children)
                 }
@@ -488,7 +487,7 @@ struct ProjectFilesOutlineView: NSViewRepresentable {
                 }
             }()
             let isDirty = !wrapper.node.isDirectory
-                && dirtyFileURLs.contains(ProjectFileService.canonicalURL(wrapper.node.url))
+                && dirtyFileURLs.contains(wrapper.canonicalURL)
             cell.imageView?.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
             cell.imageView?.contentTintColor = isDirty ? .controlAccentColor : .secondaryLabelColor
             cell.textField?.stringValue = isDirty ? "\(wrapper.node.name) •" : wrapper.node.name
@@ -499,10 +498,12 @@ struct ProjectFilesOutlineView: NSViewRepresentable {
 
 private final class OutlineNodeWrapper: NSObject {
     let node: ProjectFileNode
+    let canonicalURL: URL
     let children: [OutlineNodeWrapper]
 
     init(node: ProjectFileNode, children: [OutlineNodeWrapper]) {
         self.node = node
+        self.canonicalURL = ProjectFileService.canonicalURL(node.url)
         self.children = children
     }
 }

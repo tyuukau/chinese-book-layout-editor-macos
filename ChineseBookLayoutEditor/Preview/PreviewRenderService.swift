@@ -610,7 +610,8 @@ struct NodePreviewRenderService: PreviewRenderService {
         do {
             let decoded = try JSONDecoder().decode(RenderOutputPayload.self, from: outputData)
             var sceneData: Data?
-            if let rawObj = try? JSONSerialization.jsonObject(with: outputData) as? [String: Any],
+            if payload.sceneOnly == true,
+               let rawObj = try? JSONSerialization.jsonObject(with: outputData) as? [String: Any],
                let sceneObj = rawObj["scene"],
                JSONSerialization.isValidJSONObject(sceneObj) {
                 sceneData = try? JSONSerialization.data(withJSONObject: sceneObj)

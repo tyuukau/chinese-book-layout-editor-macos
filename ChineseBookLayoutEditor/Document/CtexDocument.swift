@@ -365,7 +365,8 @@ final class CtexDocumentState {
             return
         }
         projectFiles = Self.scanDirectory(at: root)
-        recomputeMetrics(refreshDiskCache: true)
+        recomputeMetrics(refreshDiskCache: false)
+        scheduleProjectDiskMetricsRefresh()
     }
 
     func projectSVGFiles() -> [ProjectSVGFile] {
@@ -437,20 +438,40 @@ final class CtexDocumentState {
         diskCJKVCountCache.removeValue(forKey: ProjectFileService.canonicalURL(url))
     }
 
+    private var openBufferCJKVCounts: [UUID: (content: String, count: Int)] = [:]
+
     func recomputeMetrics(refreshDiskCache: Bool = false) {
         totalCharacterCount = text.count
         let activeCount: Int? = isActiveFileCtex ? Self.countCJKVCharacters(in: text) : nil
         currentCJKVCount = activeCount
         cjkCharacterCount = activeCount ?? 0
 
+        if let activeID = activeBufferID, let activeCount {
+            openBufferCJKVCounts[activeID] = (content: text, count: activeCount)
+        }
+
         guard projectRootURL != nil else {
             projectCJKVCount = activeCount ?? 0
             return
         }
 
-        var openContents = openBufferContentsByCanonicalURL()
-        if let activeURL = fileURL {
-            openContents[ProjectFileService.canonicalURL(activeURL)] = text
+        var openCountsByCanonical: [URL: Int] = [:]
+        let openIDs = Set(openBuffers.map(\.id))
+        if openBufferCJKVCounts.count > openIDs.count {
+            openBufferCJKVCounts = openBufferCJKVCounts.filter { openIDs.contains($0.key) }
+        }
+        for buffer in openBuffers {
+            let count: Int
+            if buffer.id == activeBufferID, let activeCount {
+                count = activeCount
+            } else if let cached = openBufferCJKVCounts[buffer.id], cached.content == buffer.content {
+                count = cached.count
+            } else {
+                let computed = Self.countCJKVCharacters(in: buffer.content)
+                openBufferCJKVCounts[buffer.id] = (content: buffer.content, count: computed)
+                count = computed
+            }
+            openCountsByCanonical[buffer.canonicalURL] = count
         }
 
         let activeCanonical = fileURL.map(ProjectFileService.canonicalURL)
@@ -463,8 +484,8 @@ final class CtexDocumentState {
 
             if canonical == activeCanonical, let activeCount {
                 total += activeCount
-            } else if let inMemory = openContents[canonical] {
-                total += Self.countCJKVCharacters(in: inMemory)
+            } else if let inMemoryCount = openCountsByCanonical[canonical] {
+                total += inMemoryCount
             } else {
                 total += cachedDiskCJKVCount(for: canonical, refresh: refreshDiskCache)
             }

@@ -173,19 +173,54 @@ struct ImagePickerPopoverView: View {
     }
 }
 
+private final class SVGThumbnailCache: @unchecked Sendable {
+    static let shared = SVGThumbnailCache()
+    private let cache: NSCache<NSURL, NSImage> = {
+        let c = NSCache<NSURL, NSImage>()
+        c.countLimit = 128
+        return c
+    }()
+
+    func image(for url: URL) -> NSImage? {
+        cache.object(forKey: url as NSURL)
+    }
+
+    func store(_ image: NSImage, for url: URL) {
+        cache.setObject(image, forKey: url as NSURL)
+    }
+}
+
 private struct SVGThumbnailView: View {
     let url: URL
+    @State private var image: NSImage?
 
     var body: some View {
-        if let nsImage = NSImage(contentsOf: url) {
-            Image(nsImage: nsImage)
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .padding(3)
-        } else {
-            Image(systemName: "photo")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+        Group {
+            if let nsImage = image ?? SVGThumbnailCache.shared.image(for: url) {
+                Image(nsImage: nsImage)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .padding(3)
+            } else {
+                Image(systemName: "photo")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .task(id: url) {
+            if let cached = SVGThumbnailCache.shared.image(for: url) {
+                image = cached
+                return
+            }
+            let targetURL = url
+            let loaded = await Task.detached(priority: .utility) { () -> NSImage? in
+                NSImage(contentsOf: targetURL)
+            }.value
+            guard !Task.isCancelled else { return }
+            if let loaded {
+                SVGThumbnailCache.shared.store(loaded, for: targetURL)
+                image = loaded
+            }
         }
     }
 }

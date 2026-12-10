@@ -104,7 +104,7 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
     override func viewDidAppear() {
         super.viewDidAppear()
         applyAppearanceAndTheme()
-        document.syntaxController.highlightAll()
+        document.syntaxController.scheduleHighlight()
         lineNumberView?.updateThickness()
     }
 
@@ -715,13 +715,27 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
     }
 
     private func updateCursorPosition() {
-        let nsText = textView.string as NSString
+        let string = textView.string
         let selected = textView.selectedRange()
-        let location = min(selected.location, nsText.length)
-        let prefix = nsText.substring(to: location)
-        let lines = prefix.components(separatedBy: "\n")
-        document.state.cursorLine = max(1, lines.count)
-        document.state.cursorColumn = (lines.last?.count ?? 0) + 1
+        let utf16 = string.utf16
+        let clampedUTF16 = min(selected.location, utf16.count)
+        var line = 1
+        var lastNewlineOffset = -1
+        var offset = 0
+        for unit in utf16 {
+            if offset >= clampedUTF16 { break }
+            if unit == 0x0A {
+                line += 1
+                lastNewlineOffset = offset
+            }
+            offset += 1
+        }
+        let lineStartUTF16 = lastNewlineOffset + 1
+        let startIdx = utf16.index(utf16.startIndex, offsetBy: lineStartUTF16)
+        let caretIdx = utf16.index(utf16.startIndex, offsetBy: clampedUTF16)
+        let colCount = string[startIdx..<caretIdx].count
+        document.state.cursorLine = line
+        document.state.cursorColumn = colCount + 1
     }
 
     // MARK: - Autocomplete & Hover
@@ -865,19 +879,23 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
         guard let window = view.window else { return }
         let docText = textView.string
         let pos = textView.selectedRange().location
-        let context = collectProjectContext()
+        let snapshot = snapshotProjectContext()
 
         completionRequestID &+= 1
         let requestID = completionRequestID
         completionTask?.cancel()
 
         completionTask = Task { [weak self] in
+            let extraSources = await Task.detached(priority: .userInitiated) {
+                Self.loadExtraSources(from: snapshot)
+            }.value
+            guard !Task.isCancelled else { return }
             let result = try? await WoodblockJSEngine.shared.completions(
                 docText: docText,
                 pos: pos,
                 explicit: explicit,
-                extraSources: context.extraSources,
-                projectFiles: context.projectFiles
+                extraSources: extraSources,
+                projectFiles: snapshot.projectFiles
             )
             guard !Task.isCancelled else { return }
             await MainActor.run {
@@ -933,7 +951,16 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
         hoverDwellTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled else { return }
-            let extraSources = await MainActor.run { self?.collectProjectContext().extraSources ?? [] }
+            let snapshot = await MainActor.run { self?.snapshotProjectContext() }
+            let extraSources: [String]
+            if let snapshot {
+                extraSources = await Task.detached(priority: .utility) {
+                    Self.loadExtraSources(from: snapshot)
+                }.value
+            } else {
+                extraSources = []
+            }
+            guard !Task.isCancelled else { return }
             let info = try? await WoodblockJSEngine.shared.hoverInfo(
                 docText: docText,
                 pos: charIndex,
@@ -971,9 +998,15 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
         }
     }
 
-    private func collectProjectContext() -> (extraSources: [String], projectFiles: [String]) {
+    private struct ProjectContextSnapshot: Sendable {
+        let ctexURLs: [URL]
+        let openContents: [URL: String]
+        let projectFiles: [String]
+    }
+
+    private func snapshotProjectContext() -> ProjectContextSnapshot {
         guard let root = document.state.projectRootURL?.standardizedFileURL else {
-            return ([], [])
+            return ProjectContextSnapshot(ctexURLs: [], openContents: [:], projectFiles: [])
         }
         let activePath = document.state.fileURL?.standardizedFileURL.path
         let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
@@ -1001,20 +1034,27 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
         }
         walk(document.state.projectFiles)
 
-        let openContents = document.state.openBufferContentsByCanonicalURL()
+        return ProjectContextSnapshot(
+            ctexURLs: ctexURLs,
+            openContents: document.state.openBufferContentsByCanonicalURL(),
+            projectFiles: relativePaths
+        )
+    }
+
+    private nonisolated static func loadExtraSources(from snapshot: ProjectContextSnapshot) -> [String] {
         var extraSources: [String] = []
         var totalBytes = 0
         let maxFiles = 20
         let maxBytes = 512 * 1024
-        for url in ctexURLs.prefix(maxFiles) {
+        for url in snapshot.ctexURLs.prefix(maxFiles) {
+            if Task.isCancelled { return [] }
             guard totalBytes < maxBytes else { break }
             let canonical = ProjectFileService.canonicalURL(url)
-            if let text = openContents[canonical] ?? (try? String(contentsOf: url, encoding: .utf8)) {
+            if let text = snapshot.openContents[canonical] ?? (try? String(contentsOf: url, encoding: .utf8)) {
                 totalBytes += text.utf8.count
                 extraSources.append(text)
             }
         }
-
-        return (extraSources, relativePaths)
+        return extraSources
     }
 }
