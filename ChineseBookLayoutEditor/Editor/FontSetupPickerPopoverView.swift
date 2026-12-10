@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 struct FontSetupPickerPopoverView: View {
-    static let defaultSampleText = "天地玄黃・註疏・123"
+    static let defaultSampleText = "永和九年歲在癸丑暮春之初"
     private static let maxRenderedFonts = 500
 
     let configuredFontsProvider: @MainActor @Sendable () async -> [String: String]

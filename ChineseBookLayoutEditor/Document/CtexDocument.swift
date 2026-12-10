@@ -94,12 +94,13 @@ final class CtexDocumentState {
     var currentCJKVCount: Int? = nil
     var projectCJKVCount: Int = 0
 
-    private struct CachedFileCJKVCount {
+    private struct CachedFileCJKVCount: Sendable {
         let fileSize: Int64
         let modificationDate: Date?
         let count: Int
     }
     @ObservationIgnored private var diskCJKVCountCache: [URL: CachedFileCJKVCount] = [:]
+    @ObservationIgnored private var diskMetricsTask: Task<Void, Never>?
 
     var previewZoom: Double = AppSettings.shared.defaultPreviewZoom
     var currentPage: Int = 1
@@ -131,7 +132,8 @@ final class CtexDocumentState {
 
     var editorFontSize: Double = AppSettings.shared.editorFontSize
     var isLineWrapEnabled: Bool = AppSettings.shared.editorLineWrap
-    private var diagnosticsTask: Task<Void, Never>?
+    @ObservationIgnored private var diagnosticsTask: Task<Void, Never>?
+    @ObservationIgnored private var glyphInspectorTask: Task<Void, Never>?
 
     init(text: String = CtexDocumentState.defaultTemplate, fileURL: URL? = nil) {
         self.text = text
@@ -261,15 +263,76 @@ final class CtexDocumentState {
     }
 
     func recomputeGlyphInspector() {
+        scheduleGlyphInspector(debounceMs: 150)
+    }
+
+    func scheduleGlyphInspector(debounceMs: UInt64 = 150) {
+        glyphInspectorTask?.cancel()
         guard isActiveFileCtex else {
             glyphInspectorItems = []
             return
         }
-        glyphInspectorItems = GlyphInspectorAnalyzer.analyze(
-            text: text,
-            fileURL: fileURL,
-            projectRootURL: projectRootURL
-        )
+        let snapshotText = text
+        let snapshotFile = fileURL
+        let snapshotRoot = projectRootURL
+        glyphInspectorTask = Task { @MainActor [weak self] in
+            if debounceMs > 0 {
+                try? await Task.sleep(nanoseconds: debounceMs * 1_000_000)
+            }
+            guard !Task.isCancelled else { return }
+            let items = await Task.detached(priority: .utility) {
+                GlyphInspectorAnalyzer.analyze(
+                    text: snapshotText,
+                    fileURL: snapshotFile,
+                    projectRootURL: snapshotRoot
+                )
+            }.value
+            guard !Task.isCancelled,
+                  let self,
+                  self.text == snapshotText,
+                  self.fileURL == snapshotFile else { return }
+            self.glyphInspectorItems = items
+        }
+    }
+
+    func scheduleProjectDiskMetricsRefresh() {
+        diskMetricsTask?.cancel()
+        guard projectRootURL != nil else { return }
+        let urls = projectCtexFileURLs().map(ProjectFileService.canonicalURL)
+        let existingCache = diskCJKVCountCache
+        let snapshotRoot = projectRootURL
+
+        diskMetricsTask = Task { @MainActor [weak self] in
+            let updatedCache = await Task.detached(priority: .utility) { () -> [URL: CachedFileCJKVCount] in
+                var seen = Set<URL>()
+                var result: [URL: CachedFileCJKVCount] = [:]
+                for canonicalURL in urls {
+                    guard !Task.isCancelled else { return result }
+                    guard seen.insert(canonicalURL).inserted else { continue }
+                    let values = try? canonicalURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+                    let fileSize = Int64(values?.fileSize ?? -1)
+                    let modDate = values?.contentModificationDate
+                    if let cached = existingCache[canonicalURL],
+                       cached.fileSize == fileSize,
+                       cached.modificationDate == modDate {
+                        result[canonicalURL] = cached
+                        continue
+                    }
+                    if let content = try? String(contentsOf: canonicalURL, encoding: .utf8) {
+                        result[canonicalURL] = CachedFileCJKVCount(
+                            fileSize: fileSize,
+                            modificationDate: modDate,
+                            count: Self.countCJKVCharacters(in: content)
+                        )
+                    }
+                }
+                return result
+            }.value
+
+            guard !Task.isCancelled, let self, self.projectRootURL == snapshotRoot else { return }
+            self.diskCJKVCountCache = updatedCache
+            self.recomputeMetrics(refreshDiskCache: false)
+        }
     }
 
     func applySceneInspectorItems(_ items: [GlyphInspectorItem]) {
@@ -857,8 +920,8 @@ final class CtexDocument: NSDocument {
                 }
             }
             state.updateText(content)
-            state.recomputeMetrics(refreshDiskCache: true)
-            state.recomputeGlyphInspector()
+            state.scheduleProjectDiskMetricsRefresh()
+            state.scheduleGlyphInspector(debounceMs: 0)
             state.scheduleDiagnostics(debounceMs: 0)
             replaceTextStorageContent(with: content)
             state.bufferReloadToken &+= 1

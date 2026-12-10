@@ -37,7 +37,6 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         super.init(window: window)
 
         window.contentViewController = splitViewController
-        window.setFrameAutosaveName("ChineseBookLayoutEditorDocumentWindow")
 
         let toolbar = NSToolbar(identifier: "DocumentWindowToolbarV2")
         toolbar.delegate = self
@@ -45,6 +44,12 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         toolbar.allowsUserCustomization = true
         toolbar.autosavesConfiguration = true
         window.toolbar = toolbar
+        window.setFrameAutosaveName("ChineseBookLayoutEditorDocumentWindow")
+
+        splitViewController.textEditorViewController.editorTextViewController.view.needsLayout = true
+        splitViewController.previewViewController.view.needsLayout = true
+        window.contentView?.needsLayout = true
+        window.layoutIfNeeded()
 
         updateWindowTitle()
         observeProjectRoot()

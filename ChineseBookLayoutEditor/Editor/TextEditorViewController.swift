@@ -111,11 +111,12 @@ final class TextEditorViewController: NSSplitViewController {
         headerController.safeAreaRegions = []
         accessory.addChild(headerController)
 
-        let container = NSView()
+        let initialHeight = currentHeaderHeight
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 480, height: initialHeight))
         let barView = headerController.view
         barView.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(barView)
-        let heightConstraint = container.heightAnchor.constraint(equalToConstant: currentHeaderHeight)
+        let heightConstraint = container.heightAnchor.constraint(equalToConstant: initialHeight)
         self.headerHeightConstraint = heightConstraint
         NSLayoutConstraint.activate([
             barView.topAnchor.constraint(equalTo: container.topAnchor),
@@ -124,6 +125,7 @@ final class TextEditorViewController: NSSplitViewController {
             barView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             heightConstraint
         ])
+        accessory.preferredContentSize = NSSize(width: 0, height: initialHeight)
         accessory.view = container
         return accessory
     }

@@ -109,7 +109,7 @@ final class PreviewViewController: NSViewController {
         toolbarController.safeAreaRegions = []
         accessory.addChild(toolbarController)
 
-        let container = NSView()
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 480, height: PreviewToolbarView.height))
         let barView = toolbarController.view
         barView.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(barView)
@@ -120,6 +120,7 @@ final class PreviewViewController: NSViewController {
             barView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             container.heightAnchor.constraint(equalToConstant: PreviewToolbarView.height)
         ])
+        accessory.preferredContentSize = NSSize(width: 0, height: PreviewToolbarView.height)
         accessory.view = container
         return accessory
     }
