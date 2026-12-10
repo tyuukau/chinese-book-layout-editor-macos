@@ -44,11 +44,15 @@ struct PreviewCanvasView: View {
                             state.previewZoom = newZoom
                         }
                     },
-                    onHandledScrollRequest: {
-                        state.requestedScrollPage = nil
+                    onHandledScrollRequest: { handledPage in
+                        if state.requestedScrollPage == handledPage {
+                            state.requestedScrollPage = nil
+                        }
                     },
-                    onHandledHighlightRequest: {
-                        state.pendingPreviewHighlight = nil
+                    onHandledHighlightRequest: { handledID in
+                        if state.pendingPreviewHighlight?.id == handledID {
+                            state.pendingPreviewHighlight = nil
+                        }
                     },
                     onGoToSource: onGoToSource
                 )

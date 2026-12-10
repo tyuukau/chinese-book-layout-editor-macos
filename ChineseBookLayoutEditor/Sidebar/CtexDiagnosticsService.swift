@@ -358,10 +358,7 @@ enum CtexDiagnosticsService {
     }
 
     private static func isFontInstalled(named name: String) -> Bool {
-        if NSFont(name: name, size: 12) != nil {
-            return true
-        }
-        return NSFontManager.shared.font(withFamily: name, traits: [], weight: 5, size: 12) != nil
+        NativeFontCatalog.resolveInstalledCTFont(named: name, size: 12) != nil
     }
 
     private static func deduplicate(_ items: [CtexProblem]) -> [CtexProblem] {

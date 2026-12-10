@@ -43,6 +43,43 @@ actor WoodblockJSEngine {
 
     private var vm: JSVirtualMachine?
     private var context: JSContext?
+    private var isExecuting = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    private func acquireGate() async {
+        if !isExecuting {
+            isExecuting = true
+            return
+        }
+        await withCheckedContinuation { continuation in
+            waiters.append(continuation)
+        }
+    }
+
+    private func releaseGate() {
+        if !waiters.isEmpty {
+            let next = waiters.removeFirst()
+            next.resume()
+        } else {
+            isExecuting = false
+        }
+    }
+
+    private func withSerializedJS<T>(_ body: (JSContext) throws -> T) async throws -> T {
+        await acquireGate()
+        defer { releaseGate() }
+        let ctx = try ensureContext()
+        var jsException: String?
+        ctx.exceptionHandler = { _, exception in
+            jsException = exception?.toString() ?? "Unknown JavaScript exception"
+        }
+        defer { ctx.exceptionHandler = nil }
+        let result = try body(ctx)
+        if let err = jsException {
+            throw WoodblockJSEngineError.jsException(err)
+        }
+        return result
+    }
 
     private static let minimalURLShim = """
     if (typeof globalThis.URL === "undefined") {
@@ -85,12 +122,15 @@ actor WoodblockJSEngine {
         }
         let source = try String(contentsOf: bundleURL, encoding: .utf8)
 
-        let virtualMachine = JSVirtualMachine()!
-        let ctx = JSContext(virtualMachine: virtualMachine)!
+        guard let virtualMachine = JSVirtualMachine(),
+              let ctx = JSContext(virtualMachine: virtualMachine) else {
+            throw WoodblockJSEngineError.contextInitializationFailed("Failed to create JavaScriptCore context.")
+        }
         var initException: String?
         ctx.exceptionHandler = { _, exception in
             initException = exception?.toString() ?? "Unknown JavaScript exception"
         }
+        defer { ctx.exceptionHandler = nil }
 
         ctx.evaluateScript(Self.minimalURLShim)
         if let err = initException {
@@ -146,50 +186,52 @@ actor WoodblockJSEngine {
         from: Int,
         to: Int,
         activeFile: String?
-    ) throws -> [PreviewSyncTarget] {
-        let ctx = try ensureContext()
-        guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
-              let fn = engineObj.objectForKeyedSubscript("findPreviewTargets"),
-              !fn.isUndefined else {
-            return []
+    ) async throws -> [PreviewSyncTarget] {
+        try await withSerializedJS { ctx in
+            guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
+                  let fn = engineObj.objectForKeyedSubscript("findPreviewTargets"),
+                  !fn.isUndefined else {
+                return []
+            }
+            let result = fn.call(withArguments: [docText, from, to, activeFile ?? ""])
+            guard let json = result?.toString(),
+                  let data = json.data(using: .utf8),
+                  let targets = try? JSONDecoder().decode([PreviewSyncTarget].self, from: data) else {
+                return []
+            }
+            return targets
         }
-        let result = fn.call(withArguments: [docText, from, to, activeFile ?? ""])
-        guard let json = result?.toString(),
-              let data = json.data(using: .utf8),
-              let targets = try? JSONDecoder().decode([PreviewSyncTarget].self, from: data) else {
-            return []
-        }
-        return targets
     }
 
     func findSourceRange(
         docText: String,
         sources: [PreviewSyncTarget]
-    ) throws -> NSRange? {
-        let ctx = try ensureContext()
-        guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
-              let fn = engineObj.objectForKeyedSubscript("findSourceRange"),
-              !fn.isUndefined else {
-            return nil
+    ) async throws -> NSRange? {
+        try await withSerializedJS { ctx in
+            guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
+                  let fn = engineObj.objectForKeyedSubscript("findSourceRange"),
+                  !fn.isUndefined else {
+                return nil
+            }
+            let encoded = try JSONEncoder().encode(sources)
+            let sourcesJSON = String(data: encoded, encoding: .utf8) ?? "[]"
+            let result = fn.call(withArguments: [docText, sourcesJSON])
+            guard let json = result?.toString(),
+                  json != "null",
+                  let data = json.data(using: .utf8) else {
+                return nil
+            }
+            struct RawRange: Decodable {
+                let from: Int
+                let to: Int
+            }
+            guard let decoded = try? JSONDecoder().decode(RawRange.self, from: data),
+                  decoded.from >= 0,
+                  decoded.to >= decoded.from else {
+                return nil
+            }
+            return NSRange(location: decoded.from, length: decoded.to - decoded.from)
         }
-        let encoded = try JSONEncoder().encode(sources)
-        let sourcesJSON = String(data: encoded, encoding: .utf8) ?? "[]"
-        let result = fn.call(withArguments: [docText, sourcesJSON])
-        guard let json = result?.toString(),
-              json != "null",
-              let data = json.data(using: .utf8) else {
-            return nil
-        }
-        struct RawRange: Decodable {
-            let from: Int
-            let to: Int
-        }
-        guard let decoded = try? JSONDecoder().decode(RawRange.self, from: data),
-              decoded.from >= 0,
-              decoded.to >= decoded.from else {
-            return nil
-        }
-        return NSRange(location: decoded.from, length: decoded.to - decoded.from)
     }
 
     func formatPreviewSelection(
@@ -198,64 +240,68 @@ actor WoodblockJSEngine {
         startOffset: Int,
         endIndex: Int,
         endOffset: Int
-    ) throws -> String {
-        let ctx = try ensureContext()
-        guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
-              let fn = engineObj.objectForKeyedSubscript("formatPreviewSelection"),
-              !fn.isUndefined else {
-            return ""
+    ) async throws -> String {
+        try await withSerializedJS { ctx in
+            guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
+                  let fn = engineObj.objectForKeyedSubscript("formatPreviewSelection"),
+                  !fn.isUndefined else {
+                return ""
+            }
+            let encoded = try JSONEncoder().encode(entries)
+            let entriesJSON = String(data: encoded, encoding: .utf8) ?? "[]"
+            let result = fn.call(withArguments: [entriesJSON, startIndex, startOffset, endIndex, endOffset])
+            return result?.toString() ?? ""
         }
-        let encoded = try JSONEncoder().encode(entries)
-        let entriesJSON = String(data: encoded, encoding: .utf8) ?? "[]"
-        let result = fn.call(withArguments: [entriesJSON, startIndex, startOffset, endIndex, endOffset])
-        return result?.toString() ?? ""
     }
 
     func upsertFontSetupEntry(
         sourceText: String,
         fontInfo: FontSetupFontInfo
-    ) throws -> FontSetupUpsertResult {
-        let ctx = try ensureContext()
-        guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
-              let fn = engineObj.objectForKeyedSubscript("upsertFontSetupEntry"),
-              !fn.isUndefined else {
-            throw WoodblockJSEngineError.contextInitializationFailed("Missing WoodblockEngine.upsertFontSetupEntry")
+    ) async throws -> FontSetupUpsertResult {
+        try await withSerializedJS { ctx in
+            guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
+                  let fn = engineObj.objectForKeyedSubscript("upsertFontSetupEntry"),
+                  !fn.isUndefined else {
+                throw WoodblockJSEngineError.contextInitializationFailed("Missing WoodblockEngine.upsertFontSetupEntry")
+            }
+            let encoded = try JSONEncoder().encode(fontInfo)
+            let fontInfoJSON = String(data: encoded, encoding: .utf8) ?? "{}"
+            let result = fn.call(withArguments: [sourceText, fontInfoJSON])
+            guard let json = result?.toString(),
+                  let data = json.data(using: .utf8),
+                  let decoded = try? JSONDecoder().decode(FontSetupUpsertResult.self, from: data) else {
+                throw WoodblockJSEngineError.invalidResult
+            }
+            return decoded
         }
-        let encoded = try JSONEncoder().encode(fontInfo)
-        let fontInfoJSON = String(data: encoded, encoding: .utf8) ?? "{}"
-        let result = fn.call(withArguments: [sourceText, fontInfoJSON])
-        guard let json = result?.toString(),
-              let data = json.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode(FontSetupUpsertResult.self, from: data) else {
-            throw WoodblockJSEngineError.invalidResult
-        }
-        return decoded
     }
 
-    func configuredInstalledFonts(in sourceText: String) throws -> [String: String] {
-        let ctx = try ensureContext()
-        guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
-              let fn = engineObj.objectForKeyedSubscript("getConfiguredInstalledFonts"),
-              !fn.isUndefined else {
-            return [:]
+    func configuredInstalledFonts(in sourceText: String) async throws -> [String: String] {
+        try await withSerializedJS { ctx in
+            guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
+                  let fn = engineObj.objectForKeyedSubscript("getConfiguredInstalledFonts"),
+                  !fn.isUndefined else {
+                return [:]
+            }
+            let result = fn.call(withArguments: [sourceText])
+            guard let json = result?.toString(),
+                  let data = json.data(using: .utf8),
+                  let decoded = try? JSONDecoder().decode([String: String].self, from: data) else {
+                return [:]
+            }
+            return decoded
         }
-        let result = fn.call(withArguments: [sourceText])
-        guard let json = result?.toString(),
-              let data = json.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode([String: String].self, from: data) else {
-            return [:]
-        }
-        return decoded
     }
 
-    func hasFontSetupBlock(in sourceText: String) throws -> Bool {
-        let ctx = try ensureContext()
-        guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
-              let fn = engineObj.objectForKeyedSubscript("hasFontSetupBlock"),
-              !fn.isUndefined else {
-            return false
+    func hasFontSetupBlock(in sourceText: String) async throws -> Bool {
+        try await withSerializedJS { ctx in
+            guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
+                  let fn = engineObj.objectForKeyedSubscript("hasFontSetupBlock"),
+                  !fn.isUndefined else {
+                return false
+            }
+            return fn.call(withArguments: [sourceText])?.toBool() ?? false
         }
-        return fn.call(withArguments: [sourceText])?.toBool() ?? false
     }
 
     func completions(
@@ -264,49 +310,52 @@ actor WoodblockJSEngine {
         explicit: Bool = false,
         extraSources: [String] = [],
         projectFiles: [String] = []
-    ) throws -> CtexCompletionResult? {
-        let ctx = try ensureContext()
-        guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
-              let fn = engineObj.objectForKeyedSubscript("getCompletions"),
-              !fn.isUndefined else {
-            return nil
+    ) async throws -> CtexCompletionResult? {
+        try await withSerializedJS { ctx in
+            guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
+                  let fn = engineObj.objectForKeyedSubscript("getCompletions"),
+                  !fn.isUndefined else {
+                return nil
+            }
+            let extraJSON = (try? JSONEncoder().encode(extraSources)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+            let filesJSON = (try? JSONEncoder().encode(projectFiles)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+            let result = fn.call(withArguments: [docText, pos, explicit, extraJSON, filesJSON])
+            guard let json = result?.toString(),
+                  json != "null",
+                  json != "undefined",
+                  let data = json.data(using: .utf8),
+                  let decoded = try? JSONDecoder().decode(CtexCompletionResult.self, from: data),
+                  !decoded.items.isEmpty else {
+                return nil
+            }
+            return decoded
         }
-        let extraJSON = (try? JSONEncoder().encode(extraSources)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
-        let filesJSON = (try? JSONEncoder().encode(projectFiles)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
-        let result = fn.call(withArguments: [docText, pos, explicit, extraJSON, filesJSON])
-        guard let json = result?.toString(),
-              json != "null",
-              json != "undefined",
-              let data = json.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode(CtexCompletionResult.self, from: data),
-              !decoded.items.isEmpty else {
-            return nil
-        }
-        return decoded
     }
 
     func hoverInfo(
         docText: String,
         pos: Int,
         extraSources: [String] = []
-    ) throws -> CtexHoverInfo? {
-        let ctx = try ensureContext()
-        guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
-              let fn = engineObj.objectForKeyedSubscript("getHoverInfo"),
-              !fn.isUndefined else {
-            return nil
+    ) async throws -> CtexHoverInfo? {
+        try await withSerializedJS { ctx in
+            guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
+                  let fn = engineObj.objectForKeyedSubscript("getHoverInfo"),
+                  !fn.isUndefined else {
+                return nil
+            }
+            let extraJSON = (try? JSONEncoder().encode(extraSources)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+            let result = fn.call(withArguments: [docText, pos, extraJSON])
+            guard let json = result?.toString(),
+                  json != "null",
+                  json != "undefined",
+                  let data = json.data(using: .utf8),
+                  let decoded = try? JSONDecoder().decode(CtexHoverInfo.self, from: data) else {
+                return nil
+            }
+            return decoded
         }
-        let extraJSON = (try? JSONEncoder().encode(extraSources)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
-        let result = fn.call(withArguments: [docText, pos, extraJSON])
-        guard let json = result?.toString(),
-              json != "null",
-              json != "undefined",
-              let data = json.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode(CtexHoverInfo.self, from: data) else {
-            return nil
-        }
-        return decoded
     }
+
     private func invoke(
         method: String,
         payloadJSON: String,
@@ -314,9 +363,13 @@ actor WoodblockJSEngine {
         engineRoot: URL?,
         fileOverrides: [URL: String] = [:]
     ) async throws -> Data {
-        let ctx = try ensureContext()
+        await acquireGate()
+        defer { releaseGate() }
 
-        let normalizedRoot = projectRoot?.standardizedFileURL
+        let ctx = try ensureContext()
+        defer { ctx.exceptionHandler = nil }
+
+        let normalizedRoot = projectRoot?.resolvingSymlinksInPath().standardizedFileURL
         let resolvedEngineRoot = engineRoot ?? CtexDiagnosticsService.resolveEngineRootURL()
         let canonicalOverrides: [URL: String] = Dictionary(
             uniqueKeysWithValues: fileOverrides.map { (ProjectFileService.canonicalURL($0.key), $0.value) }
@@ -346,7 +399,7 @@ actor WoodblockJSEngine {
                         "error": "Included file \"\(relPath)\" could not be loaded without a project folder."
                     ]
                 }
-                let candidate = root.appendingPathComponent(relPath).standardizedFileURL
+                let candidate = root.appendingPathComponent(relPath).resolvingSymlinksInPath().standardizedFileURL
                 let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
                 guard candidate.path.hasPrefix(rootPrefix) || candidate.path == root.path else {
                     return [
@@ -370,9 +423,22 @@ actor WoodblockJSEngine {
             }
 
             let computeBoundsBlock: @convention(block) (String, String) -> String = { queriesJSON, fontDefsJSON in
+                func encodeErrorJSON(_ message: String) -> String {
+                    let payload: [String: Any] = [
+                        "fonts": NSNull(),
+                        "warnings": [],
+                        "error": message
+                    ]
+                    if let data = try? JSONSerialization.data(withJSONObject: payload),
+                       let str = String(data: data, encoding: .utf8) {
+                        return str
+                    }
+                    return "{\"fonts\":null,\"warnings\":[]}"
+                }
+
                 guard let qData = queriesJSON.data(using: .utf8),
                       let queries = try? JSONDecoder().decode([FontBoundsQuery].self, from: qData) else {
-                    return "{\"fonts\":null,\"warnings\":[]}"
+                    return encodeErrorJSON("Invalid font bounds query payload.")
                 }
                 var fontDefs: [String: FontDefinitionInput]?
                 if let fData = fontDefsJSON.data(using: .utf8),
@@ -387,9 +453,9 @@ actor WoodblockJSEngine {
                         engineRoot: resolvedEngineRoot
                     )
                     let encoded = try JSONEncoder().encode(bounds)
-                    return String(data: encoded, encoding: .utf8) ?? "{\"fonts\":null,\"warnings\":[]}"
+                    return String(data: encoded, encoding: .utf8) ?? encodeErrorJSON("Failed to encode font bounds response.")
                 } catch {
-                    return "{\"fonts\":null,\"warnings\":[]}"
+                    return encodeErrorJSON(error.localizedDescription)
                 }
             }
 
@@ -408,16 +474,15 @@ actor WoodblockJSEngine {
             guard let host = JSValue(newObjectIn: ctx),
                   let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
                   let fn = engineObj.objectForKeyedSubscript(method),
-                  !fn.isUndefined else {
+                  !fn.isUndefined,
+                  let onSuccessVal = JSValue(object: onSuccessBlock as Any, in: ctx),
+                  let onErrorVal = JSValue(object: onErrorBlock as Any, in: ctx) else {
                 resumeOnce(.failure(WoodblockJSEngineError.contextInitializationFailed("Missing WoodblockEngine.\(method)")))
                 return
             }
 
-            host.setObject(unsafeBitCast(readFileBlock, to: AnyObject.self), forKeyedSubscript: "readFile" as NSString)
-            host.setObject(unsafeBitCast(computeBoundsBlock, to: AnyObject.self), forKeyedSubscript: "computeBounds" as NSString)
-
-            let onSuccessVal = JSValue(object: unsafeBitCast(onSuccessBlock, to: AnyObject.self), in: ctx)!
-            let onErrorVal = JSValue(object: unsafeBitCast(onErrorBlock, to: AnyObject.self), in: ctx)!
+            host.setObject(readFileBlock as Any, forKeyedSubscript: "readFile" as NSString)
+            host.setObject(computeBoundsBlock as Any, forKeyedSubscript: "computeBounds" as NSString)
 
             _ = fn.call(withArguments: [payloadJSON, host, onSuccessVal, onErrorVal])
         }

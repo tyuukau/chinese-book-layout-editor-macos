@@ -863,8 +863,17 @@ final class CtexDocument: NSDocument {
         addWindowController(windowController)
     }
 
+    private nonisolated func runOnMainActor<T: Sendable>(_ work: @MainActor () -> T) -> T {
+        if Thread.isMainThread {
+            return MainActor.assumeIsolated(work)
+        }
+        return DispatchQueue.main.sync {
+            MainActor.assumeIsolated(work)
+        }
+    }
+
     override func data(ofType typeName: String) throws -> Data {
-        let currentText = MainActor.assumeIsolated { state.text }
+        let currentText = runOnMainActor { state.text }
         guard let data = currentText.data(using: .utf8) else {
             throw NSError(
                 domain: NSCocoaErrorDomain,
@@ -877,7 +886,7 @@ final class CtexDocument: NSDocument {
 
     override func write(to url: URL, ofType typeName: String) throws {
         try super.write(to: url, ofType: typeName)
-        MainActor.assumeIsolated {
+        runOnMainActor {
             let canonical = ProjectFileService.canonicalURL(url)
             if let idx = state.openBuffers.firstIndex(where: { $0.canonicalURL == canonical }) {
                 state.openBuffers[idx].url = url
@@ -905,7 +914,7 @@ final class CtexDocument: NSDocument {
             )
         }
         let url = self.fileURL
-        MainActor.assumeIsolated {
+        runOnMainActor {
             state.fileURL = url
             if let url {
                 state.inferProjectRootIfNeeded(from: url)
@@ -988,33 +997,33 @@ final class CtexDocument: NSDocument {
 
             let dirty = state.dirtyBuffers
             guard !dirty.isEmpty else {
-                syncChangeCount()
-                invokeShouldClose(delegate: delegate, selector: shouldCloseSelector, shouldClose: true, contextInfo: contextInfo)
+                updateChangeCount(.changeCleared)
+                super.canClose(withDelegate: delegate, shouldClose: shouldCloseSelector, contextInfo: contextInfo)
                 return
             }
 
             let rawContext = contextInfo
+            // Retain `self` strongly for the sheet's lifetime so AppKit's close/terminate callback always fires.
             UnsavedChangesPrompt.present(
                 for: dirty,
                 projectRoot: state.projectRootURL,
                 window: windowForSheet,
                 context: .closeWindow
-            ) { [weak self] decision in
-                guard let self else { return }
+            ) { decision in
                 switch decision {
                 case .cancel:
-                    self.invokeShouldClose(delegate: delegate, selector: shouldCloseSelector, shouldClose: false, contextInfo: rawContext)
+                    self.invokeShouldCloseFalse(delegate: delegate, selector: shouldCloseSelector, contextInfo: rawContext)
                 case .discard:
                     self.updateChangeCount(.changeCleared)
-                    self.invokeShouldClose(delegate: delegate, selector: shouldCloseSelector, shouldClose: true, contextInfo: rawContext)
+                    super.canClose(withDelegate: delegate, shouldClose: shouldCloseSelector, contextInfo: rawContext)
                 case .save(let ids):
                     do {
                         try self.saveBuffers(ids: ids)
                         self.updateChangeCount(.changeCleared)
-                        self.invokeShouldClose(delegate: delegate, selector: shouldCloseSelector, shouldClose: true, contextInfo: rawContext)
+                        super.canClose(withDelegate: delegate, shouldClose: shouldCloseSelector, contextInfo: rawContext)
                     } catch {
                         NSApp.presentError(error)
-                        self.invokeShouldClose(delegate: delegate, selector: shouldCloseSelector, shouldClose: false, contextInfo: rawContext)
+                        self.invokeShouldCloseFalse(delegate: delegate, selector: shouldCloseSelector, contextInfo: rawContext)
                     }
                 }
             }
@@ -1022,21 +1031,21 @@ final class CtexDocument: NSDocument {
     }
 
     @MainActor
-    private func invokeShouldClose(
+    private func invokeShouldCloseFalse(
         delegate: Any,
         selector: Selector?,
-        shouldClose: Bool,
         contextInfo: UnsafeMutableRawPointer?
     ) {
         guard let selector else { return }
         let target = delegate as AnyObject
         guard let cls = object_getClass(target),
+              class_respondsToSelector(cls, selector),
               let imp = class_getMethodImplementation(cls, selector) else {
             return
         }
-        typealias ShouldCloseFn = @convention(c) (AnyObject, Selector, NSDocument, Bool, UnsafeMutableRawPointer?) -> Void
+        typealias ShouldCloseFn = @convention(c) (AnyObject, Selector, NSDocument, ObjCBool, UnsafeMutableRawPointer?) -> Void
         let fn = unsafeBitCast(imp, to: ShouldCloseFn.self)
-        fn(target, selector, self, shouldClose, contextInfo)
+        fn(target, selector, self, ObjCBool(false), contextInfo)
     }
 
     @MainActor

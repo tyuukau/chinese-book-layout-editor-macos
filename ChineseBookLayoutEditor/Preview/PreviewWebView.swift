@@ -64,8 +64,8 @@ struct PreviewWebView: NSViewRepresentable {
     let highlightRequest: PreviewHighlightRequest?
     let onVisiblePageChanged: (Int) -> Void
     let onZoomChanged: (Double) -> Void
-    let onHandledScrollRequest: () -> Void
-    let onHandledHighlightRequest: () -> Void
+    let onHandledScrollRequest: (Int) -> Void
+    let onHandledHighlightRequest: (UUID) -> Void
     let onGoToSource: ([PreviewSyncTarget]) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -135,14 +135,14 @@ struct PreviewWebView: NSViewRepresentable {
         if let targetPage = requestedScrollPage {
             context.coordinator.scrollToPage(targetPage)
             DispatchQueue.main.async {
-                onHandledScrollRequest()
+                onHandledScrollRequest(targetPage)
             }
         }
 
         if let request = highlightRequest {
             context.coordinator.applyHighlight(request)
             DispatchQueue.main.async {
-                onHandledHighlightRequest()
+                onHandledHighlightRequest(request.id)
             }
         }
     }
@@ -171,8 +171,10 @@ struct PreviewWebView: NSViewRepresentable {
         private var lastHighlightOutlineCSS: String = ""
         private var savedScrollRatio: Double = 0.0
         private var isDocumentReady = false
+        private var loadToken: Int = 0
         private var lastHandledHighlightID: UUID?
         private var deferredHighlightRequest: PreviewHighlightRequest?
+        private var deferredScrollPage: Int?
 
         init(
             onVisiblePageChanged: @escaping (Int) -> Void,
@@ -224,7 +226,9 @@ struct PreviewWebView: NSViewRepresentable {
             lastPageBaseSVGs = baseSVGs
 
             if switchedSource {
+                loadToken += 1
                 savedScrollRatio = 0.0
+                deferredScrollPage = nil
                 isDocumentReady = false
                 let html = Self.buildHTML(
                     pages: pages,
@@ -238,15 +242,17 @@ struct PreviewWebView: NSViewRepresentable {
                 )
                 webView.loadHTMLString(html, baseURL: nil)
             } else if isDocumentReady {
+                loadToken += 1
+                let expectedToken = loadToken
+                isDocumentReady = false
                 webView.evaluateJavaScript(
                     "(() => { const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight); return window.scrollY / max; })()"
                 ) { [weak self] result, _ in
                     Task { @MainActor [weak self] in
-                        guard let self, let webView = self.webView else { return }
+                        guard let self, self.loadToken == expectedToken, let webView = self.webView else { return }
                         if let ratio = result as? Double, ratio.isFinite {
                             self.savedScrollRatio = max(0, min(1, ratio))
                         }
-                        self.isDocumentReady = false
                         let html = Self.buildHTML(
                             pages: pages,
                             syncGeometry: syncGeometry,
@@ -254,13 +260,14 @@ struct PreviewWebView: NSViewRepresentable {
                             fontFaceCSS: fontFaceCSS,
                             highlightFillCSS: self.lastHighlightFillCSS,
                             highlightOutlineCSS: self.lastHighlightOutlineCSS,
-                            zoom: zoom,
+                            zoom: self.lastZoom,
                             topInset: self.lastTopInset
                         )
                         webView.loadHTMLString(html, baseURL: nil)
                     }
                 }
             } else {
+                loadToken += 1
                 isDocumentReady = false
                 let html = Self.buildHTML(
                     pages: pages,
@@ -324,7 +331,11 @@ struct PreviewWebView: NSViewRepresentable {
         }
 
         func scrollToPage(_ oneBasedPage: Int) {
-            guard let webView, isDocumentReady else { return }
+            guard let webView, isDocumentReady else {
+                deferredScrollPage = oneBasedPage
+                return
+            }
+            deferredScrollPage = nil
             let index = max(0, oneBasedPage - 1)
             webView.evaluateJavaScript("window.__scrollToPage && window.__scrollToPage(\(index));")
         }
@@ -365,7 +376,12 @@ struct PreviewWebView: NSViewRepresentable {
             webView.evaluateJavaScript("window.__applyZoom && window.__applyZoom(\(lastZoom));")
             if let deferred = deferredHighlightRequest {
                 deferredHighlightRequest = nil
+                deferredScrollPage = nil
                 executeHighlight(deferred, in: webView)
+            } else if let targetPage = deferredScrollPage {
+                deferredScrollPage = nil
+                let index = max(0, targetPage - 1)
+                webView.evaluateJavaScript("window.__scrollToPage && window.__scrollToPage(\(index));")
             } else if savedScrollRatio > 0.001 {
                 let ratio = savedScrollRatio
                 webView.evaluateJavaScript(

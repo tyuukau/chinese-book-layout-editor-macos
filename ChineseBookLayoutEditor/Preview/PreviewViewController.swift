@@ -6,6 +6,7 @@ final class PreviewViewController: NSViewController {
     private let document: CtexDocument
     private let renderService: any PreviewRenderService
     private var renderTask: Task<Void, Never>?
+    private var renderGeneration: Int = 0
     private var lastObservedFileURL: URL?
     private var lastObservedPreviewAssetURL: URL?
     private var lastObservedDebugOptions: PreviewDebugOptions
@@ -193,8 +194,11 @@ final class PreviewViewController: NSViewController {
 
     func refreshPreview(debounceMs: UInt64 = 0) {
         renderTask?.cancel()
+        renderGeneration += 1
+        let generation = renderGeneration
         let source = document.state.text
-        let fileURL = document.state.previewAssetURL ?? document.state.fileURL
+        let previewAssetURL = document.state.previewAssetURL
+        let fileURL = previewAssetURL ?? document.state.fileURL
         let root = document.state.projectRootURL
         let debugOptions = document.state.previewDebugOptions
         let fileOverrides = document.state.unsavedFileOverrides()
@@ -204,9 +208,14 @@ final class PreviewViewController: NSViewController {
             if debounceMs > 0 {
                 try? await Task.sleep(nanoseconds: debounceMs * 1_000_000)
             }
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled, let self, self.renderGeneration == generation else { return }
 
             self.document.state.isRenderingPreview = true
+            defer {
+                if self.renderGeneration == generation {
+                    self.document.state.isRenderingPreview = false
+                }
+            }
             do {
                 let output = try await service.render(
                     ctexSource: source,
@@ -215,7 +224,7 @@ final class PreviewViewController: NSViewController {
                     debugOptions: debugOptions,
                     fileOverrides: fileOverrides
                 )
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.renderGeneration == generation else { return }
 
                 self.document.state.previewPages = output.pages
                 self.document.state.previewSyncGeometry = output.syncGeometry
@@ -229,14 +238,13 @@ final class PreviewViewController: NSViewController {
                 self.document.state.previewErrorMessage = nil
                 self.document.state.previewRevision += 1
                 self.document.state.lastRenderTimestamp = Date()
-                if !output.inspectorItems.isEmpty {
+                if previewAssetURL == nil {
                     self.document.state.applySceneInspectorItems(output.inspectorItems)
                 }
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.renderGeneration == generation else { return }
                 self.document.state.previewErrorMessage = error.localizedDescription
             }
-            self.document.state.isRenderingPreview = false
         }
     }
 }

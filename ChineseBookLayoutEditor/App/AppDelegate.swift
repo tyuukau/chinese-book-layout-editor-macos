@@ -22,6 +22,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         true
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        NativeRenderWorkerClient.shared.terminateImmediately()
+    }
+
     @objc func showAboutPanel(_ sender: Any?) {
         NSApp.orderFrontStandardAboutPanel(options: [
             .applicationName: "Woodblock"

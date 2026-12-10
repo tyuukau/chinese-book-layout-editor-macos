@@ -194,6 +194,26 @@ final class NativeFontCatalog: @unchecked Sendable {
         return nil
     }
 
+    /// Thread-safe CoreText font resolution by PostScript name, display name, or family name.
+    /// Returns `nil` when no matching installed font exists (does not silently fall back to Helvetica).
+    static func resolveInstalledCTFont(named name: String, size: CGFloat = 16) -> CTFont? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let nameDesc = CTFontDescriptorCreateWithNameAndSize(trimmed as CFString, size)
+        if let matched = CTFontDescriptorCreateMatchingFontDescriptor(nameDesc, nil) {
+            return CTFontCreateWithFontDescriptor(matched, size, nil)
+        }
+
+        let familyAttrs: [CFString: Any] = [kCTFontFamilyNameAttribute: trimmed]
+        let familyDesc = CTFontDescriptorCreateWithAttributes(familyAttrs as CFDictionary)
+        if let matched = CTFontDescriptorCreateMatchingFontDescriptor(familyDesc, nil) {
+            return CTFontCreateWithFontDescriptor(matched, size, nil)
+        }
+
+        return nil
+    }
+
     func fontDescriptors(at url: URL) -> [CTFontDescriptor] {
         guard let cfArray = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) else {
             return []

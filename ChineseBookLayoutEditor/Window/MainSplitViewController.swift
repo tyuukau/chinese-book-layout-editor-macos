@@ -12,6 +12,8 @@ final class MainSplitViewController: NSSplitViewController {
 
     private static let autosaveKey = "MainSplitViewV2"
     private var didApplyInitialProportions = false
+    private var goToPreviewTask: Task<Void, Never>?
+    private var goToSourceTask: Task<Void, Never>?
 
     private(set) lazy var sidebarItem: NSSplitViewItem = {
         let item = NSSplitViewItem(sidebarWithViewController: sidebarViewController)
@@ -145,11 +147,13 @@ final class MainSplitViewController: NSSplitViewController {
         if previewItem.isCollapsed {
             previewItem.animator().isCollapsed = false
         }
+        let expectedBufferID = document.state.activeBufferID
         let docText = document.state.text
         let activeFile = activeRelativeFilePath()
         let from = range.location
         let to = range.location + range.length
-        Task { @MainActor [weak self] in
+        goToPreviewTask?.cancel()
+        goToPreviewTask = Task { @MainActor [weak self] in
             guard let self else { return }
             let targets = (try? await WoodblockJSEngine.shared.findPreviewTargets(
                 docText: docText,
@@ -157,7 +161,12 @@ final class MainSplitViewController: NSSplitViewController {
                 to: to,
                 activeFile: activeFile
             )) ?? []
-            guard !targets.isEmpty else { return }
+            guard !Task.isCancelled,
+                  self.document.state.activeBufferID == expectedBufferID,
+                  self.document.state.text == docText,
+                  !targets.isEmpty else {
+                return
+            }
             self.previewViewController.highlightTargets(
                 targets,
                 activeFile: activeFile,
@@ -175,8 +184,13 @@ final class MainSplitViewController: NSSplitViewController {
         if let targetFile, targetFile != activePath, let root = document.state.projectRootURL {
             let targetURL = root.appendingPathComponent(targetFile).standardizedFileURL
             if FileManager.default.fileExists(atPath: targetURL.path) {
-                try? document.switchToProjectFile(at: targetURL)
-                switchedFile = true
+                do {
+                    try document.switchToProjectFile(at: targetURL)
+                    switchedFile = true
+                } catch {
+                    NSApp.presentError(error)
+                    return
+                }
             } else {
                 switchedFile = false
             }
@@ -195,13 +209,21 @@ final class MainSplitViewController: NSSplitViewController {
             )
         }
 
+        let expectedBufferID = document.state.activeBufferID
         let docText = document.state.text
-        Task { @MainActor [weak self] in
+        goToSourceTask?.cancel()
+        goToSourceTask = Task { @MainActor [weak self] in
             guard let self else { return }
             guard let range = try? await WoodblockJSEngine.shared.findSourceRange(
                 docText: docText,
                 sources: effectiveSources
             ) else { return }
+
+            guard !Task.isCancelled,
+                  self.document.state.activeBufferID == expectedBufferID,
+                  self.document.state.text == docText else {
+                return
+            }
 
             let textView = self.textEditorViewController.textView
             guard let lineRectInTextView = self.textEditorViewController.selectAndRevealRange(range) else { return }

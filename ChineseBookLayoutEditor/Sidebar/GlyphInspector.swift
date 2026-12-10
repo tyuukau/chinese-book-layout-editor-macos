@@ -542,13 +542,7 @@ enum GlyphInspectorAnalyzer {
 
     private static func resolveCTFont(for def: FontDefinition) -> CTFont? {
         guard let name = def.installedName, !name.isEmpty else { return nil }
-        if let nsFont = NSFont(name: name, size: 16) {
-            return nsFont as CTFont
-        }
-        if let familyFont = NSFontManager.shared.font(withFamily: name, traits: [], weight: 5, size: 16) {
-            return familyFont as CTFont
-        }
-        return nil
+        return NativeFontCatalog.resolveInstalledCTFont(named: name, size: 16)
     }
 
     // MARK: - Body Scanning & CoreText Glyph Check

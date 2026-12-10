@@ -1385,4 +1385,86 @@ final class CtexDocumentTests: XCTestCase {
         let patternColor = NSColor(patternImage: patternImage)
         XCTAssertEqual(patternColor.hexStringWithOptionalAlpha, "#000000")
     }
+
+    func testCoreTextFontResolutionIsThreadSafeOffMainActor() async {
+        let results = await Task.detached(priority: .utility) { () -> (Bool, Bool) in
+            let helvetica = NativeFontCatalog.resolveInstalledCTFont(named: "Helvetica", size: 16)
+            let missing = NativeFontCatalog.resolveInstalledCTFont(named: "NoSuchFont_XYZ_9999", size: 16)
+            return (helvetica != nil, missing == nil)
+        }.value
+
+        XCTAssertTrue(results.0, "Expected Helvetica to resolve via CoreText off main thread")
+        XCTAssertTrue(results.1, "Expected missing font to return nil without Helvetica fallback")
+    }
+
+    func testWoodblockJSEngineSerializesConcurrentCallsCleanly() async throws {
+        let sample = "\\setup[geometry][\n  width:646pt;\n]\n\\begin{document}\n測試\n\\end{document}\n"
+        let payload = try String(
+            data: JSONEncoder().encode(["source": sample, "entryPath": "main.ctex"]),
+            encoding: .utf8
+        )!
+
+        async let diag1 = WoodblockJSEngine.shared.diagnose(payloadJSON: payload, projectRoot: nil)
+        async let diag2 = WoodblockJSEngine.shared.diagnose(payloadJSON: payload, projectRoot: nil)
+        async let comp = WoodblockJSEngine.shared.completions(docText: "\\sec", pos: 4, explicit: true)
+        async let hover = WoodblockJSEngine.shared.hoverInfo(docText: "\\setup[geometry][]", pos: 3)
+
+        let (d1, d2, c, h) = try await (diag1, diag2, comp, hover)
+        XCTAssertFalse(d1.isEmpty)
+        XCTAssertFalse(d2.isEmpty)
+        XCTAssertNotNil(c)
+        XCTAssertNotNil(h)
+    }
+
+    func testPreviewViewControllerClearsRenderingFlagAndStaleInspectorItems() async throws {
+        struct MockRenderService: PreviewRenderService {
+            let delayNs: UInt64
+            let items: [GlyphInspectorItem]
+
+            func render(
+                ctexSource: String,
+                activeFileURL: URL?,
+                projectRoot: URL?,
+                debugOptions: PreviewDebugOptions,
+                fileOverrides: [URL: String]
+            ) async throws -> PreviewRenderOutput {
+                if delayNs > 0 {
+                    try await Task.sleep(nanoseconds: delayNs)
+                }
+                return PreviewRenderOutput(
+                    pages: [PreviewPageSVG(index: 0, width: 100, height: 100, svg: "<svg/>")],
+                    inspectorItems: items
+                )
+            }
+        }
+
+        let doc = CtexDocument()
+        doc.state.applySceneInspectorItems([
+            GlyphInspectorItem(
+                kind: .missing,
+                character: "\u{E000}",
+                displayCharacter: "〇",
+                codePoint: "U+E000",
+                targetCodePoint: nil,
+                font: "main",
+                file: "main.ctex",
+                line: 1
+            )
+        ])
+        XCTAssertEqual(doc.state.glyphInspectorItems.count, 1)
+
+        // Rapidly supersede a slow render with a fast empty-inspector render;
+        // spinner must reset and stale inspector items must clear.
+        let vc = PreviewViewController(
+            document: doc,
+            renderService: MockRenderService(delayNs: 20_000_000, items: [])
+        )
+        vc.refreshPreview(debounceMs: 0)
+        try await Task.sleep(nanoseconds: 5_000_000)
+        vc.refreshPreview(debounceMs: 0)
+        try await Task.sleep(nanoseconds: 80_000_000)
+
+        XCTAssertFalse(doc.state.isRenderingPreview)
+        XCTAssertTrue(doc.state.glyphInspectorItems.isEmpty)
+    }
 }

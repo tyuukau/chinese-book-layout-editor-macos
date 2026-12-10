@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import Foundation
 
 struct PreviewPageSVG: Identifiable, Hashable, Sendable {
@@ -439,16 +440,18 @@ struct NodePreviewRenderService: PreviewRenderService {
         for mapping in mappings {
             guard let installed = mapping.installed, !installed.isEmpty else { continue }
             var localNames: [String] = [installed]
-            if let nsFont = NSFont(name: installed, size: 16) {
-                if let displayName = nsFont.displayName, !localNames.contains(displayName) {
+            if let ctFont = NativeFontCatalog.resolveInstalledCTFont(named: installed, size: 16) {
+                let psName = CTFontCopyPostScriptName(ctFont) as String
+                if !psName.isEmpty, !localNames.contains(psName) {
+                    localNames.append(psName)
+                }
+                let displayName = CTFontCopyDisplayName(ctFont) as String
+                if !displayName.isEmpty, !localNames.contains(displayName) {
                     localNames.append(displayName)
                 }
-                if let familyName = nsFont.familyName, !localNames.contains(familyName) {
+                let familyName = CTFontCopyFamilyName(ctFont) as String
+                if !familyName.isEmpty, !localNames.contains(familyName) {
                     localNames.append(familyName)
-                }
-            } else if let famFont = NSFontManager.shared.font(withFamily: installed, traits: [], weight: 5, size: 16) {
-                if !localNames.contains(famFont.fontName) {
-                    localNames.append(famFont.fontName)
                 }
             }
             let srcList = localNames
