@@ -1,186 +1,21 @@
 {
-  "features" : [
-    "specular-location"
-  ],
-  "fill" : {
-    "automatic-gradient" : "srgb:0.95500,0.93500,0.90000,1.00000"
-  },
+  "fill" : "automatic",
   "groups" : [
     {
-      "blur-material" : 0.1,
-      "hidden" : false,
-      "layers" : [
-        {
-          "image-name" : "kedao-handle-45-chum-leather-1024.svg",
-          "name" : "kedao-handle-45-chum-leather-1024"
-        },
-        {
-          "blend-mode" : "normal",
-          "fill-specializations" : [
-            {
-              "value" : {
-                "linear-gradient" : [
-                  "srgb:0.43137,0.20392,0.11373,1.00000",
-                  "srgb:0.23137,0.09412,0.04314,1.00000"
-                ],
-                "orientation" : {
-                  "start" : {
-                    "x" : 1,
-                    "y" : 0
-                  },
-                  "stop" : {
-                    "x" : 0,
-                    "y" : 1
-                  }
-                }
-              }
-            },
-            {
-              "appearance" : "dark",
-              "value" : {
-                "linear-gradient" : [
-                  "srgb:0.52941,0.26275,0.15686,1.00000",
-                  "srgb:0.29020,0.12549,0.06275,1.00000"
-                ]
-              }
-            }
-          ],
-          "glass" : true,
-          "hidden" : true,
-          "image-name" : "Kedao_Handle.svg",
-          "name" : "Handle",
-          "opacity" : 0.8,
-          "position" : {
-            "scale" : 1,
-            "translation-in-points" : [
-              0,
-              0
-            ]
-          }
-        },
-        {
-          "hidden" : true,
-          "image-name" : "kedao-handle-45-leather-1024.svg",
-          "name" : "kedao-handle-45-leather-1024"
-        },
-        {
-          "blend-mode" : "normal",
-          "fill" : {
-            "linear-gradient" : [
-              "srgb:0.90196,0.76471,0.45490,1.00000",
-              "srgb:0.61961,0.46275,0.16471,1.00000"
-            ],
-            "orientation" : {
-              "start" : {
-                "x" : 1,
-                "y" : 0
-              },
-              "stop" : {
-                "x" : 0,
-                "y" : 1
-              }
-            }
-          },
-          "glass" : true,
-          "hidden" : false,
-          "image-name" : "Kedao_Collar.svg",
-          "name" : "Collar",
-          "opacity" : 0.8,
-          "position" : {
-            "scale" : 1,
-            "translation-in-points" : [
-              0,
-              0
-            ]
-          }
-        },
-        {
-          "blend-mode" : "normal",
-          "fill-specializations" : [
-            {
-              "value" : {
-                "linear-gradient" : [
-                  "srgb:0.32157,0.34510,0.39216,1.00000",
-                  "srgb:0.86275,0.89020,0.93333,1.00000"
-                ],
-                "orientation" : {
-                  "start" : {
-                    "x" : 1,
-                    "y" : 0
-                  },
-                  "stop" : {
-                    "x" : -0.1395891488833052,
-                    "y" : 1.3734698547746629
-                  }
-                }
-              }
-            },
-            {
-              "appearance" : "dark",
-              "value" : {
-                "linear-gradient" : [
-                  "srgb:0.48627,0.52157,0.58039,1.00000",
-                  "srgb:0.89412,0.92157,0.96078,1.00000"
-                ]
-              }
-            }
-          ],
-          "glass" : true,
-          "hidden" : false,
-          "image-name" : "kedao-blade-45-1024 2.svg",
-          "name" : "kedao-blade-45-1024 2",
-          "opacity" : 0.8
-        }
-      ],
-      "lighting" : "combined",
-      "name" : "Tool",
-      "opacity" : 0.8,
-      "position" : {
-        "scale" : 1.1,
-        "translation-in-points" : [
-          0,
-          0
-        ]
-      },
-      "shadow" : {
-        "kind" : "layer-color",
-        "opacity" : 0.55
-      },
-      "specular" : "inside",
-      "translucency" : {
-        "enabled" : true,
-        "value" : 0.08
-      }
-    },
-    {
-      "blend-mode" : "hard-light",
-      "blur-material" : null,
-      "hidden" : false,
+      "name" : "Board",
       "layers" : [
         {
           "blend-mode" : "normal",
-          "fill-specializations" : [
-            {
-              "value" : "automatic"
-            },
-            {
-              "appearance" : "dark",
-              "value" : {
-                "solid" : "srgb:1.00000,0.92000,0.82000,1.00000"
-              }
-            }
-          ],
           "glass" : false,
-          "hidden" : false,
-          "image-name" : "CarvedGrid_Groove.svg",
-          "name" : "CarvedGrid_Groove",
+          "image-name" : "Board_dark.png",
+          "name" : "Board_dark",
           "opacity-specializations" : [
             {
-              "value" : 0.36
+              "value" : 0
             },
             {
               "appearance" : "dark",
-              "value" : 0.25
+              "value" : 1
             }
           ],
           "position" : {
@@ -193,20 +28,18 @@
         },
         {
           "blend-mode" : "normal",
-          "fill" : "automatic",
           "glass" : false,
-          "hidden-specializations" : [
+          "image-name" : "Board_light.png",
+          "name" : "Board_light",
+          "opacity-specializations" : [
             {
-              "value" : false
+              "value" : 1
             },
             {
               "appearance" : "dark",
-              "value" : true
+              "value" : 0
             }
           ],
-          "image-name" : "CarvedGrid_Highlight.svg",
-          "name" : "CarvedGrid_Highlight",
-          "opacity" : 0.48,
           "position" : {
             "scale" : 1,
             "translation-in-points" : [
@@ -216,104 +49,21 @@
           }
         }
       ],
-      "lighting" : "individual",
-      "name" : "CarvedGrid",
-      "opacity-specializations" : [
-        {
-          "value" : 0.5
-        },
-        {
-          "appearance" : "dark",
-          "value" : 0.45
-        },
-        {
-          "appearance" : "tinted",
-          "value" : 0.5
-        }
-      ],
-      "position" : {
-        "scale" : 1,
-        "translation-in-points" : [
-          0,
-          0
-        ]
-      },
       "shadow" : {
-        "kind" : "none",
-        "opacity" : 0.1
+        "kind" : "neutral",
+        "opacity" : 0.5
       },
       "specular" : false,
       "translucency" : {
         "enabled" : false,
-        "value" : 0
+        "value" : 0.5
       }
-    },
-    {
-      "blur-material" : 0.4,
-      "hidden" : false,
-      "layers" : [
-        {
-          "blend-mode" : "normal",
-          "fill" : "automatic",
-          "glass" : true,
-          "hidden" : false,
-          "image-name" : "WoodBoard.png",
-          "name" : "WoodBoard",
-          "opacity" : 1,
-          "position" : {
-            "scale" : 1,
-            "translation-in-points" : [
-              0,
-              0
-            ]
-          }
-        }
-      ],
-      "lighting" : "combined",
-      "name" : "Wood",
-      "opacity-specializations" : [
-        {
-          "value" : 0.96
-        },
-        {
-          "appearance" : "dark",
-          "value" : 0.88
-        },
-        {
-          "appearance" : "tinted",
-          "value" : 0.65
-        }
-      ],
-      "position" : {
-        "scale" : 1,
-        "translation-in-points" : [
-          0,
-          0
-        ]
-      },
-      "shadow" : {
-        "kind" : "layer-color",
-        "opacity" : 0.12
-      },
-      "specular" : "inside",
-      "translucency-specializations" : [
-        {
-          "value" : {
-            "enabled" : true,
-            "value" : 0.12
-          }
-        },
-        {
-          "appearance" : "tinted",
-          "value" : {
-            "enabled" : true,
-            "value" : 0.55
-          }
-        }
-      ]
     }
   ],
   "supported-platforms" : {
+    "circles" : [
+      "watchOS"
+    ],
     "squares" : "shared"
   }
 }
