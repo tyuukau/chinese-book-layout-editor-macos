@@ -20,17 +20,19 @@ struct AntialiasingText: NSViewRepresentable {
         nsView.lineBreakMode = .byTruncatingMiddle
         nsView.allowsExpansionToolTips = true
         nsView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        // Keep initial single-line field height regardless of preview font metrics
-        nsView.heightAnchor.constraint(equalToConstant: nsView.frame.height).isActive = true
+        nsView.setContentHuggingPriority(.required, for: .vertical)
 
         return nsView
     }
 
     func updateNSView(_ nsView: NSTextField, context: Context) {
+        let fontChanged = nsView.font != font
         nsView.stringValue = text
         nsView.font = font
         (nsView as? AntialiasingTextField)?.antialiasDisabled = antialiasDisabled
+        if fontChanged {
+            nsView.invalidateIntrinsicContentSize()
+        }
     }
 
     func antialiasDisabled(_ disabled: Bool = true) -> Self {

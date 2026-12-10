@@ -111,8 +111,11 @@ final class SettingsWindowController: NSWindowController {
         window.toolbarStyle = .preference
         window.minSize = NSSize(width: AppearanceSettingsView.minimumWidth, height: 220)
         window.contentMinSize = NSSize(width: AppearanceSettingsView.minimumWidth, height: 180)
-        window.setFrameAutosaveName("ChineseBookLayoutEditorSettingsWindow")
-        window.center()
+        let autosaveName = "ChineseBookLayoutEditorSettingsWindow"
+        window.setFrameAutosaveName(autosaveName)
+        if !window.setFrameUsingName(autosaveName) {
+            window.center()
+        }
 
         super.init(window: window)
     }
@@ -123,7 +126,6 @@ final class SettingsWindowController: NSWindowController {
     }
 
     func show() {
-        window?.center()
         showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
     }

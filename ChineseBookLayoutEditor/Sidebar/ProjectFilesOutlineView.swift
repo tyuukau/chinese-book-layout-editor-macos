@@ -103,6 +103,7 @@ struct ProjectFilesOutlineView: NSViewRepresentable {
         private var itemWrappers: [URL: OutlineNodeWrapper] = [:]
         private var rootWrappers: [OutlineNodeWrapper] = []
         private var expandedDirectories: Set<URL> = []
+        private var isApplyingProgrammaticSelection = false
         private var hasInitializedExpansion = false
         private var contextMenuTarget: ProjectFileNode?
 
@@ -153,6 +154,8 @@ struct ProjectFilesOutlineView: NSViewRepresentable {
             }
 
             if let outlineView {
+                isApplyingProgrammaticSelection = true
+                defer { isApplyingProgrammaticSelection = false }
                 if let activeFileURL,
                    let target = itemWrappers[ProjectFileService.canonicalURL(activeFileURL)] {
                     expandAncestors(of: target.node.url)
@@ -416,7 +419,7 @@ struct ProjectFilesOutlineView: NSViewRepresentable {
         // MARK: - NSOutlineViewDelegate
 
         func outlineViewSelectionDidChange(_ notification: Notification) {
-            guard let outlineView else { return }
+            guard !isApplyingProgrammaticSelection, let outlineView else { return }
             let row = outlineView.selectedRow
             if row >= 0, let wrapper = outlineView.item(atRow: row) as? OutlineNodeWrapper {
                 onSelectNode(wrapper.node.url)

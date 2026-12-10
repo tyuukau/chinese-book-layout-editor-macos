@@ -239,6 +239,8 @@ final class CtexHoverPopoverController {
 
         let fittingSize: NSSize
         if let hosting = panel.contentView?.subviews.first as? NSHostingView<CtexHoverContentView> {
+            hosting.rootView = CtexHoverContentView(model: model)
+            hosting.invalidateIntrinsicContentSize()
             hosting.layoutSubtreeIfNeeded()
             let intrinsic = hosting.fittingSize
             fittingSize = NSSize(

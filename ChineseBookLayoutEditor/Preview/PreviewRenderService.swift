@@ -305,21 +305,23 @@ struct NodePreviewRenderService: PreviewRenderService {
         )
     }
 
-    private static func renderSVGAsset(svgText: String) throws -> PreviewPageSVG {
-        let nsText = svgText as NSString
-        guard let svgTagRegex = try? NSRegularExpression(pattern: "<svg\\b([^>]*)>", options: [.caseInsensitive, .dotMatchesLineSeparators]),
-              let match = svgTagRegex.firstMatch(in: svgText, range: NSRange(location: 0, length: nsText.length)) else {
+    static func renderSVGAsset(svgText: String) throws -> PreviewPageSVG {
+        let doc: XMLDocument
+        do {
+            doc = try XMLDocument(xmlString: svgText, options: [])
+        } catch {
+            throw PreviewRenderError.renderFailed("Invalid SVG file: \(error.localizedDescription)")
+        }
+
+        guard let root = doc.rootElement(),
+              root.localName?.lowercased() == "svg" || root.name?.lowercased() == "svg" else {
             throw PreviewRenderError.renderFailed("Invalid SVG file: missing <svg> root element.")
         }
 
-        let attrs = nsText.substring(with: match.range(at: 1))
         var width: Double = 600
         var height: Double = 600
-        var viewBoxString: String?
 
-        if let vbRegex = try? NSRegularExpression(pattern: "\\bviewBox\\s*=\\s*[\"']([^\"']+)[\"']", options: [.caseInsensitive]),
-           let vbMatch = vbRegex.firstMatch(in: attrs, range: NSRange(location: 0, length: (attrs as NSString).length)) {
-            let rawVB = (attrs as NSString).substring(with: vbMatch.range(at: 1))
+        if let rawVB = root.attribute(forName: "viewBox")?.stringValue {
             let parts = rawVB
                 .trimmingCharacters(in: .whitespacesAndNewlines)
                 .components(separatedBy: CharacterSet(charactersIn: " ,\t\r\n"))
@@ -328,38 +330,30 @@ struct NodePreviewRenderService: PreviewRenderService {
             if parts.count == 4, parts[2] > 0, parts[3] > 0 {
                 width = parts[2]
                 height = parts[3]
-                viewBoxString = "\(parts[0]) \(parts[1]) \(parts[2]) \(parts[3])"
             }
+        } else if let rawW = root.attribute(forName: "width")?.stringValue,
+                  let rawH = root.attribute(forName: "height")?.stringValue,
+                  let w = parseNumericSVGDimension(rawW),
+                  let h = parseNumericSVGDimension(rawH),
+                  w > 0, h > 0 {
+            width = w
+            height = h
         }
 
-        if viewBoxString == nil {
-            let attrNS = attrs as NSString
-            let wRegex = try? NSRegularExpression(pattern: "\\bwidth\\s*=\\s*[\"']\\s*([0-9.]+)", options: [.caseInsensitive])
-            let hRegex = try? NSRegularExpression(pattern: "\\bheight\\s*=\\s*[\"']\\s*([0-9.]+)", options: [.caseInsensitive])
-            if let wm = wRegex?.firstMatch(in: attrs, range: NSRange(location: 0, length: attrNS.length)),
-               let hm = hRegex?.firstMatch(in: attrs, range: NSRange(location: 0, length: attrNS.length)),
-               let w = Double(attrNS.substring(with: wm.range(at: 1))),
-               let h = Double(attrNS.substring(with: hm.range(at: 1))),
-               w > 0, h > 0 {
-                width = w
-                height = h
-            }
-            viewBoxString = "0 0 \(width) \(height)"
-        }
-
-        let start = match.range.location + match.range.length
-        let endRange = nsText.range(of: "</svg>", options: [.backwards, .caseInsensitive])
-        let innerMarkup: String
-        if endRange.location != NSNotFound && endRange.location >= start {
-            innerMarkup = nsText.substring(with: NSRange(location: start, length: endRange.location - start))
-        } else {
-            innerMarkup = nsText.substring(from: start)
-        }
-
+        // Embed the original SVG via base64 data URI inside <image> so all root attributes are
+        // preserved while WebKit's SVG-as-image sandbox blocks any embedded <script> execution.
+        let base64 = Data(svgText.utf8).base64EncodedString()
         let normalizedSVG = """
-        <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="\(viewBoxString ?? "0 0 \(width) \(height)")" width="\(width)" height="\(height)">\(innerMarkup)</svg>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 \(width) \(height)" width="\(width)" height="\(height)"><image href="data:image/svg+xml;base64,\(base64)" width="\(width)" height="\(height)" preserveAspectRatio="xMidYMid meet"/></svg>
         """
         return PreviewPageSVG(index: 0, width: width, height: height, svg: normalizedSVG)
+    }
+
+    private static func parseNumericSVGDimension(_ raw: String) -> Double? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.hasSuffix("%") else { return nil }
+        let numericPrefix = trimmed.prefix { $0.isNumber || $0 == "." }
+        return Double(numericPrefix)
     }
 
     private static func renderRasterImageAsset(at url: URL, fileExtension ext: String) throws -> PreviewPageSVG {

@@ -13,9 +13,13 @@ private enum EditorPopoverKind: Hashable {
 
 @MainActor
 private final class InstantPopoverController: NSObject, NSPopoverDelegate {
+    private struct WeakAnchor {
+        weak var view: NSView?
+    }
+
     private let popover: NSPopover
     private var activeKind: EditorPopoverKind?
-    var anchors: [EditorPopoverKind: NSView] = [:]
+    private var anchors: [EditorPopoverKind: WeakAnchor] = [:]
 
     override init() {
         let p = NSPopover()
@@ -26,6 +30,12 @@ private final class InstantPopoverController: NSObject, NSPopoverDelegate {
         p.delegate = self
     }
 
+    func setAnchor(_ view: NSView, for kind: EditorPopoverKind) {
+        if anchors[kind]?.view !== view {
+            anchors[kind] = WeakAnchor(view: view)
+        }
+    }
+
     func toggle<Content: View>(kind: EditorPopoverKind, @ViewBuilder content: () -> Content) {
         if popover.isShown && activeKind == kind {
             close()
@@ -34,11 +44,10 @@ private final class InstantPopoverController: NSObject, NSPopoverDelegate {
         if popover.isShown {
             popover.close()
         }
-        guard let anchor = anchors[kind], anchor.window != nil else { return }
+        guard let anchor = anchors[kind]?.view, anchor.window != nil else { return }
         let hosting = NSHostingController(rootView: AnyView(content()))
         hosting.sizingOptions = .preferredContentSize
         popover.contentViewController = hosting
-        popover.contentSize = hosting.view.fittingSize
         activeKind = kind
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
     }
@@ -61,9 +70,7 @@ private struct PopoverAnchorCapture: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView(frame: .zero)
-        DispatchQueue.main.async {
-            onResolve(view)
-        }
+        onResolve(view)
         return view
     }
 
@@ -248,7 +255,7 @@ struct EditorToolsBarView: View {
         .help(help)
         .background(
             PopoverAnchorCapture { view in
-                popoverController.anchors[kind] = view
+                popoverController.setAnchor(view, for: kind)
             }
         )
     }

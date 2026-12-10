@@ -8,6 +8,7 @@ struct ThemeView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     @State private var selection: String = ""
+    @State private var isSyncingSelection: Bool = false
     @State private var theme: Theme = Theme()
     @State private var isBundled: Bool = false
     @State private var errorMessage: String?
@@ -47,7 +48,12 @@ struct ThemeView: View {
         }
         .onChange(of: selection) { _, newValue in
             guard !newValue.isEmpty else { return }
-            applySelection(named: newValue)
+            if isSyncingSelection {
+                isSyncingSelection = false
+                loadTheme(named: newValue)
+            } else {
+                applySelection(named: newValue)
+            }
         }
         .alert(
             "Theme Error",
@@ -79,7 +85,6 @@ struct ThemeView: View {
 
     private var currentSystemIsDark: Bool {
         colorScheme == .dark
-            || NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
     }
 
     private func selectDefaultTheme() {
@@ -87,6 +92,7 @@ struct ThemeView: View {
         if selection == resolved {
             loadTheme(named: resolved)
         } else {
+            isSyncingSelection = true
             selection = resolved
         }
     }

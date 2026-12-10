@@ -9,10 +9,8 @@ final class GoToSourceIndicatorView: NSView {
     static let tipInsetX: CGFloat = (2.5 / 32.0) * 45.0
     static let animationDuration: CFTimeInterval = 3.0
 
-    private static weak var activeIndicator: GoToSourceIndicatorView?
-
     private let arrowLayer = CAShapeLayer()
-    private var cleanupWorkItem: DispatchWorkItem?
+    private var isDismissed = false
 
     override var isFlipped: Bool { true }
 
@@ -79,7 +77,7 @@ final class GoToSourceIndicatorView: NSView {
         editorFrameInHost: NSRect,
         lineRectInHost: NSRect
     ) -> GoToSourceIndicatorView {
-        dismissActive()
+        dismissActive(in: hostView)
 
         let size = indicatorSize
         let x = round(editorFrameInHost.maxX - tipInsetX)
@@ -89,14 +87,16 @@ final class GoToSourceIndicatorView: NSView {
 
         let indicator = GoToSourceIndicatorView(frame: frame)
         hostView.addSubview(indicator, positioned: .above, relativeTo: nil)
-        activeIndicator = indicator
         indicator.startAnimations()
         return indicator
     }
 
-    static func dismissActive() {
-        activeIndicator?.dismiss()
-        activeIndicator = nil
+    static func dismissActive(in hostView: NSView) {
+        for subview in hostView.subviews {
+            if let existing = subview as? GoToSourceIndicatorView {
+                existing.dismiss()
+            }
+        }
     }
 
     private func startAnimations() {
@@ -130,6 +130,12 @@ final class GoToSourceIndicatorView: NSView {
         group.duration = duration
         group.fillMode = .forwards
         group.isRemovedOnCompletion = false
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in
+            MainActor.assumeIsolated {
+                self?.dismiss()
+            }
+        }
         rootLayer.add(group, forKey: "cm-goto-fade")
 
         // 2. Circular orbit (matches @keyframes cm-goto-circle: 2 full revolutions, radius 2.5pt)
@@ -145,22 +151,14 @@ final class GoToSourceIndicatorView: NSView {
         orbitAnim.calculationMode = .paced
         orbitAnim.timingFunction = CAMediaTimingFunction(name: .linear)
         arrowLayer.add(orbitAnim, forKey: "cm-goto-circle")
-
-        let workItem = DispatchWorkItem { [weak self] in
-            self?.dismiss()
-        }
-        cleanupWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.15, execute: workItem)
+        CATransaction.commit()
     }
 
     func dismiss() {
-        cleanupWorkItem?.cancel()
-        cleanupWorkItem = nil
+        guard !isDismissed else { return }
+        isDismissed = true
         layer?.removeAllAnimations()
         arrowLayer.removeAllAnimations()
         removeFromSuperview()
-        if Self.activeIndicator === self {
-            Self.activeIndicator = nil
-        }
     }
 }

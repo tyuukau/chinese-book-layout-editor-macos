@@ -320,9 +320,14 @@ private enum AnnotationSVGLoader {
 
         let loaded: NSImage?
         if let filename = fileMap[id] {
-            let url = Bundle.main.url(forResource: filename, withExtension: "svg", subdirectory: "annotations")
-                ?? submoduleAnnotationsDir.appendingPathComponent("\(filename).svg")
-            if let rawSVG = try? String(contentsOf: url, encoding: .utf8) {
+            var resolvedURL = Bundle.main.url(forResource: filename, withExtension: "svg", subdirectory: "annotations")
+            if resolvedURL == nil,
+               ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+                || Bundle.main.bundlePath.contains("/DerivedData/") {
+                resolvedURL = submoduleAnnotationsDir.appendingPathComponent("\(filename).svg")
+            }
+            if let url = resolvedURL,
+               let rawSVG = try? String(contentsOf: url, encoding: .utf8) {
                 let paddedSVG = padSVGViewBox(rawSVG, fraction: 0.10)
                 loaded = paddedSVG.data(using: .utf8).flatMap { NSImage(data: $0) }
             } else {

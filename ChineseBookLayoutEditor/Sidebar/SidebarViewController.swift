@@ -276,9 +276,12 @@ final class SidebarViewController: NSViewController {
                 guard response == .alertFirstButtonReturn else { return }
                 onConfirm(textField.stringValue)
             }
-            DispatchQueue.main.async(execute: focusSelection)
+            alert.window.makeFirstResponder(textField)
+            focusSelection()
         } else {
-            DispatchQueue.main.async(execute: focusSelection)
+            alert.layout()
+            alert.window.makeFirstResponder(textField)
+            focusSelection()
             let response = alert.runModal()
             if response == .alertFirstButtonReturn {
                 onConfirm(textField.stringValue)

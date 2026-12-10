@@ -747,7 +747,7 @@ final class CtexDocumentTests: XCTestCase {
         XCTAssertEqual(svgOutput.pages.count, 1)
         XCTAssertEqual(svgOutput.pages[0].width, 320, accuracy: 0.01)
         XCTAssertEqual(svgOutput.pages[0].height, 240, accuracy: 0.01)
-        XCTAssertTrue(svgOutput.pages[0].svg.contains("<circle"))
+        XCTAssertTrue(svgOutput.pages[0].svg.contains("data:image/svg+xml;base64,"))
 
         // 2. PNG raster image renders itself as an embedded SVG image sheet
         let pngURL = tmpDir.appendingPathComponent("sample.png")
@@ -1513,5 +1513,37 @@ final class CtexDocumentTests: XCTestCase {
         doc.state.updateText("宇宙洪荒日月")
         XCTAssertEqual(doc.state.currentCJKVCount, 6)
         XCTAssertEqual(doc.state.projectCJKVCount, 10)
+    }
+
+    func testRenderSVGAssetSandboxesScriptsAndPreservesDimensions() throws {
+        let svgWithScript = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!-- <svg width="1" height="1"> -->
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 240" fill="red">
+          <script>window.webkit.messageHandlers.previewGoToSource.postMessage("x");</script>
+          <rect width="320" height="240"/>
+        </svg>
+        """
+        let page = try NodePreviewRenderService.renderSVGAsset(svgText: svgWithScript)
+        XCTAssertEqual(page.width, 320)
+        XCTAssertEqual(page.height, 240)
+        XCTAssertTrue(page.svg.contains("data:image/svg+xml;base64,"))
+        XCTAssertFalse(page.svg.contains("<script>"))
+    }
+
+    func testGoToSourceIndicatorIsScopedPerHostView() {
+        let hostA = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        let hostB = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        let editorFrame = NSRect(x: 0, y: 0, width: 300, height: 400)
+        let lineRect = NSRect(x: 0, y: 100, width: 200, height: 20)
+
+        let indA = GoToSourceIndicatorView.show(in: hostA, editorFrameInHost: editorFrame, lineRectInHost: lineRect)
+        let indB = GoToSourceIndicatorView.show(in: hostB, editorFrameInHost: editorFrame, lineRectInHost: lineRect)
+
+        XCTAssertTrue(indA.superview === hostA)
+        XCTAssertTrue(indB.superview === hostB)
+
+        indA.dismiss()
+        indB.dismiss()
     }
 }

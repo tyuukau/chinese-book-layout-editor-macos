@@ -90,7 +90,7 @@ final class LineNumberView: NSRulerView {
             object: textView,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 self?.updateThickness()
                 self?.needsDisplay = true
             }
@@ -100,7 +100,7 @@ final class LineNumberView: NSRulerView {
             object: textView,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 self?.needsDisplay = true
             }
         })
@@ -109,7 +109,7 @@ final class LineNumberView: NSRulerView {
             object: scrollView.contentView,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 self?.needsDisplay = true
             }
         })
@@ -118,7 +118,7 @@ final class LineNumberView: NSRulerView {
             object: textView,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 self?.updateThickness()
                 self?.needsDisplay = true
             }

@@ -11,6 +11,7 @@ final class MainSplitViewController: NSSplitViewController {
     let previewViewController: PreviewViewController
 
     private static let autosaveKey = "MainSplitViewV2"
+    private static let hasSavedLayoutDefaultsKey = "MainSplitViewHasSavedLayoutV2"
     private var didApplyInitialProportions = false
     private var goToPreviewTask: Task<Void, Never>?
     private var goToSourceTask: Task<Void, Never>?
@@ -99,20 +100,28 @@ final class MainSplitViewController: NSSplitViewController {
 
     private func applyInitialProportionsIfNeeded() {
         guard !didApplyInitialProportions else { return }
-        didApplyInitialProportions = true
-
-        let autosaveDefaultsKey = "NSSplitView Subview Frames \(Self.autosaveKey)"
-        guard UserDefaults.standard.array(forKey: autosaveDefaultsKey) == nil else { return }
+        if UserDefaults.standard.bool(forKey: Self.hasSavedLayoutDefaultsKey) {
+            didApplyInitialProportions = true
+            return
+        }
 
         let totalWidth = splitView.bounds.width
         guard totalWidth > 700 else { return }
 
+        didApplyInitialProportions = true
         let sidebarWidth: CGFloat = 268
         let remainingWidth = totalWidth - sidebarWidth
         let textDividerPosition = sidebarWidth + floor(remainingWidth * 0.5)
 
         splitView.setPosition(sidebarWidth, ofDividerAt: 0)
         splitView.setPosition(textDividerPosition, ofDividerAt: 1)
+    }
+
+    override func splitViewDidResizeSubviews(_ notification: Notification) {
+        super.splitViewDidResizeSubviews(notification)
+        if didApplyInitialProportions, view.window != nil {
+            UserDefaults.standard.set(true, forKey: Self.hasSavedLayoutDefaultsKey)
+        }
     }
 
     override func toggleSidebar(_ sender: Any?) {

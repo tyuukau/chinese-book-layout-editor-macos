@@ -125,6 +125,9 @@ struct AppearanceSettingsView: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 16)
         .frame(minWidth: Self.minimumWidth, idealWidth: Self.minimumWidth)
+        .onDisappear {
+            fontPickerCoordinator.detachIfTarget()
+        }
     }
 }
 
@@ -139,6 +142,14 @@ private final class FontPickerCoordinator: NSObject {
         manager.action = #selector(changeFont(_:))
         manager.setSelectedFont(currentFont, isMultiple: false)
         manager.orderFrontFontPanel(self)
+    }
+
+    func detachIfTarget() {
+        let manager = NSFontManager.shared
+        if manager.target === self {
+            manager.target = nil
+        }
+        onSelect = nil
     }
 
     @objc func changeFont(_ sender: Any?) {

@@ -229,7 +229,7 @@ final class ThemeManager {
     }
 
     func selectTheme(named name: String, inDarkMode: Bool, settings: AppSettings = .shared) {
-        let isDarkTheme = Self.isDark(name: name)
+        let isDarkTheme = theme(named: name).isDarkTheme
         let usesDark = effectiveUsesDark(inDarkMode: inDarkMode, settings: settings)
         settings.pinsThemeAppearance = (isDarkTheme != usesDark)
         settings.themeName = name

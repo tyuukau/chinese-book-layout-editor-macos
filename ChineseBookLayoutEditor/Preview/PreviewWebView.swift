@@ -287,7 +287,13 @@ struct PreviewWebView: NSViewRepresentable {
             guard abs(zoom - lastZoom) > 0.001, let webView else { return }
             lastZoom = zoom
             if isDocumentReady {
-                webView.evaluateJavaScript("window.__applyZoom && window.__applyZoom(\(zoom));")
+                webView.callAsyncJavaScript(
+                    "window.__applyZoom && window.__applyZoom(zoom);",
+                    arguments: ["zoom": zoom],
+                    in: nil,
+                    in: .page,
+                    completionHandler: nil
+                )
             }
         }
 
@@ -309,7 +315,13 @@ struct PreviewWebView: NSViewRepresentable {
             lastTopInset = topInset
             applyObscuredInsets(topInset, on: webView)
             if isDocumentReady && !Self.usesNativeObscuredInsets {
-                webView.evaluateJavaScript("window.__applyTopInset && window.__applyTopInset(\(topInset));")
+                webView.callAsyncJavaScript(
+                    "window.__applyTopInset && window.__applyTopInset(inset);",
+                    arguments: ["inset": topInset],
+                    in: nil,
+                    in: .page,
+                    completionHandler: nil
+                )
             }
         }
 
@@ -318,16 +330,24 @@ struct PreviewWebView: NSViewRepresentable {
             lastHighlightFillCSS = fillCSS
             lastHighlightOutlineCSS = outlineCSS
             guard isDocumentReady else { return }
-            let fillArg = (try? String(data: JSONEncoder().encode(fillCSS), encoding: .utf8)) ?? "\"rgba(10,132,255,0.24)\""
-            let outlineArg = (try? String(data: JSONEncoder().encode(outlineCSS), encoding: .utf8)) ?? "\"rgba(10,132,255,0.95)\""
-            webView.evaluateJavaScript("window.__applyHighlightColors && window.__applyHighlightColors(\(fillArg), \(outlineArg));")
+            webView.callAsyncJavaScript(
+                "window.__applyHighlightColors && window.__applyHighlightColors(fill, outline);",
+                arguments: ["fill": fillCSS, "outline": outlineCSS],
+                in: nil,
+                in: .page,
+                completionHandler: nil
+            )
         }
 
         private func applyDebugOverlays(pages: [PreviewPageSVG], in webView: WKWebView) {
             let overlays = pages.map(\.debugOverlaySvg)
-            guard let data = try? JSONEncoder().encode(overlays),
-                  let json = String(data: data, encoding: .utf8) else { return }
-            webView.evaluateJavaScript("window.__setDebugOverlays && window.__setDebugOverlays(\(json));")
+            webView.callAsyncJavaScript(
+                "window.__setDebugOverlays && window.__setDebugOverlays(overlays);",
+                arguments: ["overlays": overlays],
+                in: nil,
+                in: .page,
+                completionHandler: nil
+            )
         }
 
         func scrollToPage(_ oneBasedPage: Int) {
@@ -337,7 +357,13 @@ struct PreviewWebView: NSViewRepresentable {
             }
             deferredScrollPage = nil
             let index = max(0, oneBasedPage - 1)
-            webView.evaluateJavaScript("window.__scrollToPage && window.__scrollToPage(\(index));")
+            webView.callAsyncJavaScript(
+                "window.__scrollToPage && window.__scrollToPage(index);",
+                arguments: ["index": index],
+                in: nil,
+                in: .page,
+                completionHandler: nil
+            )
         }
 
         func applyHighlight(_ request: PreviewHighlightRequest) {
@@ -352,18 +378,18 @@ struct PreviewWebView: NSViewRepresentable {
 
         private func executeHighlight(_ request: PreviewHighlightRequest, in webView: WKWebView) {
             guard let targetsData = try? JSONEncoder().encode(request.targets),
-                  let targetsJSON = String(data: targetsData, encoding: .utf8) else { return }
-            let activeFileLiteral: String
-            if let file = request.activeFile,
-               let fileData = try? JSONEncoder().encode(file),
-               let encodedFile = String(data: fileData, encoding: .utf8) {
-                activeFileLiteral = encodedFile
-            } else {
-                activeFileLiteral = "null"
-            }
-            let showOverlayLiteral = request.showOverlay ? "true" : "false"
-            webView.evaluateJavaScript(
-                "window.__highlightPreviewTargets && window.__highlightPreviewTargets(\(targetsJSON), \(activeFileLiteral), \(showOverlayLiteral));"
+                  let targetsObj = try? JSONSerialization.jsonObject(with: targetsData) else { return }
+            let args: [String: Any] = [
+                "targets": targetsObj,
+                "activeFile": request.activeFile ?? NSNull(),
+                "showOverlay": request.showOverlay
+            ]
+            webView.callAsyncJavaScript(
+                "window.__highlightPreviewTargets && window.__highlightPreviewTargets(targets, activeFile, showOverlay);",
+                arguments: args,
+                in: nil,
+                in: .page,
+                completionHandler: nil
             )
         }
 
@@ -371,9 +397,21 @@ struct PreviewWebView: NSViewRepresentable {
             isDocumentReady = true
             applyObscuredInsets(lastTopInset, on: webView)
             if !Self.usesNativeObscuredInsets {
-                webView.evaluateJavaScript("window.__applyTopInset && window.__applyTopInset(\(lastTopInset));")
+                webView.callAsyncJavaScript(
+                    "window.__applyTopInset && window.__applyTopInset(inset);",
+                    arguments: ["inset": lastTopInset],
+                    in: nil,
+                    in: .page,
+                    completionHandler: nil
+                )
             }
-            webView.evaluateJavaScript("window.__applyZoom && window.__applyZoom(\(lastZoom));")
+            webView.callAsyncJavaScript(
+                "window.__applyZoom && window.__applyZoom(zoom);",
+                arguments: ["zoom": lastZoom],
+                in: nil,
+                in: .page,
+                completionHandler: nil
+            )
             if let deferred = deferredHighlightRequest {
                 deferredHighlightRequest = nil
                 deferredScrollPage = nil
@@ -381,11 +419,20 @@ struct PreviewWebView: NSViewRepresentable {
             } else if let targetPage = deferredScrollPage {
                 deferredScrollPage = nil
                 let index = max(0, targetPage - 1)
-                webView.evaluateJavaScript("window.__scrollToPage && window.__scrollToPage(\(index));")
+                webView.callAsyncJavaScript(
+                    "window.__scrollToPage && window.__scrollToPage(index);",
+                    arguments: ["index": index],
+                    in: nil,
+                    in: .page,
+                    completionHandler: nil
+                )
             } else if savedScrollRatio > 0.001 {
-                let ratio = savedScrollRatio
-                webView.evaluateJavaScript(
-                    "(() => { const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight); window.scrollTo(0, max * \(ratio)); })()"
+                webView.callAsyncJavaScript(
+                    "const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight); window.scrollTo(0, max * ratio);",
+                    arguments: ["ratio": savedScrollRatio],
+                    in: nil,
+                    in: .page,
+                    completionHandler: nil
                 )
             }
         }

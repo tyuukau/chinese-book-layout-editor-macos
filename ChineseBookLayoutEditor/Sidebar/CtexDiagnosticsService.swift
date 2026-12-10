@@ -152,14 +152,18 @@ enum CtexDiagnosticsService {
             candidates.append(bundled)
         }
 
-        // Walk up from bundle / source paths to locate the submodule or sibling repo during development
         let fileManager = FileManager.default
-        let sourceRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent() // Sidebar
-            .deletingLastPathComponent() // ChineseBookLayoutEditor
-            .deletingLastPathComponent() // chinese-book-layout-editor-macos
-        candidates.append(sourceRoot.appendingPathComponent("chinese-book-layout-editor"))
-        candidates.append(sourceRoot.deletingLastPathComponent().appendingPathComponent("chinese-book-layout-editor"))
+        let isDevOrTest = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            || Bundle.main.bundlePath.contains("/DerivedData/")
+        if isDevOrTest {
+            // Walk up from source paths to locate the submodule or sibling repo during development/tests
+            let sourceRoot = URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent() // Sidebar
+                .deletingLastPathComponent() // ChineseBookLayoutEditor
+                .deletingLastPathComponent() // chinese-book-layout-editor-macos
+            candidates.append(sourceRoot.appendingPathComponent("chinese-book-layout-editor"))
+            candidates.append(sourceRoot.deletingLastPathComponent().appendingPathComponent("chinese-book-layout-editor"))
+        }
 
         // Prefer a candidate with node_modules installed (needed by scene/build.js -> clipper-lib)
         for candidate in candidates {
