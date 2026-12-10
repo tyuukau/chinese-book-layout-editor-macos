@@ -38,7 +38,14 @@ final class EditorTextView: NSTextView {
     var onWillLoseFocusOrMouseDown: (() -> Void)?
     var onToggleFoldAtLine: ((Int) -> Void)?
     var onWillMutateText: ((NSRange, String?) -> Void)?
+    var onSelectMatchRange: ((NSRange) -> Void)?
     var foldingState: CodeFoldingState?
+
+    lazy var textFinder: TextFinder = {
+        let finder = TextFinder()
+        finder.client = self
+        return finder
+    }()
     private var contextMenuTargetRange: NSRange?
     private var contextMenuFoldLine: Int?
     private var hoverTrackingArea: NSTrackingArea?
@@ -70,9 +77,9 @@ final class EditorTextView: NSTextView {
         self.isAutomaticDashSubstitutionEnabled = false
         self.isAutomaticTextReplacementEnabled = false
         self.isAutomaticSpellingCorrectionEnabled = false
-        self.usesFindBar = true
+        self.usesFindBar = false
         self.usesFontPanel = false
-        self.isIncrementalSearchingEnabled = true
+        self.isIncrementalSearchingEnabled = false
         self.postsFrameChangedNotifications = true
         self.typingAttributes[.font] = self.editorFont
     }
@@ -480,5 +487,48 @@ final class EditorTextView: NSTextView {
         let targetLen = max(0, min(updatedLength - targetLoc, item.selectionLength))
         setSelectedRange(NSRange(location: targetLoc, length: targetLen))
         return true
+    }
+
+    // MARK: - TextFinderClient
+
+    override func performTextFinderAction(_ sender: Any?) {
+        performEditorTextFinderAction(sender)
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(performTextFinderAction(_:))
+            || item.action == #selector(performEditorTextFinderAction(_:))
+        {
+            guard let action = TextFinder.Action(rawValue: item.tag) else { return false }
+            return textFinder.validateAction(action)
+        }
+        if item.action == #selector(matchNext(_:)) {
+            return textFinder.validateAction(.nextMatch)
+        }
+        if item.action == #selector(matchPrevious(_:)) {
+            return textFinder.validateAction(.previousMatch)
+        }
+        return super.validateUserInterfaceItem(item)
+    }
+}
+
+extension EditorTextView: TextFinderClient {
+    @objc func performEditorTextFinderAction(_ sender: Any?) {
+        guard let tag = (sender as? any NSValidatedUserInterfaceItem)?.tag ?? (sender as? NSControl)?.tag,
+              let action = TextFinder.Action(rawValue: tag)
+        else { return }
+        textFinder.performAction(action)
+    }
+
+    @objc func matchNext(_ sender: Any?) {
+        textFinder.performAction(.nextMatch)
+    }
+
+    @objc func matchPrevious(_ sender: Any?) {
+        textFinder.performAction(.previousMatch)
+    }
+
+    @objc func incrementalSearch(_ sender: Any?) {
+        textFinder.incrementalSearch()
     }
 }

@@ -194,6 +194,19 @@ final class CtexDocumentState {
     }
 
     @discardableResult
+    func updateOpenBufferContent(for url: URL, newContent: String) -> Bool {
+        let canonical = ProjectFileService.canonicalURL(url)
+        guard let idx = openBuffers.firstIndex(where: { $0.canonicalURL == canonical }) else {
+            return false
+        }
+        if openBuffers[idx].content != newContent {
+            openBuffers[idx].content = newContent
+            recomputeMetrics()
+        }
+        return true
+    }
+
+    @discardableResult
     func ensureOpenBuffer(url: URL, content: String, savedContent: String? = nil) -> EditorBuffer {
         let canonical = ProjectFileService.canonicalURL(url)
         if let idx = openBuffers.firstIndex(where: { $0.canonicalURL == canonical }) {

@@ -57,6 +57,15 @@ final class MainSplitViewController: NSSplitViewController {
         self.sidebarViewController = SidebarViewController(document: document) { [weak textVC] line in
             textVC?.jumpTo(line: line)
         }
+        self.sidebarViewController.onSelectRangeInActiveBuffer = { [weak textVC] range in
+            guard let textVC else { return }
+            textVC.selectAndRevealRange(range)
+            textVC.textView.showFindIndicator(for: range)
+        }
+        self.sidebarViewController.onReplaceInActiveBuffer = { [weak textVC] strings, ranges, actionName in
+            guard let textVC else { return false }
+            return textVC.textView.replace(with: strings, ranges: ranges, selectedRanges: nil, actionName: actionName)
+        }
         self.previewViewController = PreviewViewController(document: document)
         super.init(nibName: nil, bundle: nil)
     }

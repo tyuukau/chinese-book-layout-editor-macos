@@ -86,6 +86,9 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
 
         wireCodeFolding()
         wireCompletionAndHover()
+        textView.onSelectMatchRange = { [weak self] range in
+            self?.unfoldEnclosingFolds(at: range.location)
+        }
     }
 
     override func viewDidLoad() {
@@ -157,6 +160,7 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
                 guard let self else { return }
                 self.isSwitchingBuffer = true
                 self.dismissEditorPopovers()
+                self.textView.textFinder.clearTemporaryHighlights()
                 self.pruneClosedUndoManagers()
 
                 let nextText = self.document.state.text
@@ -284,9 +288,7 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
     }
 
     func showFindBar() {
-        let item = NSMenuItem()
-        item.tag = Int(NSTextFinder.Action.showFindInterface.rawValue)
-        textView.performFindPanelAction(item)
+        textView.textFinder.performAction(.showFindInterface)
     }
 
     func jumpTo(line targetLine: Int) {

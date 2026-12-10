@@ -12,6 +12,7 @@ This project incorporates and adapts code, color themes, and dynamically linked 
 ### Components Used / Adapted
 - Bundled color theme palettes in `ChineseBookLayoutEditor/Resources/Themes/*.theme` (adapted from CotEditor's built-in themes, retaining original author `"1024jp"` and `"Apache-2.0"` metadata).
 - Adapted AppKit/SwiftUI editor and appearance patterns (`LayoutManager`, `LineNumberView`, `EditorTextView`, `AntialiasingText`, `ThemeView`, and `ThemeManager`).
+- Adapted Find & Replace engine, regex syntax highlighter, and floating Find panel (`TextFind`, `FindProgress`, `TextFinder`, `TextFinderSettings`, `RegexHighlighting`, `FindPanelController`, `FindPanelContentViewController`, `FindPanelFieldView`, `FindPanelResultView`, `FindPanelButtonView`, `FindSettingsView`, `RegularExpressionReferenceView`, and `FindProgressView`).
 
 ### Apache License, Version 2.0 Notice
 Licensed under the Apache License, Version 2.0 (the "License");

@@ -2,7 +2,7 @@ import SwiftUI
 
 enum SidebarTab: String, CaseIterable, Identifiable {
     case files = "Files & Outline"
-    case search = "Search"
+    case search = "Search & Replace in Project (⇧⌘F)"
     case problems = "Problems"
     case character = "Inspector"
 
@@ -17,21 +17,30 @@ enum SidebarTab: String, CaseIterable, Identifiable {
     }
 }
 
+@MainActor
+@Observable
+final class SidebarNavigationState {
+    var selectedTab: SidebarTab = .files
+    var focusSearchTrigger: Int = 0
+}
+
 struct SidebarView: View {
     let state: CtexDocumentState
+    @Bindable var navigationState: SidebarNavigationState
     let onOpenFile: (URL) -> Void
     let onOpenFileAtLine: (URL, Int) -> Void
     let onJumpToLine: (Int) -> Void
+    let onSelectSearchMatch: (URL?, NSRange, Bool) -> Void
+    let onReplaceInProject: (ProjectReplaceRequest) -> ProjectReplaceSummary?
     var fileActions: ProjectFileActions = ProjectFileActions()
 
-    @State private var selectedTab: SidebarTab = .files
     @State private var selectedNodeURL: URL?
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Spacer(minLength: 0)
-                Picker("Sidebar Mode", selection: $selectedTab) {
+                Picker("Sidebar Mode", selection: $navigationState.selectedTab) {
                     ForEach(SidebarTab.allCases) { tab in
                         Image(systemName: tab.symbolName)
                             .help(tab.rawValue)
@@ -46,14 +55,15 @@ struct SidebarView: View {
             .padding(.horizontal, 10)
             .frame(height: 28)
 
-            switch selectedTab {
+            switch navigationState.selectedTab {
             case .files:
                 filesAndOutlineSplit
             case .search:
                 SidebarSearchView(
                     state: state,
-                    onOpenFileAtLine: onOpenFileAtLine,
-                    onJumpToLine: onJumpToLine
+                    focusTrigger: navigationState.focusSearchTrigger,
+                    onSelectMatch: onSelectSearchMatch,
+                    onReplace: onReplaceInProject
                 )
             case .problems:
                 SidebarProblemsView(

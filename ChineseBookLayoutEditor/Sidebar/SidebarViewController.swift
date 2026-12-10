@@ -4,12 +4,20 @@ import SwiftUI
 @MainActor
 final class SidebarViewController: NSViewController {
     private let document: CtexDocument
+    private let navigationState = SidebarNavigationState()
     var onJumpToLineHandler: ((Int) -> Void)?
+    var onSelectRangeInActiveBuffer: ((NSRange) -> Void)?
+    var onReplaceInActiveBuffer: (([String], [NSRange], String) -> Bool)?
 
     init(document: CtexDocument, onJumpToLine: ((Int) -> Void)? = nil) {
         self.document = document
         self.onJumpToLineHandler = onJumpToLine
         super.init(nibName: nil, bundle: nil)
+    }
+
+    func showProjectSearch() {
+        navigationState.selectedTab = .search
+        navigationState.focusSearchTrigger &+= 1
     }
 
     @available(*, unavailable)
@@ -47,6 +55,7 @@ final class SidebarViewController: NSViewController {
 
         let rootView = SidebarView(
             state: document.state,
+            navigationState: navigationState,
             onOpenFile: { [weak self] url in
                 self?.openProjectFile(url, line: nil)
             },
@@ -55,6 +64,12 @@ final class SidebarViewController: NSViewController {
             },
             onJumpToLine: { [weak self] line in
                 self?.jumpToLine(line)
+            },
+            onSelectSearchMatch: { [weak self] url, range, isCurrentBuffer in
+                self?.selectSearchMatch(url: url, range: range, isCurrentBuffer: isCurrentBuffer)
+            },
+            onReplaceInProject: { [weak self] request in
+                self?.performProjectReplace(request)
             },
             fileActions: actions
         )
@@ -93,6 +108,195 @@ final class SidebarViewController: NSViewController {
             document.state.cursorLine = line
             document.state.cursorColumn = 1
         }
+    }
+
+    private func selectSearchMatch(url: URL?, range: NSRange, isCurrentBuffer: Bool) {
+        if isCurrentBuffer {
+            onSelectRangeInActiveBuffer?(range)
+            return
+        }
+        guard let url else { return }
+        do {
+            try document.switchToProjectFile(at: url)
+            DispatchQueue.main.async { [weak self] in
+                self?.onSelectRangeInActiveBuffer?(range)
+            }
+        } catch {
+            NSApp.presentError(error)
+        }
+    }
+
+    private func performProjectReplace(_ request: ProjectReplaceRequest) -> ProjectReplaceSummary? {
+        guard let pattern = try? TextFind.Pattern(findString: request.findString, mode: request.mode) else {
+            return nil
+        }
+
+        switch request.scope {
+        case .singleMatch(let match):
+            return replaceSingleMatch(match, pattern: pattern, replacement: request.replacementString)
+        case .singleFile(let group):
+            return replaceFiles([group], pattern: pattern, replacement: request.replacementString)
+        case .allFiles(let groups):
+            return replaceFiles(groups, pattern: pattern, replacement: request.replacementString)
+        }
+    }
+
+    private func replaceSingleMatch(
+        _ match: SidebarSearchMatch,
+        pattern: TextFind.Pattern,
+        replacement: String
+    ) -> ProjectReplaceSummary? {
+        if match.isCurrentBuffer {
+            let text = document.state.text
+            guard let textFind = try? TextFind(
+                for: text,
+                pattern: pattern,
+                lineEnding: FindLineEnding.detect(in: text),
+                inSelection: true,
+                selectedRanges: [match.range]
+            ),
+            let item = textFind.replace(with: replacement) else {
+                return nil
+            }
+            if onReplaceInActiveBuffer?([item.value], [item.range], "Replace") == true {
+                return ProjectReplaceSummary(matchCount: 1, fileCount: 1)
+            }
+            return nil
+        }
+
+        guard let url = match.fileURL else { return nil }
+        let isOpenTab = document.state.buffer(for: url) != nil
+        if !isOpenTab && !confirmDiskReplace(matchCount: 1, fileCount: 1) {
+            return nil
+        }
+
+        let currentText: String
+        if let openBuffer = document.state.buffer(for: url) {
+            currentText = openBuffer.content
+        } else if let diskText = try? String(contentsOf: url, encoding: .utf8) {
+            currentText = diskText
+        } else {
+            return nil
+        }
+
+        guard let textFind = try? TextFind(
+            for: currentText,
+            pattern: pattern,
+            lineEnding: FindLineEnding.detect(in: currentText),
+            inSelection: true,
+            selectedRanges: [match.range]
+        ),
+        let item = textFind.replace(with: replacement) else {
+            return nil
+        }
+
+        let mutable = NSMutableString(string: currentText)
+        guard NSMaxRange(item.range) <= mutable.length else { return nil }
+        mutable.replaceCharacters(in: item.range, with: item.value)
+        let updated = mutable as String
+
+        if isOpenTab {
+            document.state.updateOpenBufferContent(for: url, newContent: updated)
+            return ProjectReplaceSummary(matchCount: 1, fileCount: 1)
+        } else {
+            do {
+                try updated.write(to: url, atomically: true, encoding: .utf8)
+                document.state.recomputeMetrics(refreshDiskCache: true)
+                return ProjectReplaceSummary(matchCount: 1, fileCount: 1)
+            } catch {
+                NSApp.presentError(error)
+                return nil
+            }
+        }
+    }
+
+    private func replaceFiles(
+        _ groups: [SidebarSearchFileGroup],
+        pattern: TextFind.Pattern,
+        replacement: String
+    ) -> ProjectReplaceSummary? {
+        let closedGroups = groups.filter { group in
+            guard !group.isCurrentBuffer, let url = group.fileURL else { return false }
+            return document.state.buffer(for: url) == nil
+        }
+        if !closedGroups.isEmpty {
+            let closedMatches = closedGroups.reduce(0) { $0 + $1.matches.count }
+            guard confirmDiskReplace(matchCount: closedMatches, fileCount: closedGroups.count) else {
+                return nil
+            }
+        }
+
+        var totalReplacedMatches = 0
+        var totalReplacedFiles = 0
+
+        for group in groups {
+            if group.isCurrentBuffer {
+                let text = document.state.text
+                let textFind = TextFind(for: text, pattern: pattern, lineEnding: FindLineEnding.detect(in: text))
+                var count = 0
+                if let result = try? textFind.replaceAll(with: replacement, using: { _, _ in count += 1 }),
+                   !result.replacementItems.isEmpty,
+                   onReplaceInActiveBuffer?(
+                       result.replacementItems.map(\.value),
+                       result.replacementItems.map(\.range),
+                       "Replace All in Project"
+                   ) == true
+                {
+                    totalReplacedMatches += count
+                    totalReplacedFiles += 1
+                }
+                continue
+            }
+
+            guard let url = group.fileURL else { continue }
+            let isOpenTab = document.state.buffer(for: url) != nil
+            let currentText: String
+            if let openBuffer = document.state.buffer(for: url) {
+                currentText = openBuffer.content
+            } else if let diskText = try? String(contentsOf: url, encoding: .utf8) {
+                currentText = diskText
+            } else {
+                continue
+            }
+
+            let textFind = TextFind(for: currentText, pattern: pattern, lineEnding: FindLineEnding.detect(in: currentText))
+            var count = 0
+            guard let result = try? textFind.replaceAll(with: replacement, using: { _, _ in count += 1 }),
+                  let fullReplacement = result.replacementItems.first,
+                  count > 0
+            else { continue }
+
+            if isOpenTab {
+                document.state.updateOpenBufferContent(for: url, newContent: fullReplacement.value)
+                totalReplacedMatches += count
+                totalReplacedFiles += 1
+            } else {
+                do {
+                    try fullReplacement.value.write(to: url, atomically: true, encoding: .utf8)
+                    totalReplacedMatches += count
+                    totalReplacedFiles += 1
+                } catch {
+                    NSApp.presentError(error)
+                }
+            }
+        }
+
+        if totalReplacedFiles > 0 {
+            document.state.recomputeMetrics(refreshDiskCache: true)
+        }
+        return ProjectReplaceSummary(matchCount: totalReplacedMatches, fileCount: totalReplacedFiles)
+    }
+
+    private func confirmDiskReplace(matchCount: Int, fileCount: Int) -> Bool {
+        let alert = NSAlert()
+        let mWord = matchCount == 1 ? "match" : "matches"
+        let fWord = fileCount == 1 ? "file" : "files"
+        alert.messageText = "Replace \(matchCount) \(mWord) in \(fileCount) closed \(fWord) on disk?"
+        alert.informativeText = "Changes written to closed files cannot be undone with ⌘Z."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Replace")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     // MARK: - Project File CRUD

@@ -95,6 +95,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenu.addItem(.separator())
+
+        let findMenuItem = NSMenuItem(title: "Find", action: nil, keyEquivalent: "")
+        let findMenu = NSMenu(title: "Find")
+
+        func addFindItem(
+            _ title: String,
+            action: TextFinder.Action,
+            keyEquivalent: String = "",
+            modifiers: NSEvent.ModifierFlags = [.command]
+        ) {
+            let item = findMenu.addItem(
+                withTitle: title,
+                action: #selector(TextFinderClient.performEditorTextFinderAction(_:)),
+                keyEquivalent: keyEquivalent
+            )
+            item.tag = action.rawValue
+            if !keyEquivalent.isEmpty {
+                item.keyEquivalentModifierMask = modifiers
+            }
+        }
+
+        addFindItem("Find…", action: .showFindInterface, keyEquivalent: "f")
+        let findInProjectItem = findMenu.addItem(
+            withTitle: "Find in Project…",
+            action: #selector(DocumentWindowController.findInProject(_:)),
+            keyEquivalent: "f"
+        )
+        findInProjectItem.keyEquivalentModifierMask = [.command, .shift]
+        findMenu.addItem(.separator())
+        addFindItem("Find Next", action: .nextMatch, keyEquivalent: "g")
+        addFindItem("Find Previous", action: .previousMatch, keyEquivalent: "g", modifiers: [.command, .shift])
+        addFindItem("Find All", action: .findAll, keyEquivalent: "g", modifiers: [.command, .control])
+        addFindItem("Select All Find Matches", action: .selectAll)
+        findMenu.addItem(.separator())
+        addFindItem("Highlight All", action: .highlight)
+        addFindItem("Unhighlight", action: .unhighlight)
+        findMenu.addItem(.separator())
+        addFindItem("Use Selection for Find", action: .setSearchString, keyEquivalent: "e")
+        addFindItem("Use Selection for Replace", action: .setReplaceString, keyEquivalent: "e", modifiers: [.command, .shift])
+        findMenu.addItem(withTitle: "Jump to Selection", action: #selector(NSTextView.centerSelectionInVisibleArea(_:)), keyEquivalent: "j")
+        findMenu.addItem(.separator())
+        addFindItem("Replace", action: .replace)
+        addFindItem("Replace and Find", action: .replaceAndFind, keyEquivalent: "g", modifiers: [.command, .option])
+        addFindItem("Replace All", action: .replaceAll)
+
+        findMenuItem.submenu = findMenu
+        editMenu.addItem(findMenuItem)
         editMenuItem.submenu = editMenu
         mainMenu.addItem(editMenuItem)
 

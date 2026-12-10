@@ -194,6 +194,29 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         splitViewController.textEditorViewController.showFindBar()
     }
 
+    @objc func findInProject(_ sender: Any?) {
+        if splitViewController.isSidebarCollapsed {
+            splitViewController.sidebarItem.animator().isCollapsed = false
+        }
+        splitViewController.sidebarViewController.showProjectSearch()
+    }
+
+    @objc func performEditorTextFinderAction(_ sender: Any?) {
+        splitViewController.textEditorViewController.textView.performEditorTextFinderAction(sender)
+    }
+
+    @objc func matchNext(_ sender: Any?) {
+        splitViewController.textEditorViewController.textView.matchNext(sender)
+    }
+
+    @objc func matchPrevious(_ sender: Any?) {
+        splitViewController.textEditorViewController.textView.matchPrevious(sender)
+    }
+
+    @objc func incrementalSearch(_ sender: Any?) {
+        splitViewController.textEditorViewController.textView.incrementalSearch(sender)
+    }
+
     @objc func undoEdit(_ sender: Any?) {
         splitViewController.textEditorViewController.performUndo()
     }
@@ -321,6 +344,16 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         if menuItem.action == #selector(unfoldAllBlocks(_:)) {
             return splitViewController.textEditorViewController.hasFoldedRegions
         }
+        if menuItem.action == #selector(performEditorTextFinderAction(_:)) {
+            guard let action = TextFinder.Action(rawValue: menuItem.tag) else { return false }
+            return splitViewController.textEditorViewController.textView.textFinder.validateAction(action)
+        }
+        if menuItem.action == #selector(matchNext(_:)) {
+            return splitViewController.textEditorViewController.textView.textFinder.validateAction(.nextMatch)
+        }
+        if menuItem.action == #selector(matchPrevious(_:)) {
+            return splitViewController.textEditorViewController.textView.textFinder.validateAction(.previousMatch)
+        }
         return true
     }
 
@@ -390,10 +423,10 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         case ToolbarItemID.findInDocument:
             return makeToolbarItem(
                 identifier: itemIdentifier,
-                label: "Find",
-                paletteLabel: "Find & Replace",
-                toolTip: "Find & Replace (⌘F)",
-                symbolName: "magnifyingglass",
+                label: "Find in File",
+                paletteLabel: "Find & Replace in File",
+                toolTip: "Find & Replace in File (⌘F)",
+                symbolName: "doc.text.magnifyingglass",
                 action: #selector(findInDocument(_:))
             )
 
