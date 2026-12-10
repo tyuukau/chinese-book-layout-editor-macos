@@ -5,25 +5,17 @@ struct EditorBuffer: Identifiable, Hashable, Sendable {
     var url: URL
     var content: String
     var savedContent: String
-    var selectedLocation: Int
-    var selectedLength: Int
-    var scrollOriginY: Double
 
     init(
         id: UUID = UUID(),
         url: URL,
         content: String,
-        savedContent: String? = nil,
-        selectedRange: NSRange = NSRange(location: 0, length: 0),
-        scrollOriginY: CGFloat = 0
+        savedContent: String? = nil
     ) {
         self.id = id
         self.url = url
         self.content = content
         self.savedContent = savedContent ?? content
-        self.selectedLocation = max(0, selectedRange.location)
-        self.selectedLength = max(0, selectedRange.length)
-        self.scrollOriginY = Double(scrollOriginY)
     }
 
     var canonicalURL: URL {
@@ -34,26 +26,12 @@ struct EditorBuffer: Identifiable, Hashable, Sendable {
         content != savedContent
     }
 
-    var selectedRange: NSRange {
-        get { NSRange(location: selectedLocation, length: selectedLength) }
-        set {
-            selectedLocation = max(0, newValue.location)
-            selectedLength = max(0, newValue.length)
-        }
-    }
-
     var fileName: String {
         url.lastPathComponent
     }
 
     static func relativePath(for url: URL, projectRoot: URL?) -> String {
-        if let projectRoot {
-            let rel = ProjectFileService.relativePath(of: url, from: projectRoot)
-            if !rel.isEmpty {
-                return rel
-            }
-        }
-        return url.lastPathComponent
+        ProjectFileService.displayRelativePath(of: url, from: projectRoot) ?? url.lastPathComponent
     }
 
     /// Returns disambiguated tab labels when multiple open buffers share a filename.

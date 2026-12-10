@@ -1546,4 +1546,45 @@ final class CtexDocumentTests: XCTestCase {
         indA.dismiss()
         indB.dismiss()
     }
+
+    func testCommentedDocumentBeginAndInputAreIgnored() throws {
+        // 1. Commented % \begin{document} must not suppress GlyphInspector body scanning
+        let sample = """
+        \\setup[font][
+          testfont[installed:{Helvetica};];
+        ]
+        % \\begin{document}
+        \u{E000}
+        """
+        let items = GlyphInspectorAnalyzer.analyze(
+            text: sample,
+            fileURL: URL(fileURLWithPath: "/tmp/project/main.ctex"),
+            projectRootURL: URL(fileURLWithPath: "/tmp/project")
+        )
+        XCTAssertEqual(items.count, 1)
+        XCTAssertEqual(items.first?.codePoint, "U+E000")
+
+        // 2. Commented % \input{old.ctex} must not be scanned by CtexDiagnosticsService
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("stage5-comment-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let oldURL = tempDir.appendingPathComponent("old.ctex")
+        try "\\setup[font][\n  bad[installed:{NoSuchFont_Commented_XYZ};];\n]\n".write(to: oldURL, atomically: true, encoding: .utf8)
+        let mainURL = tempDir.appendingPathComponent("main.ctex")
+        let mainText = "% \\input{old.ctex}\n\\begin{document}\n測試\n\\end{document}\n"
+        try mainText.write(to: mainURL, atomically: true, encoding: .utf8)
+
+        let warnings = CtexDiagnosticsService.detectMissingInstalledFonts(
+            activeText: mainText,
+            fileURL: mainURL,
+            projectRootURL: tempDir
+        )
+        XCTAssertTrue(warnings.isEmpty, "Commented \\input must not trigger font warnings: \(warnings)")
+
+        // 3. Unified NSColor hex round-trip
+        let color = try XCTUnwrap(AppSettings.nsColor(fromHex: "#0A84FF80"))
+        XCTAssertEqual(AppSettings.hexString(from: color), "#0A84FF80")
+        XCTAssertEqual(color.hexStringWithOptionalAlpha, "#0a84ff80")
+    }
 }

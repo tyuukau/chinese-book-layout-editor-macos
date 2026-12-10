@@ -208,32 +208,11 @@ final class AppSettings {
     }
 
     static func hexString(from color: NSColor) -> String {
-        guard let srgb = color.usingColorSpace(.sRGB) else { return "#0A84FFFF" }
-        let r = Int(round(max(0, min(1, srgb.redComponent)) * 255))
-        let g = Int(round(max(0, min(1, srgb.greenComponent)) * 255))
-        let b = Int(round(max(0, min(1, srgb.blueComponent)) * 255))
-        let a = Int(round(max(0, min(1, srgb.alphaComponent)) * 255))
-        return String(format: "#%02X%02X%02X%02X", r, g, b, a)
+        color.hexString(alwaysIncludeAlpha: true, uppercase: true)
     }
 
     static func nsColor(fromHex hex: String) -> NSColor? {
-        var cleaned = hex.trimmingCharacters(in: .whitespacesAndNewlines)
-        if cleaned.hasPrefix("#") { cleaned.removeFirst() }
-        guard cleaned.count == 6 || cleaned.count == 8, let value = UInt64(cleaned, radix: 16) else {
-            return nil
-        }
-        if cleaned.count == 6 {
-            let r = CGFloat((value >> 16) & 0xFF) / 255.0
-            let g = CGFloat((value >> 8) & 0xFF) / 255.0
-            let b = CGFloat(value & 0xFF) / 255.0
-            return NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0)
-        } else {
-            let r = CGFloat((value >> 24) & 0xFF) / 255.0
-            let g = CGFloat((value >> 16) & 0xFF) / 255.0
-            let b = CGFloat((value >> 8) & 0xFF) / 255.0
-            let a = CGFloat(value & 0xFF) / 255.0
-            return NSColor(srgbRed: r, green: g, blue: b, alpha: a)
-        }
+        NSColor(hexString: hex)
     }
 
     static func cssRGBA(from color: NSColor) -> String {

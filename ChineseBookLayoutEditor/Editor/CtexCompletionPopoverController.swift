@@ -113,13 +113,11 @@ final class CtexCompletionPopoverController {
     var onCommit: ((CtexCompletionItem, CtexCompletionResult) -> Void)?
 
     private let model = CtexCompletionViewModel()
-    private var panel: NSPanel?
-    private var containerView: NSView?
-    private weak var parentWindow: NSWindow?
+    private let floatingPanel = FloatingEditorPanel()
     private(set) var currentResult: CtexCompletionResult?
 
     var isVisible: Bool {
-        panel?.isVisible ?? false
+        floatingPanel.isVisible
     }
 
     var selectedItem: CtexCompletionItem? {
@@ -133,11 +131,7 @@ final class CtexCompletionPopoverController {
 
     func applyTheme(_ theme: Theme) {
         model.theme = theme
-        panel?.appearance = NSAppearance(named: theme.isDarkTheme ? .darkAqua : .aqua)
-        containerView?.layer?.backgroundColor = theme.background.color.cgColor
-        containerView?.layer?.borderColor = theme.text.color
-            .withAlphaComponent(theme.isDarkTheme ? 0.18 : 0.16)
-            .cgColor
+        floatingPanel.applyTheme(theme)
     }
 
     func show(
@@ -155,51 +149,37 @@ final class CtexCompletionPopoverController {
         model.items = result.items
         model.selectedIndex = 0
 
-        let panel = ensurePanel()
+        _ = floatingPanel.ensurePanel(
+            initialSize: NSSize(width: 340, height: 180),
+            theme: theme
+        ) {
+            CtexCompletionListView(model: model) { [weak self] item in
+                guard let self, let result = self.currentResult else { return }
+                self.dismiss()
+                self.onCommit?(item, result)
+            }
+        }
         applyTheme(theme)
 
         let rowHeight: CGFloat = 25
         let verticalPadding: CGFloat = 10
-        let panelWidth: CGFloat = 340
-        let panelHeight = min(240, max(34, CGFloat(result.items.count) * rowHeight + verticalPadding))
-
-        let screenFrame = parentWindow.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        var x = anchorRectInScreen.minX
-        var y = anchorRectInScreen.minY - panelHeight - 4
-        if y < screenFrame.minY + 8 {
-            y = anchorRectInScreen.maxY + 4
-        }
-        if x + panelWidth > screenFrame.maxX - 8 {
-            x = screenFrame.maxX - panelWidth - 8
-        }
-        if x < screenFrame.minX + 8 {
-            x = screenFrame.minX + 8
-        }
-
-        panel.setFrame(NSRect(x: x, y: y, width: panelWidth, height: panelHeight), display: true)
-
-        if self.parentWindow !== parentWindow {
-            if let oldParent = self.parentWindow {
-                oldParent.removeChildWindow(panel)
-            }
-            parentWindow.addChildWindow(panel, ordered: .above)
-            self.parentWindow = parentWindow
-        } else if panel.parent == nil {
-            parentWindow.addChildWindow(panel, ordered: .above)
-        }
-
-        panel.orderFront(nil)
+        let panelSize = NSSize(
+            width: 340,
+            height: min(240, max(34, CGFloat(result.items.count) * rowHeight + verticalPadding))
+        )
+        floatingPanel.present(
+            size: panelSize,
+            anchorRectInScreen: anchorRectInScreen,
+            placement: .preferBelow(gap: 4),
+            in: parentWindow
+        )
     }
 
     func dismiss() {
         currentResult = nil
         model.items = []
         model.selectedIndex = 0
-        if let panel {
-            parentWindow?.removeChildWindow(panel)
-            panel.orderOut(nil)
-        }
-        parentWindow = nil
+        floatingPanel.dismiss()
     }
 
     func moveSelection(by delta: Int) {
@@ -213,53 +193,5 @@ final class CtexCompletionPopoverController {
         dismiss()
         onCommit?(item, result)
         return true
-    }
-
-    private func ensurePanel() -> NSPanel {
-        if let panel {
-            return panel
-        }
-
-        let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 340, height: 180),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        panel.isFloatingPanel = true
-        panel.level = .popUpMenu
-        panel.hidesOnDeactivate = true
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.hasShadow = true
-        panel.becomesKeyOnlyIfNeeded = true
-
-        let container = NSView()
-        container.wantsLayer = true
-        container.layer?.cornerRadius = 8
-        container.layer?.masksToBounds = true
-        container.layer?.borderWidth = 1
-        container.layer?.backgroundColor = model.theme.background.color.cgColor
-        container.layer?.borderColor = model.theme.text.color.withAlphaComponent(0.16).cgColor
-
-        let listView = CtexCompletionListView(model: model) { [weak self] item in
-            guard let self, let result = self.currentResult else { return }
-            self.dismiss()
-            self.onCommit?(item, result)
-        }
-        let hostingView = NSHostingView(rootView: listView)
-        hostingView.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(hostingView)
-        NSLayoutConstraint.activate([
-            hostingView.topAnchor.constraint(equalTo: container.topAnchor),
-            hostingView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            hostingView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            hostingView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-        ])
-
-        panel.contentView = container
-        self.containerView = container
-        self.panel = panel
-        return panel
     }
 }

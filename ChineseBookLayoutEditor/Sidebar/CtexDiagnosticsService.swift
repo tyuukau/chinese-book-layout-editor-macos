@@ -105,8 +105,6 @@ enum CtexDiagnosticsService {
         text: String,
         fileURL: URL?,
         projectRootURL: URL?,
-        nodeExecutablePath: String? = nil,
-        engineRootURL: URL? = nil,
         fileOverrides: [URL: String] = [:]
     ) async -> [CtexProblem] {
         let fontSetupWarnings = detectMissingInstalledFonts(
@@ -237,12 +235,13 @@ enum CtexDiagnosticsService {
             let rel = relativePath(for: url, root: projectRootURL)
             filesToScan.append((rel, text))
             guard let baseDir = url?.deletingLastPathComponent() else { return }
+            let stripped = CtexTextUtilities.stripAllComments(from: text)
             let pattern = #"\\input\s*\{([^}]+)\}"#
             guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
-            let ns = text as NSString
-            for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-                guard let range = Range(match.range(at: 1), in: text) else { continue }
-                let targetPath = text[range].trimmingCharacters(in: .whitespacesAndNewlines)
+            let ns = stripped as NSString
+            for match in regex.matches(in: stripped, range: NSRange(location: 0, length: ns.length)) {
+                guard let range = Range(match.range(at: 1), in: stripped) else { continue }
+                let targetPath = stripped[range].trimmingCharacters(in: .whitespacesAndNewlines)
                 let targetURL = baseDir.appendingPathComponent(targetPath).standardizedFileURL
                 guard !visited.contains(targetURL), let targetText = readText(targetURL) else { continue }
                 visited.insert(targetURL)
@@ -381,34 +380,10 @@ enum CtexDiagnosticsService {
     }
 
     private static func relativePath(for fileURL: URL?, root: URL?) -> String? {
-        guard let fileURL else { return nil }
-        if let root {
-            let rootPath = root.standardizedFileURL.path
-            let filePath = fileURL.standardizedFileURL.path
-            if filePath.hasPrefix(rootPath + "/") {
-                return String(filePath.dropFirst(rootPath.count + 1))
-            }
-        }
-        return fileURL.lastPathComponent
+        ProjectFileService.displayRelativePath(of: fileURL, from: root)
     }
 
     private static func stripLineComment(_ line: String) -> String {
-        var result = ""
-        result.reserveCapacity(line.count)
-        var escaped = false
-        for ch in line {
-            if escaped {
-                result.append(ch)
-                escaped = false
-            } else if ch == "\\" {
-                result.append(ch)
-                escaped = true
-            } else if ch == "%" {
-                break
-            } else {
-                result.append(ch)
-            }
-        }
-        return result
+        CtexTextUtilities.stripLineComment(line)
     }
 }

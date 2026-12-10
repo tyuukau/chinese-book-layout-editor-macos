@@ -140,15 +140,7 @@ final class MainSplitViewController: NSSplitViewController {
     }
 
     private func activeRelativeFilePath() -> String? {
-        guard let fileURL = document.state.fileURL else { return nil }
-        if let root = document.state.projectRootURL {
-            let rootPath = root.standardizedFileURL.path
-            let filePath = fileURL.standardizedFileURL.path
-            if filePath.hasPrefix(rootPath + "/") {
-                return String(filePath.dropFirst(rootPath.count + 1))
-            }
-        }
-        return fileURL.lastPathComponent
+        ProjectFileService.displayRelativePath(of: document.state.fileURL, from: document.state.projectRootURL)
     }
 
     func goToPreview(for range: NSRange) {

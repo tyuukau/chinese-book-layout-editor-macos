@@ -71,6 +71,17 @@ enum ProjectFileService {
         return url.lastPathComponent
     }
 
+    static func displayRelativePath(of fileURL: URL?, from projectRoot: URL?) -> String? {
+        guard let fileURL else { return nil }
+        if let projectRoot {
+            let rel = relativePath(of: fileURL, from: projectRoot)
+            if !rel.isEmpty {
+                return rel
+            }
+        }
+        return fileURL.lastPathComponent
+    }
+
     static func validateEntryName(_ rawName: String) throws -> String {
         let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {

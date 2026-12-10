@@ -202,27 +202,20 @@ private struct CtexHoverContentView: View {
 @MainActor
 final class CtexHoverPopoverController {
     private let model = CtexHoverViewModel()
-    private var panel: NSPanel?
-    private var containerView: NSView?
-    private weak var parentWindow: NSWindow?
+    private let floatingPanel = FloatingEditorPanel()
     private(set) var currentInfo: CtexHoverInfo?
 
     var isVisible: Bool {
-        panel?.isVisible ?? false
+        floatingPanel.isVisible
     }
 
     var isMouseInsidePanel: Bool {
-        guard let panel, panel.isVisible else { return false }
-        return panel.frame.insetBy(dx: -8, dy: -8).contains(NSEvent.mouseLocation)
+        floatingPanel.isMouseInsidePanel
     }
 
     func applyTheme(_ theme: Theme) {
         model.theme = theme
-        panel?.appearance = NSAppearance(named: theme.isDarkTheme ? .darkAqua : .aqua)
-        containerView?.layer?.backgroundColor = theme.background.color.cgColor
-        containerView?.layer?.borderColor = theme.text.color
-            .withAlphaComponent(theme.isDarkTheme ? 0.18 : 0.16)
-            .cgColor
+        floatingPanel.applyTheme(theme)
     }
 
     func show(
@@ -234,7 +227,12 @@ final class CtexHoverPopoverController {
         currentInfo = info
         model.info = info
 
-        let panel = ensurePanel()
+        let panel = floatingPanel.ensurePanel(
+            initialSize: NSSize(width: 340, height: 120),
+            theme: theme
+        ) {
+            CtexHoverContentView(model: model)
+        }
         applyTheme(theme)
 
         let fittingSize: NSSize
@@ -251,84 +249,17 @@ final class CtexHoverPopoverController {
             fittingSize = NSSize(width: 340, height: 120)
         }
 
-        let screenFrame = parentWindow.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        var x = anchorRectInScreen.minX
-        var y = anchorRectInScreen.maxY + 6
-        if y + fittingSize.height > screenFrame.maxY - 8 {
-            y = anchorRectInScreen.minY - fittingSize.height - 6
-        }
-        if x + fittingSize.width > screenFrame.maxX - 8 {
-            x = screenFrame.maxX - fittingSize.width - 8
-        }
-        if x < screenFrame.minX + 8 {
-            x = screenFrame.minX + 8
-        }
-
-        panel.setFrame(NSRect(x: x, y: y, width: fittingSize.width, height: fittingSize.height), display: true)
-
-        if self.parentWindow !== parentWindow {
-            if let oldParent = self.parentWindow {
-                oldParent.removeChildWindow(panel)
-            }
-            parentWindow.addChildWindow(panel, ordered: .above)
-            self.parentWindow = parentWindow
-        } else if panel.parent == nil {
-            parentWindow.addChildWindow(panel, ordered: .above)
-        }
-
-        panel.orderFront(nil)
+        floatingPanel.present(
+            size: fittingSize,
+            anchorRectInScreen: anchorRectInScreen,
+            placement: .preferAbove(gap: 6),
+            in: parentWindow
+        )
     }
 
     func dismiss() {
         currentInfo = nil
         model.info = nil
-        if let panel {
-            parentWindow?.removeChildWindow(panel)
-            panel.orderOut(nil)
-        }
-        parentWindow = nil
-    }
-
-    private func ensurePanel() -> NSPanel {
-        if let panel {
-            return panel
-        }
-
-        let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 340, height: 120),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        panel.isFloatingPanel = true
-        panel.level = .popUpMenu
-        panel.hidesOnDeactivate = true
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.hasShadow = true
-        panel.becomesKeyOnlyIfNeeded = true
-
-        let container = NSView()
-        container.wantsLayer = true
-        container.layer?.cornerRadius = 8
-        container.layer?.masksToBounds = true
-        container.layer?.borderWidth = 1
-        container.layer?.backgroundColor = model.theme.background.color.cgColor
-        container.layer?.borderColor = model.theme.text.color.withAlphaComponent(0.16).cgColor
-
-        let hostingView = NSHostingView(rootView: CtexHoverContentView(model: model))
-        hostingView.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(hostingView)
-        NSLayoutConstraint.activate([
-            hostingView.topAnchor.constraint(equalTo: container.topAnchor),
-            hostingView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            hostingView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            hostingView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-        ])
-
-        panel.contentView = container
-        self.containerView = container
-        self.panel = panel
-        return panel
+        floatingPanel.dismiss()
     }
 }

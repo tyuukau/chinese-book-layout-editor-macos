@@ -304,15 +304,7 @@ enum GlyphInspectorAnalyzer {
     }
 
     private static func relativePath(for fileURL: URL?, root: URL?) -> String? {
-        guard let fileURL else { return nil }
-        if let root {
-            let rootPath = root.standardizedFileURL.path
-            let filePath = fileURL.standardizedFileURL.path
-            if filePath.hasPrefix(rootPath + "/") {
-                return String(filePath.dropFirst(rootPath.count + 1))
-            }
-        }
-        return fileURL.lastPathComponent
+        ProjectFileService.displayRelativePath(of: fileURL, from: root)
     }
 
     // MARK: - Font & Layout Setup Parsing
@@ -563,7 +555,7 @@ enum GlyphInspectorAnalyzer {
         guard let defaultFont = config.fontsByAlias[config.defaultAlias] else { return [] }
 
         var items: [GlyphInspectorItem] = []
-        let hasDocumentEnv = text.contains("\\begin{document}")
+        let hasDocumentEnv = stripAllComments(from: text).contains("\\begin{document}")
         var inDocument = !hasDocumentEnv
         var inTitlepage = false
         var currentFont = defaultFont
@@ -779,29 +771,11 @@ enum GlyphInspectorAnalyzer {
     // MARK: - String Helpers
 
     private static func stripLineComment(_ line: String) -> String {
-        var result = ""
-        result.reserveCapacity(line.count)
-        var escaped = false
-        for ch in line {
-            if escaped {
-                result.append(ch)
-                escaped = false
-            } else if ch == "\\" {
-                result.append(ch)
-                escaped = true
-            } else if ch == "%" {
-                break
-            } else {
-                result.append(ch)
-            }
-        }
-        return result
+        CtexTextUtilities.stripLineComment(line)
     }
 
     private static func stripAllComments(from text: String) -> String {
-        text.components(separatedBy: .newlines)
-            .map(stripLineComment)
-            .joined(separator: "\n")
+        CtexTextUtilities.stripAllComments(from: text)
     }
 
     private static func readBalancedBracket(

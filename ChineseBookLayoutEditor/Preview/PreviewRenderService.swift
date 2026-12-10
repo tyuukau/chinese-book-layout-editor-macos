@@ -418,15 +418,7 @@ struct NodePreviewRenderService: PreviewRenderService {
     }
 
     private func relativePath(for fileURL: URL?, root: URL?) -> String? {
-        guard let fileURL else { return nil }
-        if let root {
-            let rootPath = root.standardizedFileURL.path
-            let filePath = fileURL.standardizedFileURL.path
-            if filePath.hasPrefix(rootPath + "/") {
-                return String(filePath.dropFirst(rootPath.count + 1))
-            }
-        }
-        return fileURL.lastPathComponent
+        ProjectFileService.displayRelativePath(of: fileURL, from: root)
     }
 
     private func buildFontFaceCSS(from mappings: [RenderOutputPayload.RawFontMapping]) -> String {
@@ -545,37 +537,6 @@ struct NodePreviewRenderService: PreviewRenderService {
             engineRoot: engineRoot
         )
         return resolved
-    }
-
-    private func renderPagesWithNativeWorker(
-        sceneData: Data,
-        projectRoot: URL?,
-        engineRoot: URL
-    ) async throws -> [PreviewPageSVG] {
-        let resolvedFonts = try resolveFontsForScene(sceneData: sceneData, projectRoot: projectRoot, engineRoot: engineRoot)
-        let sceneDict = (try? JSONSerialization.jsonObject(with: sceneData) as? [String: Any]) ?? [:]
-        let rawPages = (sceneDict["pages"] as? [[String: Any]]) ?? []
-        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("ctex-svg-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tmpDir) }
-
-        let pageSpecs: [(pageIndex: Int, outputURL: URL)] = rawPages.enumerated().map { idx, _ in
-            (pageIndex: idx, outputURL: tmpDir.appendingPathComponent("page-\(idx).svg"))
-        }
-        try await NativeRenderWorkerClient.shared.exportSVG(
-            sceneData: sceneData,
-            fonts: resolvedFonts,
-            pages: pageSpecs,
-            background: "#ffffff",
-            engineRoot: engineRoot
-        )
-
-        return try rawPages.enumerated().map { idx, pageDict in
-            let w = (pageDict["width"] as? NSNumber)?.doubleValue ?? 646
-            let h = (pageDict["height"] as? NSNumber)?.doubleValue ?? 460
-            let svg = try String(contentsOf: pageSpecs[idx].outputURL, encoding: .utf8)
-            return PreviewPageSVG(index: idx, width: w, height: h, svg: svg)
-        }
     }
 
     private func runJSRender(

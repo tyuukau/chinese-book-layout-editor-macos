@@ -150,9 +150,10 @@ struct Theme: Equatable, Sendable, Codable {
 
 extension NSColor {
     convenience init?(hexString: String) {
-        let trimmed = hexString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.hasPrefix("#") else { return nil }
-        let hex = String(trimmed.dropFirst())
+        var hex = hexString.trimmingCharacters(in: .whitespacesAndNewlines)
+        if hex.hasPrefix("#") {
+            hex.removeFirst()
+        }
         guard let value = UInt64(hex, radix: 16) else { return nil }
 
         let r, g, b, a: CGFloat
@@ -174,18 +175,23 @@ extension NSColor {
     }
 
     var hexStringWithOptionalAlpha: String {
+        hexString(alwaysIncludeAlpha: false, uppercase: false)
+    }
+
+    func hexString(alwaysIncludeAlpha: Bool, uppercase: Bool) -> String {
         let converted = usingColorSpace(.sRGB)
             ?? NSColor(cgColor: cgColor)?.usingColorSpace(.sRGB)
         guard let converted else {
-            return "#000000"
+            return alwaysIncludeAlpha ? (uppercase ? "#000000FF" : "#000000ff") : "#000000"
         }
-        let r = Int(round(converted.redComponent * 255))
-        let g = Int(round(converted.greenComponent * 255))
-        let b = Int(round(converted.blueComponent * 255))
-        let a = Int(round(converted.alphaComponent * 255))
-        if a < 255 {
-            return String(format: "#%02x%02x%02x%02x", r, g, b, a)
+        let r = Int(round(max(0, min(1, converted.redComponent)) * 255))
+        let g = Int(round(max(0, min(1, converted.greenComponent)) * 255))
+        let b = Int(round(max(0, min(1, converted.blueComponent)) * 255))
+        let a = Int(round(max(0, min(1, converted.alphaComponent)) * 255))
+        let spec = uppercase ? "%02X" : "%02x"
+        if alwaysIncludeAlpha || a < 255 {
+            return String(format: "#\(spec)\(spec)\(spec)\(spec)", r, g, b, a)
         }
-        return String(format: "#%02x%02x%02x", r, g, b)
+        return String(format: "#\(spec)\(spec)\(spec)", r, g, b)
     }
 }
