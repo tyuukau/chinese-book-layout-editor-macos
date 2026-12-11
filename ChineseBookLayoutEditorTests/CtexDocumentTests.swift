@@ -458,7 +458,7 @@ final class CtexDocumentTests: XCTestCase {
 
     func testCtexSyntaxHighlightingTokens() {
         let sample = """
-        \\setup[geometry][width:646; rulecolor:.red; dividers:true; size:25pt;] % line comment
+        \\setup[geometry][width:646; borderstyle:.all; rulecolor:.red; dividers:true; size:25pt; font:.song;] % line comment
         \\include{juans/序.ctex}
         \\juan{射學入門}
         \\dcol{甲\\%乙}
@@ -471,11 +471,89 @@ final class CtexDocumentTests: XCTestCase {
         XCTAssertTrue(types.contains(.characters))
         XCTAssertTrue(types.contains(.keywords))
         XCTAssertTrue(types.contains(.commands))
+        XCTAssertTrue(types.contains(.variables))
         XCTAssertTrue(types.contains(.types))
         XCTAssertTrue(types.contains(.attributes))
         XCTAssertTrue(types.contains(.strings))
         XCTAssertTrue(types.contains(.values))
         XCTAssertTrue(types.contains(.numbers))
+
+        for pair in zip(highlights, highlights.dropFirst()) {
+            XCTAssertLessThanOrEqual(NSMaxRange(pair.0.range), pair.1.range.location)
+        }
+    }
+
+    func testCtexSyntaxHighlightingColorsNumbersAndUnits() {
+        let sample = """
+        rulecolor:.red; color:.blue; color:#7c1823; color:#f0a;
+        rulecolor:rgb[140,24,35]; rulecolor:cmyk[0,80,70,20];
+        top:-1; delta:+50; x:.5; ratios:1,2.5,1; width:150mm; gap:2cm; pad:16px; id:ch1;
+        """
+
+        let highlights = CtexSyntax.parser.parseHighlights(in: sample)
+        let ns = sample as NSString
+        func tokens(of type: SyntaxType) -> [String] {
+            highlights.filter { $0.type == type }.map { ns.substring(with: $0.range) }
+        }
+
+        XCTAssertEqual(
+            tokens(of: .values),
+            [".red", ".blue", "#7c1823", "#f0a", "rgb", "cmyk", "mm", "cm", "px"]
+        )
+        XCTAssertEqual(
+            tokens(of: .numbers),
+            ["140", "24", "35", "0", "80", "70", "20", "-1", "+50", ".5", "1", "2.5", "1", "150", "2", "16"]
+        )
+        XCTAssertFalse(tokens(of: .attributes).contains("rgb"))
+        XCTAssertFalse(tokens(of: .attributes).contains("cmyk"))
+    }
+
+    func testCtexSyntaxHighlightingReferencesEnumsStringsAndCommands() {
+        let sample = """
+        \\fontsetup[song[file:{fonts/宋刻.otf};];]
+        \\setup[banxin][
+          width:0.25 .banxin.width;
+          text[full[font:.宋刻; size:0.5 .text.full.size;];];
+          part[1][tail:.flower-solid; full[valign:.center; text:{\\meta[.work-title]};];];
+        ]
+        \\begin{titlepage}
+        \\useprofile[.main-text]
+        \\juan[short:{卷一}; layout:.large;]{射學入門}
+        \\meipi[preset:.note; label:{眉批};]{正文}
+        \\image{fig.png}
+        \\newpage
+        \\newfolio
+        \\entry{校訂}
+        \\end{titlepage}
+        """
+
+        let highlights = CtexSyntax.parser.parseHighlights(in: sample)
+        let ns = sample as NSString
+        func tokens(of type: SyntaxType) -> [String] {
+            highlights.filter { $0.type == type }.map { ns.substring(with: $0.range) }
+        }
+
+        XCTAssertEqual(
+            tokens(of: .variables),
+            [".banxin.width", ".宋刻", ".text.full.size", ".work-title", ".main-text", ".large", ".note"]
+        )
+        XCTAssertEqual(
+            tokens(of: .types),
+            [".flower-solid", ".center", "titlepage", "titlepage"]
+        )
+        XCTAssertEqual(
+            tokens(of: .strings),
+            ["{fonts/宋刻.otf}", "{卷一}", "{眉批}"]
+        )
+        XCTAssertEqual(
+            tokens(of: .commands),
+            ["\\meta", "\\meipi"]
+        )
+        XCTAssertTrue(tokens(of: .keywords).contains("\\fontsetup"))
+        XCTAssertTrue(tokens(of: .keywords).contains("\\image"))
+        XCTAssertTrue(tokens(of: .keywords).contains("\\newpage"))
+        XCTAssertTrue(tokens(of: .keywords).contains("\\newfolio"))
+        XCTAssertTrue(tokens(of: .keywords).contains("\\entry"))
 
         for pair in zip(highlights, highlights.dropFirst()) {
             XCTAssertLessThanOrEqual(NSMaxRange(pair.0.range), pair.1.range.location)

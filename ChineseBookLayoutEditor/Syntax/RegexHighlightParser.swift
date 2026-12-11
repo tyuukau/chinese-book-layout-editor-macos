@@ -61,11 +61,11 @@ struct RegexHighlightParser: Sendable {
             .strings,
             .keywords,
             .commands,
+            .variables,
+            .values,
             .types,
             .attributes,
-            .values,
-            .numbers,
-            .variables
+            .numbers
         ]
 
         var buckets: [SyntaxType: [NSRange]] = [:]
