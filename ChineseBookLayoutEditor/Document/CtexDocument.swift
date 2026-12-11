@@ -105,7 +105,7 @@ final class CtexDocumentState {
     var previewZoom: Double = AppSettings.shared.defaultPreviewZoom
     var currentPage: Int = 1
     var totalPages: Int = 1
-    var isAutoPreviewEnabled: Bool = AppSettings.shared.autoRenderPreview
+    var isAutoPreviewEnabled: Bool { AppSettings.shared.autoRenderPreview }
     var lastRenderTimestamp: Date?
     var previewPages: [PreviewPageSVG] = []
     var previewSyncGeometry: [PreviewSyncGeometryItem] = []

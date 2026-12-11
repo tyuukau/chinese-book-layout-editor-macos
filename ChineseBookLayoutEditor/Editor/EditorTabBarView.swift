@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -17,19 +18,27 @@ struct EditorTabBarView: View {
     static let height: CGFloat = 28
     fileprivate static let inactiveHoverFill = Color.primary.opacity(0.05)
     fileprivate static let tabSeparatorColor = Color(nsColor: .separatorColor).opacity(0.6)
+    private static let scrollSpaceName = "editorTabScroll"
 
     let state: CtexDocumentState
     var actions: EditorTabBarActions = EditorTabBarActions()
 
     @State private var draggingBufferID: UUID?
+    @State private var tabRanges: [UUID: ClosedRange<CGFloat>] = [:]
 
     var body: some View {
         let buffers = state.openBuffers
         let titles = EditorBuffer.displayTitles(for: buffers, projectRoot: state.projectRootURL)
         let hasCleanBuffers = buffers.contains { !$0.isDirty }
+        let activeRange = state.activeBufferID.flatMap { tabRanges[$0] }
 
         HStack(spacing: 0) {
             GeometryReader { geo in
+                let totalW = geo.size.width
+                let leftW: CGFloat = activeRange.map { min(max(0, $0.lowerBound), totalW) } ?? totalW
+                let rightStart: CGFloat = activeRange.map { min(max(0, $0.upperBound), totalW) } ?? totalW
+                let rightW: CGFloat = max(0, totalW - rightStart)
+
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 0) {
@@ -50,6 +59,14 @@ struct EditorTabBarView: View {
                                     actions: actions
                                 )
                                 .id(buffer.id)
+                                .onGeometryChange(for: CGRect.self) { proxy in
+                                    proxy.frame(in: .named(Self.scrollSpaceName))
+                                } action: { frame in
+                                    let range = frame.minX...frame.maxX
+                                    if tabRanges[buffer.id] != range {
+                                        tabRanges[buffer.id] = range
+                                    }
+                                }
                                 .onDrag {
                                     draggingBufferID = buffer.id
                                     return NSItemProvider(object: buffer.id.uuidString as NSString)
@@ -66,18 +83,34 @@ struct EditorTabBarView: View {
 
                             Color.clear
                                 .frame(maxWidth: .infinity, minHeight: Self.height, maxHeight: Self.height)
-                                .overlay(alignment: .bottom) {
-                                    VStack(spacing: 0) { Divider() }
-                                }
                         }
-                        .frame(minWidth: geo.size.width, alignment: .leading)
+                        .frame(minWidth: totalW, alignment: .leading)
                     }
+                    .coordinateSpace(name: Self.scrollSpaceName)
                     .frame(maxWidth: .infinity, minHeight: Self.height, maxHeight: Self.height)
+                    .overlay(alignment: .bottom) {
+                        HStack(spacing: 0) {
+                            if leftW > 0 {
+                                VStack(spacing: 0) { Divider() }
+                                    .frame(width: leftW)
+                            }
+                            Spacer(minLength: 0)
+                            if rightW > 0 {
+                                VStack(spacing: 0) { Divider() }
+                                    .frame(width: rightW)
+                            }
+                        }
+                        .allowsHitTesting(false)
+                    }
                     .onChange(of: state.activeBufferID) { _, newID in
                         guard let newID else { return }
                         withAnimation(.easeOut(duration: 0.15)) {
                             proxy.scrollTo(newID)
                         }
+                    }
+                    .onChange(of: buffers.map(\.id)) { _, ids in
+                        let valid = Set(ids)
+                        tabRanges = tabRanges.filter { valid.contains($0.key) }
                     }
                 }
             }
@@ -88,41 +121,13 @@ struct EditorTabBarView: View {
                     .fill(Self.tabSeparatorColor)
                     .frame(width: 1, height: 14)
 
-                Menu {
-                    Button("Save All") {
-                        actions.onSaveAll()
-                    }
-                    .disabled(!state.hasDirtyBuffers)
-
-                    Divider()
-
-                    if let activeID = state.activeBufferID {
-                        Button("Close Others") {
-                            actions.onCloseOthers(activeID)
-                        }
-                        .disabled(buffers.count <= 1)
-                    }
-
-                    Button("Close Saved") {
-                        actions.onCloseSaved()
-                    }
-                    .disabled(!hasCleanBuffers)
-
-                    Button("Close All") {
-                        actions.onCloseAll()
-                    }
-                    .disabled(buffers.isEmpty)
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 28, height: Self.height)
-                        .contentShape(Rectangle())
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("Tab Actions")
+                TabActionsMenuButton(
+                    hasDirtyBuffers: state.hasDirtyBuffers,
+                    activeBufferID: state.activeBufferID,
+                    bufferCount: buffers.count,
+                    hasCleanBuffers: hasCleanBuffers,
+                    actions: actions
+                )
             }
             .frame(height: Self.height)
             .overlay(alignment: .bottom) {
@@ -132,6 +137,107 @@ struct EditorTabBarView: View {
         .frame(height: Self.height)
         .frame(maxWidth: .infinity)
         .background(.clear)
+    }
+}
+
+private struct TabActionsMenuButton: View {
+    let hasDirtyBuffers: Bool
+    let activeBufferID: UUID?
+    let bufferCount: Int
+    let hasCleanBuffers: Bool
+    let actions: EditorTabBarActions
+
+    @State private var presenter = TabActionsMenuPresenter()
+
+    var body: some View {
+        Button {
+            presenter.showMenu(
+                hasDirtyBuffers: hasDirtyBuffers,
+                activeBufferID: activeBufferID,
+                bufferCount: bufferCount,
+                hasCleanBuffers: hasCleanBuffers,
+                actions: actions
+            )
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .buttonStyle(.accessoryBar)
+        .controlSize(.small)
+        .padding(.horizontal, 4)
+        .help("Tab Actions")
+        .background(
+            TabMenuAnchorView { view in
+                presenter.anchorView = view
+            }
+        )
+    }
+}
+
+@MainActor
+private final class TabActionsMenuPresenter: NSObject {
+    weak var anchorView: NSView?
+    private var handlers: [Int: () -> Void] = [:]
+
+    func showMenu(
+        hasDirtyBuffers: Bool,
+        activeBufferID: UUID?,
+        bufferCount: Int,
+        hasCleanBuffers: Bool,
+        actions: EditorTabBarActions
+    ) {
+        guard let anchor = anchorView else { return }
+
+        handlers.removeAll()
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        var nextTag = 1
+
+        func addItem(title: String, isEnabled: Bool, handler: @escaping () -> Void) {
+            let item = NSMenuItem(title: title, action: #selector(handleMenuItem(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = nextTag
+            item.isEnabled = isEnabled
+            handlers[nextTag] = handler
+            nextTag += 1
+            menu.addItem(item)
+        }
+
+        addItem(title: "Save All", isEnabled: hasDirtyBuffers) {
+            actions.onSaveAll()
+        }
+        menu.addItem(.separator())
+        if let activeID = activeBufferID {
+            addItem(title: "Close Others", isEnabled: bufferCount > 1) {
+                actions.onCloseOthers(activeID)
+            }
+        }
+        addItem(title: "Close Saved", isEnabled: hasCleanBuffers) {
+            actions.onCloseSaved()
+        }
+        addItem(title: "Close All", isEnabled: bufferCount > 0) {
+            actions.onCloseAll()
+        }
+
+        let origin = NSPoint(x: 0, y: anchor.isFlipped ? anchor.bounds.maxY + 2 : -2)
+        menu.popUp(positioning: nil, at: origin, in: anchor)
+    }
+
+    @objc private func handleMenuItem(_ sender: NSMenuItem) {
+        handlers[sender.tag]?()
+    }
+}
+
+private struct TabMenuAnchorView: NSViewRepresentable {
+    let onResolve: (NSView) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        onResolve(view)
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        onResolve(nsView)
     }
 }
 
@@ -208,7 +314,9 @@ private struct EditorTabItemView: View {
         .frame(height: EditorTabBarView.height)
         .background {
             if isActive {
-                ToolbarBlurBackground()
+                if #unavailable(macOS 26.0) {
+                    ToolbarBlurBackground()
+                }
             } else if isHovered {
                 EditorTabBarView.inactiveHoverFill
             }
@@ -236,11 +344,6 @@ private struct EditorTabItemView: View {
                 Rectangle()
                     .fill(EditorTabBarView.tabSeparatorColor)
                     .frame(width: 1, height: 20)
-            }
-        }
-        .overlay(alignment: .bottom) {
-            if !isActive {
-                VStack(spacing: 0) { Divider() }
             }
         }
         .contentShape(Rectangle())

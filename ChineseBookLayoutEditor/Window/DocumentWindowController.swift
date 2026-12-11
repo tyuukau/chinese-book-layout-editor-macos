@@ -12,8 +12,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         static let toggleSidebar = NSToolbarItem.Identifier("toggleSidebar")
         static let saveDocument = NSToolbarItem.Identifier("saveDocument")
         static let findInDocument = NSToolbarItem.Identifier("findInDocument")
-        static let undoEdit = NSToolbarItem.Identifier("undoEdit")
-        static let redoEdit = NSToolbarItem.Identifier("redoEdit")
+        static let undoRedo = NSToolbarItem.Identifier("undoRedo")
         static let previewTrackingSeparator = NSToolbarItem.Identifier("previewTrackingSeparator")
         static let renderPreview = NSToolbarItem.Identifier("renderPreview")
         static let exportPDF = NSToolbarItem.Identifier("exportPDF")
@@ -103,7 +102,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
     }
 
     private func makeToolbar() -> NSToolbar {
-        let toolbar = NSToolbar(identifier: "DocumentWindowToolbarV2")
+        let toolbar = NSToolbar(identifier: "DocumentWindowToolbarV3")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         toolbar.allowsUserCustomization = true
@@ -430,8 +429,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
             .flexibleSpace,
             ToolbarItemID.saveDocument,
             ToolbarItemID.findInDocument,
-            ToolbarItemID.undoEdit,
-            ToolbarItemID.redoEdit,
+            ToolbarItemID.undoRedo,
             ToolbarItemID.previewTrackingSeparator,
             ToolbarItemID.renderPreview,
             ToolbarItemID.exportPDF,
@@ -446,8 +444,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
             .sidebarTrackingSeparator,
             ToolbarItemID.saveDocument,
             ToolbarItemID.findInDocument,
-            ToolbarItemID.undoEdit,
-            ToolbarItemID.redoEdit,
+            ToolbarItemID.undoRedo,
             ToolbarItemID.previewTrackingSeparator,
             ToolbarItemID.renderPreview,
             ToolbarItemID.exportPDF,
@@ -493,25 +490,8 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
                 action: #selector(findInDocument(_:))
             )
 
-        case ToolbarItemID.undoEdit:
-            return makeToolbarItem(
-                identifier: itemIdentifier,
-                label: "Undo",
-                paletteLabel: "Undo",
-                toolTip: "Undo (⌘Z)",
-                symbolName: "arrow.uturn.backward",
-                action: #selector(undoEdit(_:))
-            )
-
-        case ToolbarItemID.redoEdit:
-            return makeToolbarItem(
-                identifier: itemIdentifier,
-                label: "Redo",
-                paletteLabel: "Redo",
-                toolTip: "Redo (⇧⌘Z)",
-                symbolName: "arrow.uturn.forward",
-                action: #selector(redoEdit(_:))
-            )
+        case ToolbarItemID.undoRedo:
+            return makeUndoRedoToolbarItem(identifier: itemIdentifier)
 
         case ToolbarItemID.previewTrackingSeparator:
             return NSTrackingSeparatorToolbarItem(
@@ -553,6 +533,32 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         default:
             return nil
         }
+    }
+
+    private func makeUndoRedoToolbarItem(identifier: NSToolbarItem.Identifier) -> NSToolbarItem {
+        let group = NSToolbarItemGroup(itemIdentifier: identifier)
+        group.label = "Undo / Redo"
+        group.paletteLabel = "Undo / Redo"
+        group.isBordered = false
+        group.subitems = [
+            makeToolbarItem(
+                identifier: NSToolbarItem.Identifier("undoEdit"),
+                label: "Undo",
+                paletteLabel: "Undo",
+                toolTip: "Undo (⌘Z)",
+                symbolName: "arrow.uturn.backward",
+                action: #selector(undoEdit(_:))
+            ),
+            makeToolbarItem(
+                identifier: NSToolbarItem.Identifier("redoEdit"),
+                label: "Redo",
+                paletteLabel: "Redo",
+                toolTip: "Redo (⇧⌘Z)",
+                symbolName: "arrow.uturn.forward",
+                action: #selector(redoEdit(_:))
+            )
+        ]
+        return group
     }
 
     private func makeToolbarItem(

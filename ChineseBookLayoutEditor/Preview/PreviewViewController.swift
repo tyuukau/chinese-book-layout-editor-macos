@@ -52,12 +52,7 @@ final class PreviewViewController: NSViewController {
         // 2. Floating frosted toolbar overlay (macOS 15 fallback; macOS 26+ uses NSSplitViewItemAccessoryViewController)
         if #unavailable(macOS 26.0) {
             let toolbarController = NSHostingController(
-                rootView: PreviewToolbarView(
-                    state: document.state,
-                    onRefresh: { [weak self] in
-                        self?.refreshPreview(debounceMs: 0)
-                    }
-                )
+                rootView: PreviewToolbarView(state: document.state)
             )
             toolbarController.sizingOptions = []
             addChild(toolbarController)
@@ -99,12 +94,7 @@ final class PreviewViewController: NSViewController {
         }
 
         let toolbarController = NSHostingController(
-            rootView: PreviewToolbarView(
-                state: document.state,
-                onRefresh: { [weak self] in
-                    self?.refreshPreview(debounceMs: 0)
-                }
-            )
+            rootView: PreviewToolbarView(state: document.state)
         )
         toolbarController.sizingOptions = []
         toolbarController.safeAreaRegions = []

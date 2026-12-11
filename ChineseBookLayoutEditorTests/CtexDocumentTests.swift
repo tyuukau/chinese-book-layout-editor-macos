@@ -316,7 +316,7 @@ final class CtexDocumentTests: XCTestCase {
         splitVC.loadView()
         splitVC.viewDidLoad()
 
-        let previewHost = NSHostingView(rootView: PreviewView(state: document.state, onRefresh: {}))
+        let previewHost = NSHostingView(rootView: PreviewView(state: document.state))
         let previewMinNeeded = previewHost.fittingSize.width
         XCTAssertGreaterThanOrEqual(
             splitVC.previewItem.minimumThickness,

@@ -131,7 +131,6 @@ struct PreviewToolbarView: View {
     static let height: CGFloat = 28
 
     @Bindable var state: CtexDocumentState
-    let onRefresh: () -> Void
 
     @State private var pageInputText: String = "1"
     @State private var isDebugPopoverPresented: Bool = false
@@ -145,8 +144,7 @@ struct PreviewToolbarView: View {
                 Button {
                     navigateToPage(state.currentPage - 1)
                 } label: {
-                    Image(systemName: "chevron.up")
-                        .font(.system(size: 10, weight: .semibold))
+                    Image(systemName: "arrow.up.document")
                 }
                 .buttonStyle(.accessoryBar)
                 .controlSize(.small)
@@ -156,8 +154,7 @@ struct PreviewToolbarView: View {
                 Button {
                     navigateToPage(state.currentPage + 1)
                 } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
+                    Image(systemName: "arrow.down.document")
                 }
                 .buttonStyle(.accessoryBar)
                 .controlSize(.small)
@@ -166,7 +163,7 @@ struct PreviewToolbarView: View {
 
                 TextField("", text: $pageInputText)
                     .textFieldStyle(.roundedBorder)
-                    .controlSize(.small)
+                    .controlSize(.mini)
                     .font(.system(size: 11))
                     .monospacedDigit()
                     .multilineTextAlignment(.center)
@@ -203,6 +200,26 @@ struct PreviewToolbarView: View {
                 .foregroundStyle(.primary)
                 .help("Zoom Out (⌥⌘-)")
 
+                Button {
+                    state.zoomInPreview()
+                } label: {
+                    Image(systemName: "plus.magnifyingglass")
+                }
+                .buttonStyle(.accessoryBar)
+                .controlSize(.small)
+                .foregroundStyle(.primary)
+                .help("Zoom In (⌥⌘+)")
+
+                Button("Fit") {
+                    state.fitPreviewToWidth()
+                }
+                .buttonStyle(.accessoryBar)
+                .controlSize(.small)
+                .font(.system(size: 11))
+                .fixedSize()
+                .disabled(state.previewPages.isEmpty)
+                .help("Fit Page Width (⌥⌘9)")
+
                 Menu {
                     ForEach(Self.zoomPresets, id: \.self) { preset in
                         Button("\(Int(round(preset * 100)))%") {
@@ -223,26 +240,6 @@ struct PreviewToolbarView: View {
                 .controlSize(.small)
                 .fixedSize()
                 .help("Choose Zoom Level")
-
-                Button {
-                    state.zoomInPreview()
-                } label: {
-                    Image(systemName: "plus.magnifyingglass")
-                }
-                .buttonStyle(.accessoryBar)
-                .controlSize(.small)
-                .foregroundStyle(.primary)
-                .help("Zoom In (⌥⌘+)")
-
-                Button("Fit") {
-                    state.fitPreviewToWidth()
-                }
-                .buttonStyle(.accessoryBarAction)
-                .controlSize(.small)
-                .font(.system(size: 11))
-                .fixedSize()
-                .disabled(state.previewPages.isEmpty)
-                .help("Fit Page Width (⌥⌘9)")
             }
 
             Divider()
@@ -279,20 +276,6 @@ struct PreviewToolbarView: View {
                 .padding(12)
                 .frame(minWidth: 180, alignment: .leading)
             }
-
-            Toggle("Auto", isOn: $state.isAutoPreviewEnabled)
-                .toggleStyle(.checkbox)
-                .font(.system(size: 11))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-
-            Button(action: onRefresh) {
-                Image(systemName: "arrow.clockwise")
-            }
-            .buttonStyle(.accessoryBar)
-            .controlSize(.small)
-            .foregroundStyle(.primary)
-            .help("Refresh Preview (⌘R)")
         }
         .padding(.horizontal, 6)
         .frame(height: Self.height)
@@ -339,12 +322,11 @@ struct PreviewToolbarView: View {
 
 struct PreviewView: View {
     @Bindable var state: CtexDocumentState
-    let onRefresh: () -> Void
 
     var body: some View {
         ZStack(alignment: .top) {
             PreviewCanvasView(state: state)
-            PreviewToolbarView(state: state, onRefresh: onRefresh)
+            PreviewToolbarView(state: state)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
