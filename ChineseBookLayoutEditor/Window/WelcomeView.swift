@@ -150,7 +150,7 @@ struct WelcomeView: View {
     @State private var selection: WelcomeRecentSelection?
 
     private var appVersionLabel: String {
-        let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
+        let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.1"
         return "Version \(short)"
     }
 

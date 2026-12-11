@@ -6485,6 +6485,20 @@ ${getLineText(lines[cursor])}`;
     halfAnnotationRightXRatio: 0.86,
     fullAnnotationLineWidth: 1.2,
     halfAnnotationLineWidth: 0.9,
+    fullAnnotationCenterSizeRatio: 0.9,
+    halfAnnotationCenterSizeRatio: 0.9,
+    fullAnnotationCenterOpacity: 0.5,
+    halfAnnotationCenterOpacity: 0.5,
+    fullAnnotationCornerX: Object.freeze({ mode: "pt", value: 10 }),
+    fullAnnotationCornerY: Object.freeze({ mode: "pt", value: 10 }),
+    halfAnnotationCornerX: Object.freeze({ mode: "pt", value: 7.5 }),
+    halfAnnotationCornerY: Object.freeze({ mode: "pt", value: 10 }),
+    fullAnnotationCornerSizeRatio: 0.85,
+    halfAnnotationCornerSizeRatio: 0.85,
+    fullAnnotationStack: "center",
+    halfAnnotationStack: "center",
+    fullAnnotationStackGap: 1.5,
+    halfAnnotationStackGap: 0.75,
     trailingMarkGap: 1
   });
   var DEFAULT_BANXIN_SETUP = Object.freeze({
@@ -6750,12 +6764,37 @@ ${getLineText(lines[cursor])}`;
     ...MARK_STYLE_SCHEMA(1.2),
     display: boolField()
   };
+  var cornerOffsetField = () => ({
+    type: "scalar",
+    parse(val, ln) {
+      const trimmed = String(val ?? "").trim();
+      if (/^(?:\d+(?:\.\d+)?|\.\d+)$/u.test(trimmed)) {
+        const n = Number(trimmed);
+        if (!(n >= 0 && n <= 1)) {
+          throw createSyntaxError(`Corner ratio offset "${trimmed}" must be between 0 and 1.`, ln);
+        }
+        return { mode: "ratio", value: n };
+      }
+      const pt = parseLengthValue(trimmed, ln, { min: 0 });
+      return { mode: "pt", value: pt };
+    }
+  });
+  var CORNER_ANNOTATION_SCHEMA = {
+    x: cornerOffsetField(),
+    y: cornerOffsetField(),
+    size: numberField({ positive: true })
+  };
   var ANNOTATION_STYLE_SCHEMA = {
     ...MARK_STYLE_SCHEMA(1),
     boxwidth: numberField({ positive: true, max: 1 }),
     leftx: numberField({ min: 0, max: 1 }),
     rightx: numberField({ min: 0, max: 1 }),
-    linewidth: lengthField({ positive: true })
+    linewidth: lengthField({ positive: true }),
+    centersize: numberField({ positive: true, max: 2 }),
+    centeropacity: numberField({ min: 0, max: 1 }),
+    stack: enumField(["center", "below"]),
+    stackgap: lengthField({ min: 0 }),
+    corner: blockField((content, ln) => parseDirectiveBlock(content, CORNER_ANNOTATION_SCHEMA, ln, "text annotation corner"))
   };
   var TEXT_KIND_SCHEMA = {
     font: dottedIdentField(),
@@ -7344,6 +7383,28 @@ ${getLineText(lines[cursor])}`;
     "filled-triangle": "filled-triangle",
     ot: "outlined-triangle",
     "outlined-triangle": "outlined-triangle",
+    od: "outlined-diamond",
+    "outlined-diamond": "outlined-diamond",
+    fd: "filled-diamond",
+    "filled-diamond": "filled-diamond",
+    osq: "outlined-square",
+    "outlined-square": "outlined-square",
+    fsq: "filled-square",
+    "filled-square": "filled-square",
+    hfl: "half-filled-left",
+    "half-filled-left": "half-filled-left",
+    hfr: "half-filled-right",
+    "half-filled-right": "half-filled-right",
+    hcl: "half-circle-left",
+    "half-circle-left": "half-circle-left",
+    hcr: "half-circle-right",
+    "half-circle-right": "half-circle-right",
+    hc: "half-circle",
+    "half-circle": "half-circle",
+    dsl: "dashed-line",
+    "dashed-line": "dashed-line",
+    dtl: "dotted-line",
+    "dotted-line": "dotted-line",
     ox: "outlined-box",
     "outlined-box": "outlined-box",
     fx: "filled-box",
@@ -7359,7 +7420,11 @@ ${getLineText(lines[cursor])}`;
     fcx: "filled-chamfered-box",
     "filled-chamfered-box": "filled-chamfered-box",
     fhx: "filled-chamfered-box",
-    "filled-hexagon-box": "filled-chamfered-box"
+    "filled-hexagon-box": "filled-chamfered-box",
+    ocir: "outlined-circle-box",
+    "outlined-circle-box": "outlined-circle-box",
+    fcir: "filled-circle-box",
+    "filled-circle-box": "filled-circle-box"
   };
   function normalizeAnnotationType(rawType) {
     const key = String(rawType ?? "").trim().toLowerCase();
@@ -7370,21 +7435,50 @@ ${getLineText(lines[cursor])}`;
     "filled-bar",
     "simple-line",
     "wavy-line",
-    "double-line"
+    "double-line",
+    "dashed-line",
+    "dotted-line"
   ]);
   function isContinuousLineAnnotation(type) {
     return CONTINUOUS_LINE_TYPES.has(type);
+  }
+  function isPointMarkAnnotation(type) {
+    return Boolean(type) && !type.endsWith("-box") && !isContinuousLineAnnotation(type);
+  }
+  function isSidePointMark(ann) {
+    return Boolean(ann) && isPointMarkAnnotation(ann.type) && !ann.center && !ann.corner;
   }
   function defaultAnnotationSide(type) {
     if (type === "outlined-bar" || type === "filled-bar") return "right";
     if (isContinuousLineAnnotation(type)) return "left";
     return "right";
   }
+  var TONE_CORNER_ALIASES = Object.freeze({
+    ping: "bl",
+    shang: "tl",
+    qu: "tr",
+    ru: "br"
+  });
+  var CORNER_MODIFIER_ALIASES = Object.freeze({
+    ".bl": "bl",
+    ".ping": "bl",
+    ".tl": "tl",
+    ".shang": "tl",
+    ".tr": "tr",
+    ".qu": "tr",
+    ".br": "br",
+    ".ru": "br"
+  });
+  function normalizeToneCorner(rawModifier) {
+    return CORNER_MODIFIER_ALIASES[String(rawModifier ?? "").trim().toLowerCase()] ?? null;
+  }
   function annotationSlot(ann) {
     if (!ann) return null;
     if (ann.type?.endsWith("-box")) return "box";
     if (isContinuousLineAnnotation(ann.type)) return ann.side ?? defaultAnnotationSide(ann.type);
-    return "right";
+    if (ann.corner) return `corner:${ann.corner}`;
+    if (ann.center) return "center";
+    return ann.side ?? defaultAnnotationSide(ann.type);
   }
   function getTokenAnnotations(tokenOrModel) {
     if (!tokenOrModel) return [];
@@ -7422,12 +7516,21 @@ ${getLineText(lines[cursor])}`;
     "be",
     "bullseye"
   ];
-  function parseMeipiColor(value, lineNumber) {
+  var NAMED_ANNOTATION_COLORS = Object.freeze({
+    ".blue": "#1a4b8c",
+    ".green": "#1f6f43",
+    ".amber": "#b45309",
+    ".purple": "#6d28d9",
+    ".gray": "#57534e",
+    ".grey": "#57534e"
+  });
+  function parseAnnotationColor(value, lineNumber) {
     const trimmed = String(value ?? "").trim();
-    if (trimmed === ".blue") return "#1a4b8c";
+    if (NAMED_ANNOTATION_COLORS[trimmed]) return NAMED_ANNOTATION_COLORS[trimmed];
     if (/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/u.test(trimmed)) return trimmed;
     return parseFrameColor(trimmed, lineNumber);
   }
+  var parseMeipiColor = parseAnnotationColor;
   var MEIPI_SHARED_SCHEMA = {
     font: dottedIdentField(),
     size: lengthField({ positive: true, allowRef: true }),
@@ -7965,46 +8068,101 @@ ${getLineText(lines[cursor])}`;
           const wrapped = parseWrappedInline(sourceText, cursor, lineNumber, name, {
             requireBracket: true,
             makeContext: (opt) => {
-              const parts = opt.split(",").map((p) => p.trim()).filter(Boolean);
-              const rawType = opt.trim() === "," ? "," : parts[0] ?? "";
-              const annotationType = normalizeAnnotationType(rawType);
-              if (!annotationType) {
-                throw createSyntaxError(`Unknown annotation style "${rawType}" in \\m[...].`, lineNumber);
-              }
-              let side = null;
-              let color = null;
-              if (opt.trim() !== ",") {
-                for (const part of parts.slice(1)) {
-                  if (part === ".l" || part === ".left") {
-                    if (side != null) throw createSyntaxError("Duplicate side modifier in \\m[...].", lineNumber);
-                    side = "left";
-                  } else if (part === ".r" || part === ".right") {
-                    if (side != null) throw createSyntaxError("Duplicate side modifier in \\m[...].", lineNumber);
-                    side = "right";
-                  } else if (!color) {
-                    color = part;
+              const splitTopLevel = (str, delimiter) => {
+                const out = [];
+                let depth = 0;
+                let buf = "";
+                for (const ch of str) {
+                  if (ch === "[") depth += 1;
+                  else if (ch === "]" && depth > 0) depth -= 1;
+                  if (ch === delimiter && depth === 0) {
+                    if (buf.trim()) out.push(buf.trim());
+                    buf = "";
                   } else {
-                    throw createSyntaxError(`Unexpected option "${part}" in \\m[...].`, lineNumber);
+                    buf += ch;
                   }
                 }
-              }
-              if (side != null && !isContinuousLineAnnotation(annotationType)) {
-                throw createSyntaxError("Side modifier (.l/.r) is only supported for continuous line annotations.", lineNumber);
-              }
-              const nextAnn = {
-                type: annotationType,
-                spanId: nextAnnotationSpanId++,
-                ...isContinuousLineAnnotation(annotationType) ? { side: side ?? defaultAnnotationSide(annotationType) } : {},
-                ...color ? { color } : {}
+                if (buf.trim()) out.push(buf.trim());
+                return out;
               };
-              const nextSlot = annotationSlot(nextAnn);
-              const active = context.annotations ?? [];
-              if (active.some((existing) => annotationSlot(existing) === nextSlot || existing.type.endsWith("-box") || nextAnn.type.endsWith("-box"))) {
-                throw createSyntaxError("Conflicting nested \\m is not allowed.", lineNumber);
+              const parseSingleSpec = (specText) => {
+                const parts = splitTopLevel(specText, ",");
+                const rawType = specText.trim() === "," ? "," : parts[0] ?? "";
+                const toneCorner = TONE_CORNER_ALIASES[rawType.toLowerCase()] ?? null;
+                let annotationType = toneCorner ? "outlined-circle" : normalizeAnnotationType(rawType);
+                if (!annotationType) {
+                  throw createSyntaxError(`Unknown annotation style "${rawType}" in \\m[...].`, lineNumber);
+                }
+                let side = null;
+                let center = false;
+                let corner = toneCorner;
+                let color = null;
+                if (specText.trim() !== ",") {
+                  for (const part of parts.slice(1)) {
+                    const cornerMod = normalizeToneCorner(part);
+                    if (part === ".l" || part === ".left") {
+                      if (side != null) throw createSyntaxError("Duplicate side modifier in \\m[...].", lineNumber);
+                      if (center || corner != null) throw createSyntaxError("Cannot combine side (.l/.r) with .c or corner modifier in \\m[...].", lineNumber);
+                      side = "left";
+                    } else if (part === ".r" || part === ".right") {
+                      if (side != null) throw createSyntaxError("Duplicate side modifier in \\m[...].", lineNumber);
+                      if (center || corner != null) throw createSyntaxError("Cannot combine side (.l/.r) with .c or corner modifier in \\m[...].", lineNumber);
+                      side = "right";
+                    } else if (part === ".c" || part === ".center") {
+                      if (center) throw createSyntaxError("Duplicate center modifier in \\m[...].", lineNumber);
+                      if (corner || side != null) throw createSyntaxError("Cannot combine .c with side or corner modifier in \\m[...].", lineNumber);
+                      center = true;
+                    } else if (cornerMod) {
+                      if (corner != null) throw createSyntaxError("Duplicate corner modifier in \\m[...].", lineNumber);
+                      if (center || side != null) throw createSyntaxError("Cannot combine corner with side or .c modifier in \\m[...].", lineNumber);
+                      corner = cornerMod;
+                    } else if (!color) {
+                      color = parseAnnotationColor(part, lineNumber);
+                    } else {
+                      throw createSyntaxError(`Unexpected option "${part}" in \\m[...].`, lineNumber);
+                    }
+                  }
+                }
+                if (side != null && !isContinuousLineAnnotation(annotationType) && !isPointMarkAnnotation(annotationType)) {
+                  throw createSyntaxError("Side modifier (.l/.r) is not supported for box annotations.", lineNumber);
+                }
+                if (center && !isPointMarkAnnotation(annotationType)) {
+                  throw createSyntaxError("Center modifier (.c/.center) is only supported for point mark annotations.", lineNumber);
+                }
+                if (corner != null && !isPointMarkAnnotation(annotationType)) {
+                  throw createSyntaxError("Corner modifier is only supported for point mark annotations.", lineNumber);
+                }
+                if (annotationType === "half-circle") {
+                  annotationType = corner === "bl" || corner === "tl" ? "half-circle-left" : "half-circle-right";
+                }
+                return {
+                  type: annotationType,
+                  spanId: nextAnnotationSpanId++,
+                  ...isContinuousLineAnnotation(annotationType) || !center && !corner && isPointMarkAnnotation(annotationType) ? { side: side ?? defaultAnnotationSide(annotationType) } : {},
+                  ...center ? { center: true } : {},
+                  ...corner ? { corner } : {},
+                  ...color ? { color } : {}
+                };
+              };
+              const specs = opt.trim() === "," ? [","] : splitTopLevel(opt, ";");
+              if (specs.length === 0) {
+                throw createSyntaxError("Empty annotation specification in \\m[...].", lineNumber);
+              }
+              const canStack = (a, b) => isSidePointMark(a) && isSidePointMark(b) && annotationSlot(a) === annotationSlot(b);
+              const nextAnnotations = [...context.annotations ?? []];
+              for (const spec2 of specs) {
+                const nextAnn = parseSingleSpec(spec2);
+                const nextSlot = annotationSlot(nextAnn);
+                if (nextAnnotations.some(
+                  (existing) => !canStack(existing, nextAnn) && annotationSlot(existing) === nextSlot || existing.type.endsWith("-box") || nextAnn.type.endsWith("-box")
+                )) {
+                  throw createSyntaxError("Conflicting nested \\m is not allowed.", lineNumber);
+                }
+                nextAnnotations.push(nextAnn);
               }
               return createInlineParseContext({
                 ...context,
-                annotations: [...active, nextAnn]
+                annotations: nextAnnotations
               });
             }
           });
@@ -9468,6 +9626,20 @@ ${getLineText(lines[cursor])}`;
     halfAnnotationSizeRatio,
     fullAnnotationBoxWidthRatio,
     halfAnnotationBoxWidthRatio,
+    fullAnnotationCenterSizeRatio,
+    halfAnnotationCenterSizeRatio,
+    fullAnnotationCenterOpacity,
+    halfAnnotationCenterOpacity,
+    fullAnnotationCornerX,
+    fullAnnotationCornerY,
+    halfAnnotationCornerX,
+    halfAnnotationCornerY,
+    fullAnnotationCornerSizeRatio,
+    halfAnnotationCornerSizeRatio,
+    fullAnnotationStack,
+    halfAnnotationStack,
+    fullAnnotationStackGap,
+    halfAnnotationStackGap,
     fullCjkFontSize,
     fullSmallCjkFontSize,
     halfCjkFontSize,
@@ -9479,7 +9651,9 @@ ${getLineText(lines[cursor])}`;
       fullAnnotationXRatio,
       halfAnnotationXRatio,
       fullAnnotationYRatio,
-      halfAnnotationYRatio
+      halfAnnotationYRatio,
+      fullAnnotationCenterOpacity,
+      halfAnnotationCenterOpacity
     })) {
       if (Number.isFinite(value) && value >= 0 && value <= 1) context.token[key] = value;
     }
@@ -9502,6 +9676,38 @@ ${getLineText(lines[cursor])}`;
       halfAnnotationBoxWidthRatio
     })) {
       if (Number.isFinite(value) && value > 0 && value <= 1) context.token[key] = value;
+    }
+    for (const [key, value] of Object.entries({
+      fullAnnotationCenterSizeRatio,
+      halfAnnotationCenterSizeRatio
+    })) {
+      if (Number.isFinite(value) && value > 0 && value <= 2) context.token[key] = value;
+    }
+    for (const [key, value] of Object.entries({
+      fullAnnotationCornerSizeRatio,
+      halfAnnotationCornerSizeRatio
+    })) {
+      if (Number.isFinite(value) && value > 0) context.token[key] = value;
+    }
+    for (const [key, value] of Object.entries({
+      fullAnnotationCornerX,
+      fullAnnotationCornerY,
+      halfAnnotationCornerX,
+      halfAnnotationCornerY
+    })) {
+      if (value && typeof value === "object" && Number.isFinite(value.value)) context.token[key] = value;
+    }
+    for (const [key, value] of Object.entries({
+      fullAnnotationStack,
+      halfAnnotationStack
+    })) {
+      if (value === "center" || value === "below") context.token[key] = value;
+    }
+    for (const [key, value] of Object.entries({
+      fullAnnotationStackGap,
+      halfAnnotationStackGap
+    })) {
+      if (Number.isFinite(value) && value >= 0) context.token[key] = value;
     }
     for (const [key, value] of Object.entries({
       fullPunctuationDisplay,
@@ -9597,10 +9803,16 @@ ${getLineText(lines[cursor])}`;
         if (layout.text?.[kind]?.[field] != null) textMetrics[kind + suffix] = layout.text[kind][field];
       }
       for (const [group, prefix] of [["punctuation", "Punctuation"], ["annotation", "Annotation"]]) {
-        for (const [field, suffix] of [["x", "XRatio"], ["y", "YRatio"], ["size", "SizeRatio"], ["boxwidth", "BoxWidthRatio"], ["display", "Display"]]) {
+        for (const [field, suffix] of [["x", "XRatio"], ["y", "YRatio"], ["size", "SizeRatio"], ["boxwidth", "BoxWidthRatio"], ["display", "Display"], ["centersize", "CenterSizeRatio"], ["centeropacity", "CenterOpacity"], ["stack", "Stack"], ["stackgap", "StackGap"]]) {
           const value = layout.text?.[kind]?.[group]?.[field];
           if (value != null) textMetrics[kind + prefix + suffix] = value;
         }
+      }
+      const corner = layout.text?.[kind]?.annotation?.corner;
+      if (corner) {
+        if (corner.x != null) textMetrics[kind + "AnnotationCornerX"] = corner.x;
+        if (corner.y != null) textMetrics[kind + "AnnotationCornerY"] = corner.y;
+        if (corner.size != null) textMetrics[kind + "AnnotationCornerSizeRatio"] = corner.size;
       }
     }
     setTokenTextSizes(context, textMetrics);
@@ -12210,10 +12422,34 @@ ${getLineText(lines[cursor])}`;
   var bullseye_default = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 225 224">\n  <circle cx="112.5" cy="112" r="95" fill="none" stroke="currentColor" stroke-width="22"/>\n  <circle cx="112.5" cy="112" r="46" fill="none" stroke="currentColor" stroke-width="22"/>\n</svg>\n';
 
   // assets/annotations/filled-triangle.svg
-  var filled_triangle_default = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 225 224">\n  <polygon points="112.5,20 210,196 15,196" fill="currentColor"/>\n</svg>\n';
+  var filled_triangle_default = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 225 224">\n  <polygon points="112.5,14 217.5,206 7.5,206" fill="currentColor"/>\n</svg>\n';
 
   // assets/annotations/outlined-triangle.svg
   var outlined_triangle_default = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 225 224">\n  <polygon points="112.5,24 204,192 21,192" fill="none" stroke="currentColor" stroke-width="32" stroke-linejoin="round"/>\n</svg>\n';
+
+  // assets/annotations/outlined-diamond.svg
+  var outlined_diamond_default = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 225 224">\n  <path d="M112.5,4 L220.5,112 L112.5,220 L4.5,112 Z M112.5,55 L55.5,112 L112.5,169 L169.5,112 Z" fill-rule="evenodd" fill="currentColor"/>\n</svg>\n';
+
+  // assets/annotations/filled-diamond.svg
+  var filled_diamond_default = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 225 224">\n  <polygon points="112.5,4 220.5,112 112.5,220 4.5,112" fill="currentColor"/>\n</svg>\n';
+
+  // assets/annotations/outlined-square.svg
+  var outlined_square_default = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 225 224">\n  <path d="M20.5,20 H204.5 V204 H20.5 Z M56.5,56 V168 H168.5 V56 Z" fill-rule="evenodd" fill="currentColor"/>\n</svg>\n';
+
+  // assets/annotations/filled-square.svg
+  var filled_square_default = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 225 224">\n  <rect x="20.5" y="20" width="184" height="184" fill="currentColor"/>\n</svg>\n';
+
+  // assets/annotations/half-filled-left.svg
+  var half_filled_left_default = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 225 224">\n  <path d="M112.5,0 A112,112 0 1,0 112.5,224 A112,112 0 1,0 112.5,0 Z M112.5,42 A70,70 0 0,1 112.5,182 Z" fill-rule="evenodd" fill="currentColor"/>\n</svg>\n';
+
+  // assets/annotations/half-filled-right.svg
+  var half_filled_right_default = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 225 224">\n  <path d="M112.5,0 A112,112 0 1,0 112.5,224 A112,112 0 1,0 112.5,0 Z M112.5,42 A70,70 0 0,0 112.5,182 Z" fill-rule="evenodd" fill="currentColor"/>\n</svg>\n';
+
+  // assets/annotations/half-circle-left.svg
+  var half_circle_left_default = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 225 224">\n  <path d="M112.5,21 A91,91 0 0,0 112.5,203" fill="none" stroke="currentColor" stroke-width="42" stroke-linecap="round"/>\n</svg>\n';
+
+  // assets/annotations/half-circle-right.svg
+  var half_circle_right_default = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 225 224">\n  <path d="M112.5,21 A91,91 0 0,1 112.5,203" fill="none" stroke="currentColor" stroke-width="42" stroke-linecap="round"/>\n</svg>\n';
 
   // engine/scene/assets.js
   function parseSvgAsset(svg, unitsPerEm = 1024) {
@@ -12251,7 +12487,15 @@ ${getLineText(lines[cursor])}`;
     fisheye: parseSvgAsset(fisheye_default),
     bullseye: parseSvgAsset(bullseye_default),
     "filled-triangle": parseSvgAsset(filled_triangle_default),
-    "outlined-triangle": parseSvgAsset(outlined_triangle_default)
+    "outlined-triangle": parseSvgAsset(outlined_triangle_default),
+    "outlined-diamond": parseSvgAsset(outlined_diamond_default),
+    "filled-diamond": parseSvgAsset(filled_diamond_default),
+    "outlined-square": parseSvgAsset(outlined_square_default),
+    "filled-square": parseSvgAsset(filled_square_default),
+    "half-filled-left": parseSvgAsset(half_filled_left_default),
+    "half-filled-right": parseSvgAsset(half_filled_right_default),
+    "half-circle-left": parseSvgAsset(half_circle_left_default),
+    "half-circle-right": parseSvgAsset(half_circle_right_default)
   };
   function getAnnotationAsset(type) {
     const normalized = normalizeAnnotationType(type);
@@ -12760,15 +13004,16 @@ ${getLineText(lines[cursor])}`;
         out.push(outline);
       }
       const tokenAnns = getTokenAnnotations(model);
+      const sideStacks = { left: [], right: [] };
       for (const ann of tokenAnns) {
         if (isContinuousLineAnnotation(ann.type) || ann.type.endsWith("-box")) continue;
         if (ann.type === "meipi-label" && ann.label) {
           const annotationSizeRatio = scopedKind?.annotation?.size ?? (kind === "full" ? T.fullAnnotationSizeRatio : T.halfAnnotationSizeRatio);
-          const annotationXRatio = scopedKind?.annotation?.rightx ?? scopedKind?.annotation?.x ?? (kind === "full" ? T.fullAnnotationXRatio : T.halfAnnotationXRatio);
-          const annotationYRatio = scopedKind?.annotation?.y ?? (kind === "full" ? T.fullAnnotationYRatio : T.halfAnnotationYRatio);
+          const annotationXRatio = ann.center ? 0.5 : scopedKind?.annotation?.rightx ?? scopedKind?.annotation?.x ?? (kind === "full" ? T.fullAnnotationXRatio : T.halfAnnotationXRatio);
+          const annotationYRatio2 = ann.center ? 0.5 : scopedKind?.annotation?.y ?? (kind === "full" ? T.fullAnnotationYRatio : T.halfAnnotationYRatio);
           const labelSize = size * annotationSizeRatio * 0.44;
           const labelX = model.left + model.width * annotationXRatio;
-          const labelY = model.top + (model.height - labelSize) * annotationYRatio + labelSize * 0.5;
+          const labelY = model.top + (model.height - labelSize) * annotationYRatio2 + labelSize * 0.5;
           out.push(
             text(
               ann.label,
@@ -12787,21 +13032,73 @@ ${getLineText(lines[cursor])}`;
         const asset = getAnnotationAsset(ann.type);
         if (asset) {
           const annotationSizeRatio = scopedKind?.annotation?.size ?? (kind === "full" ? T.fullAnnotationSizeRatio : T.halfAnnotationSizeRatio);
-          const markScale = size * annotationSizeRatio / (asset.unitsPerEm || 1024);
+          const centerSizeRatio = scopedKind?.annotation?.centersize ?? (kind === "full" ? T.fullAnnotationCenterSizeRatio : T.halfAnnotationCenterSizeRatio);
+          const centerOpacity = scopedKind?.annotation?.centeropacity ?? (kind === "full" ? T.fullAnnotationCenterOpacity : T.halfAnnotationCenterOpacity);
+          const cornerCfg = scopedKind?.annotation?.corner;
+          const cornerSizeRatio = cornerCfg?.size ?? (kind === "full" ? T.fullAnnotationCornerSizeRatio : T.halfAnnotationCornerSizeRatio);
+          const markScale = ann.center ? Math.min(
+            model.height * centerSizeRatio / asset.viewBoxHeight,
+            model.width * centerSizeRatio / asset.viewBoxWidth
+          ) : size * annotationSizeRatio * (ann.corner ? cornerSizeRatio : 1) / (asset.unitsPerEm || 1024);
           const markW = asset.viewBoxWidth * markScale;
           const markH = asset.viewBoxHeight * markScale;
-          const annotationXRatio = scopedKind?.annotation?.rightx ?? scopedKind?.annotation?.x ?? (kind === "full" ? T.fullAnnotationXRatio : T.halfAnnotationXRatio);
-          const annotationYRatio = scopedKind?.annotation?.y ?? (kind === "full" ? T.fullAnnotationYRatio : T.halfAnnotationYRatio);
-          const centerX = model.left + model.width * annotationXRatio;
+          const resolvedMarkup = asset.innerMarkup.replaceAll("currentColor", ann.color || (F.ruleColor ?? THEME_CONFIG.frame));
+          if (ann.center || ann.corner) {
+            let centerX;
+            let markY;
+            if (ann.corner) {
+              const specX = cornerCfg?.x ?? (kind === "full" ? T.fullAnnotationCornerX : T.halfAnnotationCornerX);
+              const specY = cornerCfg?.y ?? (kind === "full" ? T.fullAnnotationCornerY : T.halfAnnotationCornerY);
+              const dx = specX.mode === "ratio" ? model.width * specX.value : specX.value;
+              const dy = specY.mode === "ratio" ? model.height * specY.value : specY.value;
+              const isLeft = ann.corner === "bl" || ann.corner === "tl";
+              const isTop = ann.corner === "tl" || ann.corner === "tr";
+              centerX = model.left + model.width / 2 + (isLeft ? -dx : dx);
+              markY = model.top + model.height / 2 + (isTop ? -dy : dy) - markH / 2;
+            } else {
+              centerX = model.left + model.width * 0.5;
+              markY = model.top + (model.height - markH) * 0.5;
+            }
+            out.push({
+              type: "svg",
+              x: centerX - markW / 2,
+              y: markY,
+              width: markW,
+              height: markH,
+              viewBox: [0, 0, asset.viewBoxWidth, asset.viewBoxHeight],
+              markup: ann.center && centerOpacity < 1 ? `<g opacity="${centerOpacity}">${resolvedMarkup}</g>` : resolvedMarkup
+            });
+          } else {
+            const side = ann.side === "left" ? "left" : "right";
+            sideStacks[side].push({ markW, markH, asset, resolvedMarkup });
+          }
+        }
+      }
+      const annotationYRatio = scopedKind?.annotation?.y ?? (kind === "full" ? T.fullAnnotationYRatio : T.halfAnnotationYRatio);
+      const stackMode = scopedKind?.annotation?.stack ?? (kind === "full" ? T.fullAnnotationStack : T.halfAnnotationStack);
+      const stackGap = scopedKind?.annotation?.stackgap ?? (kind === "full" ? T.fullAnnotationStackGap : T.halfAnnotationStackGap);
+      for (const [side, items] of Object.entries(sideStacks)) {
+        if (items.length === 0) continue;
+        const annotationXRatio = side === "left" ? scopedKind?.annotation?.leftx ?? (kind === "full" ? T.fullAnnotationLeftXRatio : T.halfAnnotationLeftXRatio) : scopedKind?.annotation?.rightx ?? scopedKind?.annotation?.x ?? (kind === "full" ? T.fullAnnotationXRatio : T.halfAnnotationXRatio);
+        const centerX = model.left + model.width * annotationXRatio;
+        let cursorY;
+        if (items.length === 1 || stackMode === "below") {
+          cursorY = model.top + (model.height - items[0].markH) * annotationYRatio;
+        } else {
+          const totalH = items.reduce((sum, it) => sum + it.markH, 0) + (items.length - 1) * stackGap;
+          cursorY = model.top + (model.height - totalH) * annotationYRatio;
+        }
+        for (const item of items) {
           out.push({
             type: "svg",
-            x: centerX - markW / 2,
-            y: model.top + (model.height - markH) * annotationYRatio,
-            width: markW,
-            height: markH,
-            viewBox: [0, 0, asset.viewBoxWidth, asset.viewBoxHeight],
-            markup: asset.innerMarkup.replaceAll("currentColor", ann.color || (F.ruleColor ?? THEME_CONFIG.frame))
+            x: centerX - item.markW / 2,
+            y: cursorY,
+            width: item.markW,
+            height: item.markH,
+            viewBox: [0, 0, item.asset.viewBoxWidth, item.asset.viewBoxHeight],
+            markup: item.resolvedMarkup
           });
+          cursorY += item.markH + stackGap;
         }
       }
       out.push(
@@ -12892,6 +13189,8 @@ ${getLineText(lines[cursor])}`;
           const c = Math.min(w, h) * 0.18;
           const pts = [[ins + c, ins], [w - ins - c, ins], [w - ins, ins + c], [w - ins, h - ins - c], [w - ins - c, h - ins], [ins + c, h - ins], [ins, h - ins - c], [ins, ins + c]].map(([px, py]) => `${px},${py}`).join(" ");
           markup = `<polygon points="${pts}" fill="${fillAttr}" stroke="${strokeAttr}" stroke-width="${sw}" stroke-linejoin="miter"/>`;
+        } else if (box.type.includes("circle-box")) {
+          markup = `<ellipse cx="${(w / 2).toFixed(2)}" cy="${(h / 2).toFixed(2)}" rx="${Math.max(0.5, w / 2 - ins).toFixed(2)}" ry="${Math.max(0.5, h / 2 - ins).toFixed(2)}" fill="${fillAttr}" stroke="${strokeAttr}" stroke-width="${sw}"/>`;
         } else {
           const r = box.type.includes("rounded") ? Math.min(w, h) * 0.18 : 0;
           markup = `<rect x="${ins}" y="${ins}" width="${Math.max(0.5, w - ins * 2)}" height="${Math.max(0.5, h - ins * 2)}" rx="${r}" ry="${r}" fill="${fillAttr}" stroke="${strokeAttr}" stroke-width="${sw}"/>`;
@@ -13008,6 +13307,16 @@ ${getLineText(lines[cursor])}`;
           return { type: "svg", x: run.x - w2 / 2, y: run.y, width: w2, height: h, viewBox: [0, 0, w2, h], markup: markup2 };
         }
         const w = lw * 2;
+        if (run.type === "dashed-line") {
+          const dash = `${(lw * 3).toFixed(2)},${(lw * 2.5).toFixed(2)}`;
+          const markup2 = `<line x1="${lw}" y1="0" x2="${lw}" y2="${h}" stroke="${run.color}" stroke-width="${lw}" stroke-dasharray="${dash}" stroke-linecap="butt"/>`;
+          return { type: "svg", x: run.x - lw, y: run.y, width: w, height: h, viewBox: [0, 0, w, h], markup: markup2 };
+        }
+        if (run.type === "dotted-line") {
+          const dash = `0.01,${(lw * 2.6).toFixed(2)}`;
+          const markup2 = `<line x1="${lw}" y1="0" x2="${lw}" y2="${h}" stroke="${run.color}" stroke-width="${lw}" stroke-dasharray="${dash}" stroke-linecap="round"/>`;
+          return { type: "svg", x: run.x - lw, y: run.y, width: w, height: h, viewBox: [0, 0, w, h], markup: markup2 };
+        }
         const markup = `<line x1="${lw}" y1="0" x2="${lw}" y2="${h}" stroke="${run.color}" stroke-width="${lw}" stroke-linecap="round"/>`;
         return { type: "svg", x: run.x - lw, y: run.y, width: w, height: h, viewBox: [0, 0, w, h], markup };
       });
@@ -14738,7 +15047,17 @@ ${indent}];
       { key: "boxwidth", kind: "scalar", detail: "enclosure box width ratio (0\u20131]" },
       { key: "leftx", kind: "scalar", detail: "left-side line X ratio (0\u20131)" },
       { key: "rightx", kind: "scalar", detail: "right-side line X ratio (0\u20131)" },
-      { key: "linewidth", kind: "scalar", detail: "continuous line stroke width (pt)" }
+      { key: "linewidth", kind: "scalar", detail: "continuous line stroke width (pt)" },
+      { key: "centersize", kind: "scalar", detail: ".c centered mark cell ratio (default 0.9)" },
+      { key: "centeropacity", kind: "scalar", detail: ".c centered mark opacity 0\u20131 (default 0.5)" },
+      { key: "stack", kind: "scalar", detail: "vertical stacking for l/r marks (.center | .below)" },
+      { key: "stackgap", kind: "scalar", detail: "vertical gap between stacked l/r marks (default 1.5pt full / 0.75pt half)" },
+      { key: "corner", kind: "block", detail: "four-corner tone circle offset & size", snippet: "corner[${1}];" }
+    ],
+    "text>annotation>corner": [
+      { key: "x", kind: "scalar", detail: "horizontal offset from center (pt or 0\u20131 cell width ratio)" },
+      { key: "y", kind: "scalar", detail: "vertical offset from center (pt or 0\u20131 cell height ratio)" },
+      { key: "size", kind: "scalar", detail: "corner mark scale multiplier (default 0.85)" }
     ],
     "text>variant": [
       { key: "font", kind: "scalar", detail: "font alias" },
@@ -14926,6 +15245,15 @@ ${indent}];
         label: alias,
         type: "enum",
         detail: alias === canonical ? "annotation style" : `\u2192 ${canonical}`
+      });
+    }
+    for (const [tone, corner] of Object.entries(TONE_CORNER_ALIASES)) {
+      if (seen.has(tone)) continue;
+      seen.add(tone);
+      list.push({
+        label: tone,
+        type: "enum",
+        detail: `tone circle (${corner})`
       });
     }
     return list;
@@ -15336,7 +15664,8 @@ ${indent}];
     if (schemaKey === "m") {
       const seg = before.slice(top.segmentStart);
       if (seg.includes(",")) {
-        const firstType = normalizeAnnotationType(seg.split(",")[0]);
+        const firstRaw = seg.split(",")[0].trim().toLowerCase();
+        const firstType = TONE_CORNER_ALIASES[firstRaw] ? "outlined-circle" : normalizeAnnotationType(firstRaw);
         const word3 = matchBefore(before, safePos, /\.[A-Za-z]*/u);
         if (!word3 && !explicit) return null;
         const colorOpts = [
@@ -15348,13 +15677,28 @@ ${indent}];
           makePlainItem(".purple", "enum", "#6d28d9"),
           makePlainItem(".gray", "enum", "#57534e")
         ];
-        const sideOpts = isContinuousLineAnnotation(firstType) ? [
+        const modifierOpts = isContinuousLineAnnotation(firstType) ? [
           makePlainItem(".l", "enum", "left side of column"),
           makePlainItem(".r", "enum", "right side of column"),
           makePlainItem(".left", "enum", "left side (alias)"),
           makePlainItem(".right", "enum", "right side (alias)")
+        ] : isPointMarkAnnotation(firstType) ? [
+          makePlainItem(".l", "enum", "left side of column"),
+          makePlainItem(".r", "enum", "right side of column"),
+          makePlainItem(".left", "enum", "left side (alias)"),
+          makePlainItem(".right", "enum", "right side (alias)"),
+          makePlainItem(".c", "enum", "centered on character (\u6B63\u62B9)"),
+          makePlainItem(".center", "enum", "centered (alias)"),
+          makePlainItem(".bl", "enum", "bottom-left corner (\u5E73\u8072)"),
+          makePlainItem(".tl", "enum", "top-left corner (\u4E0A\u8072)"),
+          makePlainItem(".tr", "enum", "top-right corner (\u53BB\u8072)"),
+          makePlainItem(".br", "enum", "bottom-right corner (\u5165\u8072)"),
+          makePlainItem(".ping", "enum", "bottom-left (\u5E73\u8072)"),
+          makePlainItem(".shang", "enum", "top-left (\u4E0A\u8072)"),
+          makePlainItem(".qu", "enum", "top-right (\u53BB\u8072)"),
+          makePlainItem(".ru", "enum", "bottom-right (\u5165\u8072)")
         ] : [];
-        return finalize(word3 ? word3.from : safePos, [...sideOpts, ...colorOpts]);
+        return finalize(word3 ? word3.from : safePos, [...modifierOpts, ...colorOpts]);
       }
       const word2 = matchBefore(before, safePos, /[A-Za-z-]*/u);
       if (!word2?.text && !explicit) return null;
@@ -15543,11 +15887,13 @@ ${formatSchemaFields("font", {}, "  ")}
       body: "Paragraph indentation & vertical alignment (between paragraphs)."
     },
     m: {
-      syntax: "\\m[style]{...} or \\m[style, .l|.r, #color]{...}",
+      syntax: "\\m[style, where, color]{...} or \\m[spec1; spec2; ...]{...}",
       body: [
-        "Side marks: oc, fc, os, fs, fe, be, ft, ot",
-        "Line marks: sl, wl, dl (default .l); ob, fb (default .r)",
-        "Boxes:      ox, fx, orx, frx, ocx, fcx"
+        "Side marks: oc, fc, os, fs, fe, be, ot, ft, od, fd, osq, fsq, hfl, hfr, hc/hcl/hcr (.l/.r stack vertically; .c centered \u6B63\u62B9)",
+        "Tone marks: ping (.bl \u5E73), shang (.tl \u4E0A), qu (.tr \u53BB), ru (.br \u5165); hc auto-orients c / inverted c",
+        "Line marks: sl, wl, dl, dsl, dtl (default .l); ob, fb (default .r)",
+        "Boxes:      ox, fx, orx, frx, ocx, fcx, ocir, fcir",
+        "Colors:     .red, .black, .blue, .green, .amber, .purple, .gray, #hex, rgb[...], cmyk[...]"
       ].join("\n")
     },
     dcol: {

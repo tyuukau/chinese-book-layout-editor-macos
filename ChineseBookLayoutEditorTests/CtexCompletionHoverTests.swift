@@ -52,6 +52,23 @@ final class CtexCompletionHoverTests: XCTestCase {
         XCTAssertTrue(mLabels.contains(".r"))
         XCTAssertTrue(mLabels.contains(".red"))
 
+        let hfrDoc = "\\m[hfr, ."
+        let hfrResult = try await WoodblockJSEngine.shared.completions(
+            docText: hfrDoc,
+            pos: (hfrDoc as NSString).length
+        )
+        let hfrLabels = Set(hfrResult?.items.map(\.label) ?? [])
+        XCTAssertTrue(hfrLabels.contains(".c"))
+        XCTAssertTrue(hfrLabels.contains(".bl"))
+        XCTAssertTrue(hfrLabels.contains(".red"))
+
+        let hfrProblems = await CtexDiagnosticsService.diagnose(
+            text: "\\begin{document}\n\\m[hfr, .c]{甲}\n\\end{document}\n",
+            fileURL: nil,
+            projectRootURL: nil
+        )
+        XCTAssertTrue(hfrProblems.filter { $0.severity == .error }.isEmpty)
+
         let preamble = """
         \\setup[font][
           mySong[installed:{Songti SC};];
