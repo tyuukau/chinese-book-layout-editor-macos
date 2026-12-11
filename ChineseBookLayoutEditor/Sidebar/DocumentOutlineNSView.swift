@@ -1,15 +1,23 @@
 import AppKit
-import SwiftUI
 
-struct DocumentOutlineNSView: NSViewRepresentable {
-    let items: [OutlineItem]
-    let onJumpToLine: (Int) -> Void
+@MainActor
+final class DocumentOutlineViewController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate {
+    var onJumpToLine: (Int) -> Void
+    private var outlineView: NSOutlineView?
+    private var items: [OutlineItem] = []
+    private var rootNodes: [OutlineItemNode] = []
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(onJumpToLine: onJumpToLine)
+    init(onJumpToLine: @escaping (Int) -> Void) {
+        self.onJumpToLine = onJumpToLine
+        super.init(nibName: nil, bundle: nil)
     }
 
-    func makeNSView(context: Context) -> NSScrollView {
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func loadView() {
         let outlineView = NSOutlineView()
         outlineView.headerView = nil
         outlineView.style = .inset
@@ -28,10 +36,10 @@ struct DocumentOutlineNSView: NSViewRepresentable {
         outlineView.addTableColumn(column)
         outlineView.outlineTableColumn = column
 
-        outlineView.delegate = context.coordinator
-        outlineView.dataSource = context.coordinator
-        outlineView.target = context.coordinator
-        outlineView.action = #selector(Coordinator.rowClicked(_:))
+        outlineView.delegate = self
+        outlineView.dataSource = self
+        outlineView.target = self
+        outlineView.action = #selector(rowClicked(_:))
 
         let scrollView = NSScrollView()
         scrollView.documentView = outlineView
@@ -41,27 +49,14 @@ struct DocumentOutlineNSView: NSViewRepresentable {
         scrollView.automaticallyAdjustsContentInsets = false
         scrollView.contentInsets = NSEdgeInsets(top: -8, left: -4, bottom: 0, right: -4)
 
-        context.coordinator.outlineView = outlineView
-        context.coordinator.updateItems(items)
-        return scrollView
+        self.outlineView = outlineView
+        self.view = scrollView
     }
 
-    func updateNSView(_ nsView: NSScrollView, context: Context) {
-        context.coordinator.onJumpToLine = onJumpToLine
-        context.coordinator.updateItems(items)
-        context.coordinator.outlineView?.sizeLastColumnToFit()
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        outlineView?.sizeLastColumnToFit()
     }
-
-    @MainActor
-    final class Coordinator: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
-        var onJumpToLine: (Int) -> Void
-        weak var outlineView: NSOutlineView?
-        private var items: [OutlineItem] = []
-        private var rootNodes: [OutlineItemNode] = []
-
-        init(onJumpToLine: @escaping (Int) -> Void) {
-            self.onJumpToLine = onJumpToLine
-        }
 
         func updateItems(_ newItems: [OutlineItem]) {
             guard items != newItems else { return }
@@ -142,7 +137,6 @@ struct DocumentOutlineNSView: NSViewRepresentable {
             cell.configure(title: node.item.title, lineNumber: node.item.lineNumber)
             return cell
         }
-    }
 }
 
 private final class OutlineItemNode: NSObject {

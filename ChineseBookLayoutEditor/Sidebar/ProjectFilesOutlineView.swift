@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 
 struct ProjectFileActions {
     var onNewFile: (URL) -> Void = { _ in }
@@ -12,24 +11,40 @@ struct ProjectFileActions {
     var onRevealInFinder: (URL) -> Void = { _ in }
 }
 
-struct ProjectFilesOutlineView: NSViewRepresentable {
-    let nodes: [ProjectFileNode]
-    let projectRootURL: URL?
-    let activeFileURL: URL?
-    var dirtyFileURLs: Set<URL> = []
-    let onOpenFile: (URL) -> Void
-    var onSelectNode: (URL?) -> Void = { _ in }
-    var actions: ProjectFileActions = ProjectFileActions()
+@MainActor
+final class ProjectFilesOutlineViewController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
+    var onOpenFile: (URL) -> Void
+    var onSelectNode: (URL?) -> Void
+    var actions: ProjectFileActions
+    private var outlineView: NSOutlineView?
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(
-            onOpenFile: onOpenFile,
-            onSelectNode: onSelectNode,
-            actions: actions
-        )
+    private var projectRootURL: URL?
+    private var nodes: [ProjectFileNode] = []
+    private var dirtyFileURLs: Set<URL> = []
+    private var itemWrappers: [URL: OutlineNodeWrapper] = [:]
+    private var rootWrappers: [OutlineNodeWrapper] = []
+    private var expandedDirectories: Set<URL> = []
+    private var isApplyingProgrammaticSelection = false
+    private var hasInitializedExpansion = false
+    private var contextMenuTarget: ProjectFileNode?
+
+    init(
+        onOpenFile: @escaping (URL) -> Void,
+        onSelectNode: @escaping (URL?) -> Void = { _ in },
+        actions: ProjectFileActions = ProjectFileActions()
+    ) {
+        self.onOpenFile = onOpenFile
+        self.onSelectNode = onSelectNode
+        self.actions = actions
+        super.init(nibName: nil, bundle: nil)
     }
 
-    func makeNSView(context: Context) -> NSScrollView {
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func loadView() {
         let outlineView = NSOutlineView()
         outlineView.headerView = nil
         outlineView.style = .inset
@@ -48,16 +63,16 @@ struct ProjectFilesOutlineView: NSViewRepresentable {
         outlineView.addTableColumn(column)
         outlineView.outlineTableColumn = column
 
-        outlineView.delegate = context.coordinator
-        outlineView.dataSource = context.coordinator
-        outlineView.target = context.coordinator
-        outlineView.action = #selector(Coordinator.rowClicked(_:))
+        outlineView.delegate = self
+        outlineView.dataSource = self
+        outlineView.target = self
+        outlineView.action = #selector(rowClicked(_:))
         outlineView.registerForDraggedTypes([.fileURL])
         outlineView.setDraggingSourceOperationMask(.move, forLocal: true)
 
         let contextMenu = NSMenu()
         contextMenu.autoenablesItems = false
-        contextMenu.delegate = context.coordinator
+        contextMenu.delegate = self
         outlineView.menu = contextMenu
 
         let scrollView = NSScrollView()
@@ -68,54 +83,9 @@ struct ProjectFilesOutlineView: NSViewRepresentable {
         scrollView.automaticallyAdjustsContentInsets = false
         scrollView.contentInsets = NSEdgeInsets(top: -8, left: -4, bottom: 0, right: -4)
 
-        context.coordinator.outlineView = outlineView
-        context.coordinator.updateNodes(
-            nodes,
-            projectRootURL: projectRootURL,
-            activeFileURL: activeFileURL,
-            dirtyFileURLs: dirtyFileURLs
-        )
-        return scrollView
+        self.outlineView = outlineView
+        self.view = scrollView
     }
-
-    func updateNSView(_ nsView: NSScrollView, context: Context) {
-        context.coordinator.onOpenFile = onOpenFile
-        context.coordinator.onSelectNode = onSelectNode
-        context.coordinator.actions = actions
-        context.coordinator.updateNodes(
-            nodes,
-            projectRootURL: projectRootURL,
-            activeFileURL: activeFileURL,
-            dirtyFileURLs: dirtyFileURLs
-        )
-    }
-
-    @MainActor
-    final class Coordinator: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
-        var onOpenFile: (URL) -> Void
-        var onSelectNode: (URL?) -> Void
-        var actions: ProjectFileActions
-        weak var outlineView: NSOutlineView?
-
-        private var projectRootURL: URL?
-        private var nodes: [ProjectFileNode] = []
-        private var dirtyFileURLs: Set<URL> = []
-        private var itemWrappers: [URL: OutlineNodeWrapper] = [:]
-        private var rootWrappers: [OutlineNodeWrapper] = []
-        private var expandedDirectories: Set<URL> = []
-        private var isApplyingProgrammaticSelection = false
-        private var hasInitializedExpansion = false
-        private var contextMenuTarget: ProjectFileNode?
-
-        init(
-            onOpenFile: @escaping (URL) -> Void,
-            onSelectNode: @escaping (URL?) -> Void,
-            actions: ProjectFileActions
-        ) {
-            self.onOpenFile = onOpenFile
-            self.onSelectNode = onSelectNode
-            self.actions = actions
-        }
 
         func updateNodes(
             _ newNodes: [ProjectFileNode],
@@ -496,7 +466,6 @@ struct ProjectFilesOutlineView: NSViewRepresentable {
             cell.textField?.stringValue = isDirty ? "\(wrapper.node.name) •" : wrapper.node.name
             return cell
         }
-    }
 }
 
 private final class OutlineNodeWrapper: NSObject {
