@@ -289,4 +289,68 @@ final class MultiBufferTests: XCTestCase {
             XCTAssertGreaterThan(doc.state.previewTopSafeAreaInset, PreviewToolbarView.height)
         }
     }
+
+    func testCompactUnifiedModeMergesTabsIntoToolbar() async throws {
+        let previousStyle = AppSettings.shared.windowToolbarStyle
+        defer { AppSettings.shared.windowToolbarStyle = previousStyle }
+
+        let f1 = try writeFile("main.ctex", content: "one")
+        let f2 = try writeFile("ch1.ctex", content: "two")
+
+        AppSettings.shared.windowToolbarStyle = .unifiedCompact
+        let doc = CtexDocument()
+        let wc = DocumentWindowController(document: doc)
+        let window = try XCTUnwrap(wc.window)
+        let splitVC = try XCTUnwrap(window.contentViewController as? MainSplitViewController)
+        let textVC = splitVC.textEditorViewController
+
+        // Without open buffers, compact mode still shows the window title.
+        XCTAssertEqual(window.toolbarStyle, .unifiedCompact)
+        XCTAssertEqual(window.titleVisibility, .visible)
+        XCTAssertFalse(textVC.showsTabBarInHeader)
+        let compactToolbar = try XCTUnwrap(window.toolbar)
+        XCTAssertTrue(compactToolbar.items.contains { $0.itemIdentifier.rawValue == "editorTabs" })
+        XCTAssertTrue(compactToolbar.items.contains { $0.itemIdentifier.rawValue == "tabActions" })
+        let immovable = wc.toolbarImmovableItemIdentifiers(compactToolbar)
+        XCTAssertTrue(immovable.contains(.sidebarTrackingSeparator))
+        XCTAssertTrue(immovable.contains(NSToolbarItem.Identifier("editorTabs")))
+        XCTAssertTrue(immovable.contains(NSToolbarItem.Identifier("tabActions")))
+        XCTAssertTrue(immovable.contains(NSToolbarItem.Identifier("previewTrackingSeparator")))
+        if let sidebarIdx = compactToolbar.items.firstIndex(where: { $0.itemIdentifier == .sidebarTrackingSeparator }),
+           let previewIdx = compactToolbar.items.firstIndex(where: { $0.itemIdentifier.rawValue == "previewTrackingSeparator" }) {
+            XCTAssertFalse(
+                wc.toolbar(compactToolbar, itemIdentifier: NSToolbarItem.Identifier("saveDocument"), canBeInsertedAt: sidebarIdx + 1)
+            )
+            XCTAssertTrue(
+                wc.toolbar(compactToolbar, itemIdentifier: NSToolbarItem.Identifier("saveDocument"), canBeInsertedAt: previewIdx + 1)
+            )
+        }
+
+        // Opening project buffers hides the window title in compact mode while keeping the lower tab bar hidden.
+        doc.state.setProjectRoot(tempDir)
+        try doc.switchToProjectFile(at: f1)
+        try doc.switchToProjectFile(at: f2)
+        await Task.yield()
+        try? await Task.sleep(nanoseconds: 50_000_000)
+
+        XCTAssertEqual(window.titleVisibility, .hidden)
+        XCTAssertFalse(textVC.showsTabBarInHeader)
+        let tabsItem = try XCTUnwrap(compactToolbar.items.first { $0.itemIdentifier.rawValue == "editorTabs" })
+        let tabsView = try XCTUnwrap(tabsItem.view)
+        window.layoutIfNeeded()
+        XCTAssertFalse(tabsView.isHidden)
+        XCTAssertGreaterThanOrEqual(tabsView.fittingSize.width, 80)
+        XCTAssertLessThan(tabsView.fittingSize.width, max(splitVC.textItem.minimumThickness, textVC.view.bounds.width))
+
+        // Switching back to standard .unified restores window title and lower tab bar, and omits editorTabs from toolbar.
+        AppSettings.shared.windowToolbarStyle = .unified
+        await Task.yield()
+        try? await Task.sleep(nanoseconds: 50_000_000)
+
+        XCTAssertEqual(window.toolbarStyle, .unified)
+        XCTAssertEqual(window.titleVisibility, .visible)
+        XCTAssertTrue(textVC.showsTabBarInHeader)
+        let unifiedToolbar = try XCTUnwrap(window.toolbar)
+        XCTAssertFalse(unifiedToolbar.items.contains { $0.itemIdentifier.rawValue == "editorTabs" })
+    }
 }

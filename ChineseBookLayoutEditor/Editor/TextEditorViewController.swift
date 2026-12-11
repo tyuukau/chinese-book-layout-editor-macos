@@ -31,10 +31,15 @@ final class TextEditorViewController: NSViewController {
         fatalError("init(coder:) has not been implemented")
     }
 
+    var showsTabBarInHeader: Bool {
+        !document.state.openBuffers.isEmpty
+            && AppSettings.shared.windowToolbarStyle != .unifiedCompact
+    }
+
     private var currentHeaderHeight: CGFloat {
-        document.state.openBuffers.isEmpty
-            ? EditorToolsBarView.height
-            : (EditorTabBarView.height + EditorToolsBarView.height)
+        showsTabBarInHeader
+            ? (EditorTabBarView.height + EditorToolsBarView.height)
+            : EditorToolsBarView.height
     }
 
     override func loadView() {
@@ -152,8 +157,8 @@ final class TextEditorViewController: NSViewController {
         return accessory
     }
 
-    private func makeHeaderContainerView(parent: NSViewController) -> NSView {
-        let tabActions = EditorTabBarActions(
+    func makeTabBarActions() -> EditorTabBarActions {
+        EditorTabBarActions(
             onActivate: { [weak self] id in
                 guard let self else { return }
                 self.editorTextViewController.captureActiveBufferViewState()
@@ -189,11 +194,15 @@ final class TextEditorViewController: NSViewController {
                 self?.document.state.moveBuffer(id: sourceID, toID: targetID)
             }
         )
+    }
+
+    private func makeHeaderContainerView(parent: NSViewController) -> NSView {
+        let tabActions = makeTabBarActions()
 
         let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
 
-        let hasTabs = !document.state.openBuffers.isEmpty
+        let hasTabs = showsTabBarInHeader
         let tabBarController = NSHostingController(rootView: EditorTabBarView(state: document.state, actions: tabActions))
         tabBarController.sizingOptions = []
         tabBarController.safeAreaRegions = []
@@ -259,10 +268,11 @@ final class TextEditorViewController: NSViewController {
     private func observeTabBarVisibility() {
         withObservationTracking {
             _ = document.state.openBuffers.isEmpty
+            _ = AppSettings.shared.windowToolbarStyle
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                let hasTabs = !self.document.state.openBuffers.isEmpty
+                let hasTabs = self.showsTabBarInHeader
                 self.tabBarView?.isHidden = !hasTabs
                 self.tabBarHeightConstraint?.constant = hasTabs ? EditorTabBarView.height : 0
                 self.fallbackTopDivider?.isHidden = hasTabs

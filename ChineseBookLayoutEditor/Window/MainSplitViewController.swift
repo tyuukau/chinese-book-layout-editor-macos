@@ -15,6 +15,7 @@ final class MainSplitViewController: NSSplitViewController {
     private var didApplyInitialProportions = false
     private var goToPreviewTask: Task<Void, Never>?
     private var goToSourceTask: Task<Void, Never>?
+    var onSplitViewDidResize: (() -> Void)?
 
     private(set) lazy var sidebarItem: NSSplitViewItem = {
         let item = NSSplitViewItem(sidebarWithViewController: sidebarViewController)
@@ -124,6 +125,7 @@ final class MainSplitViewController: NSSplitViewController {
 
         splitView.setPosition(sidebarWidth, ofDividerAt: 0)
         splitView.setPosition(textDividerPosition, ofDividerAt: 1)
+        onSplitViewDidResize?()
     }
 
     override func splitViewDidResizeSubviews(_ notification: Notification) {
@@ -131,6 +133,7 @@ final class MainSplitViewController: NSSplitViewController {
         if didApplyInitialProportions, view.window != nil {
             UserDefaults.standard.set(true, forKey: Self.hasSavedLayoutDefaultsKey)
         }
+        onSplitViewDidResize?()
     }
 
     override func toggleSidebar(_ sender: Any?) {

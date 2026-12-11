@@ -1,15 +1,23 @@
 import AppKit
+import SwiftUI
 import UniformTypeIdentifiers
 
 @MainActor
 final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSMenuItemValidation {
     private let splitViewController: MainSplitViewController
     private let ctexDocument: CtexDocument
+    private weak var editorTabsHostingView: ToolbarTabHostingView?
+    private var editorTabsWidthConstraint: NSLayoutConstraint?
+    private nonisolated(unsafe) var editorFrameObserver: (any NSObjectProtocol)?
+    private nonisolated(unsafe) var windowResizeObserver: (any NSObjectProtocol)?
+    private var sidebarCollapseObservation: NSKeyValueObservation?
 
     private static let compactToolbarSymbolConfiguration = NSImage.SymbolConfiguration(scale: .medium)
 
     private enum ToolbarItemID {
         static let toggleSidebar = NSToolbarItem.Identifier("toggleSidebar")
+        static let editorTabs = NSToolbarItem.Identifier("editorTabs")
+        static let tabActions = NSToolbarItem.Identifier("tabActions")
         static let saveDocument = NSToolbarItem.Identifier("saveDocument")
         static let findInDocument = NSToolbarItem.Identifier("findInDocument")
         static let undoRedo = NSToolbarItem.Identifier("undoRedo")
@@ -50,6 +58,17 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         updateWindowTitle()
         observeProjectRoot()
         observeToolbarStyle()
+        observeEditorPaneFrame()
+        updateCompactTabsWidth()
+    }
+
+    deinit {
+        if let editorFrameObserver {
+            NotificationCenter.default.removeObserver(editorFrameObserver)
+        }
+        if let windowResizeObserver {
+            NotificationCenter.default.removeObserver(windowResizeObserver)
+        }
     }
 
     @available(*, unavailable)
@@ -69,11 +88,15 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
 
     private func updateWindowTitle() {
         synchronizeWindowTitleWithDocumentName()
-        if ctexDocument.state.projectRootURL != nil && AppSettings.shared.windowToolbarStyle != .unifiedCompact {
+        let style = AppSettings.shared.windowToolbarStyle
+        if ctexDocument.state.projectRootURL != nil && style != .unifiedCompact {
             window?.subtitle = ctexDocument.displayName
         } else {
             window?.subtitle = ""
         }
+        let hideTitleForCompactTabs = style == .unifiedCompact && !ctexDocument.state.openBuffers.isEmpty
+        window?.titleVisibility = hideTitleForCompactTabs ? .hidden : .visible
+        updateCompactTabsWidth()
     }
 
     private func observeProjectRoot() {
@@ -81,6 +104,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
             _ = ctexDocument.state.projectRootURL
             _ = ctexDocument.state.fileURL
             _ = ctexDocument.state.activeBufferID
+            _ = ctexDocument.state.openBuffers.isEmpty
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.updateWindowTitle()
@@ -102,12 +126,118 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
     }
 
     private func makeToolbar() -> NSToolbar {
-        let toolbar = NSToolbar(identifier: "DocumentWindowToolbarV3")
+        let identifier = AppSettings.shared.windowToolbarStyle == .unifiedCompact
+            ? "DocumentWindowToolbarCompactV5"
+            : "DocumentWindowToolbarV3"
+        let toolbar = NSToolbar(identifier: identifier)
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         toolbar.allowsUserCustomization = true
         toolbar.autosavesConfiguration = true
         return toolbar
+    }
+
+    private func observeEditorPaneFrame() {
+        splitViewController.onSplitViewDidResize = { [weak self] in
+            self?.updateCompactTabsWidth()
+        }
+        let editorView = splitViewController.textEditorViewController.view
+        editorView.postsFrameChangedNotifications = true
+        editorFrameObserver = NotificationCenter.default.addObserver(
+            forName: NSView.frameDidChangeNotification,
+            object: editorView,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.updateCompactTabsWidth()
+            }
+        }
+        if let window {
+            windowResizeObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didResizeNotification,
+                object: window,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.updateCompactTabsWidth()
+                }
+            }
+        }
+        sidebarCollapseObservation = splitViewController.sidebarItem.observe(\.isCollapsed, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor [weak self] in
+                self?.updateCompactTabsWidth()
+            }
+        }
+    }
+
+    private func computeCompactTabsWidth() -> CGFloat {
+        guard AppSettings.shared.windowToolbarStyle == .unifiedCompact,
+              !ctexDocument.state.openBuffers.isEmpty else {
+            return 0
+        }
+        let editorWidth = splitViewController.textEditorViewController.view.bounds.width
+        let effectivePaneWidth = editorWidth > 0 ? editorWidth : splitViewController.textItem.minimumThickness
+        let sidebarCollapsedChrome: CGFloat = splitViewController.isSidebarCollapsed ? 116 : 0
+        let reservedForEditorActions = reservedWidthForEditorToolbarActions()
+        return max(80, floor(effectivePaneWidth - reservedForEditorActions - sidebarCollapsedChrome))
+    }
+
+    private func reservedWidthForEditorToolbarActions() -> CGFloat {
+        guard let toolbar = window?.toolbar else {
+            return 160
+        }
+        let items = toolbar.items
+        guard let startIdx = items.firstIndex(where: { $0.itemIdentifier == .sidebarTrackingSeparator }),
+              let endIdx = items.firstIndex(where: { $0.itemIdentifier == ToolbarItemID.previewTrackingSeparator }),
+              startIdx < endIdx else {
+            return 160
+        }
+
+        var actionCount = 0
+        var actionWidth: CGFloat = 0
+        for item in items[(startIdx + 1)..<endIdx] {
+            let id = item.itemIdentifier
+            if id == ToolbarItemID.editorTabs || id == .flexibleSpace || id == .space {
+                continue
+            }
+            actionCount += 1
+            if let group = item as? NSToolbarItemGroup {
+                let subWidth = group.subitems.reduce(CGFloat(0)) { total, sub in
+                    let w = sub.view?.fittingSize.width ?? 26
+                    return total + max(24, w)
+                }
+                actionWidth += subWidth + CGFloat(max(0, group.subitems.count - 1)) * 4
+            } else if let view = item.view {
+                actionWidth += max(24, view.fittingSize.width)
+            } else {
+                actionWidth += 28
+            }
+        }
+        if actionCount == 0 {
+            return 16
+        }
+        let spacingAndMargins = CGFloat(actionCount) * 12 + 16
+        return actionWidth + spacingAndMargins
+    }
+
+    private func updateCompactTabsWidth() {
+        let width = computeCompactTabsWidth()
+        let shouldHide = width <= 0
+        let layoutWidth = shouldHide ? 1 : width
+        guard let hostingView = editorTabsHostingView else { return }
+        hostingView.isHidden = shouldHide
+        let widthChanged = abs(hostingView.targetWidth - layoutWidth) > 0.5
+        if widthChanged {
+            hostingView.targetWidth = layoutWidth
+            editorTabsWidthConstraint?.constant = layoutWidth
+            hostingView.invalidateIntrinsicContentSize()
+            var ancestor: NSView? = hostingView
+            for _ in 0..<4 {
+                ancestor?.needsLayout = true
+                ancestor = ancestor?.superview
+            }
+            hostingView.superview?.superview?.layoutSubtreeIfNeeded()
+        }
     }
 
     private func applyToolbarStyle() {
@@ -183,6 +313,36 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
 
     @objc func closeAllTabs(_ sender: Any?) {
         splitViewController.textEditorViewController.closeAllBuffers()
+    }
+
+    @objc func showTabActionsMenu(_ sender: Any?) {
+        let buffers = ctexDocument.state.openBuffers
+        let hasCleanBuffers = buffers.contains { !$0.isDirty }
+
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+
+        func addItem(title: String, action: Selector, isEnabled: Bool) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.isEnabled = isEnabled
+            menu.addItem(item)
+        }
+
+        addItem(title: "Save All", action: #selector(saveAllDocuments(_:)), isEnabled: ctexDocument.state.hasDirtyBuffers)
+        menu.addItem(.separator())
+        if ctexDocument.state.activeBufferID != nil {
+            addItem(title: "Close Others", action: #selector(closeOtherTabs(_:)), isEnabled: buffers.count > 1)
+        }
+        addItem(title: "Close Saved", action: #selector(closeSavedTabs(_:)), isEnabled: hasCleanBuffers)
+        addItem(title: "Close All", action: #selector(closeAllTabs(_:)), isEnabled: !buffers.isEmpty)
+
+        if let anchor = sender as? NSView {
+            let origin = NSPoint(x: 0, y: anchor.isFlipped ? anchor.bounds.maxY + 2 : -2)
+            menu.popUp(positioning: nil, at: origin, in: anchor)
+        } else if let contentView = window?.contentView {
+            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: contentView)
+        }
     }
 
     @objc func selectPreviousTab(_ sender: Any?) {
@@ -422,7 +582,21 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
     // MARK: - NSToolbarDelegate
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [
+        if AppSettings.shared.windowToolbarStyle == .unifiedCompact {
+            return [
+                .flexibleSpace,
+                ToolbarItemID.toggleSidebar,
+                .sidebarTrackingSeparator,
+                ToolbarItemID.editorTabs,
+                ToolbarItemID.tabActions,
+                ToolbarItemID.previewTrackingSeparator,
+                ToolbarItemID.renderPreview,
+                ToolbarItemID.exportPDF,
+                .flexibleSpace,
+                ToolbarItemID.togglePreview
+            ]
+        }
+        return [
             .flexibleSpace,
             ToolbarItemID.toggleSidebar,
             .sidebarTrackingSeparator,
@@ -439,7 +613,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [
+        var identifiers: [NSToolbarItem.Identifier] = [
             ToolbarItemID.toggleSidebar,
             .sidebarTrackingSeparator,
             ToolbarItemID.saveDocument,
@@ -452,6 +626,48 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
             .flexibleSpace,
             .space
         ]
+        if AppSettings.shared.windowToolbarStyle == .unifiedCompact {
+            identifiers.insert(ToolbarItemID.editorTabs, at: 2)
+            identifiers.insert(ToolbarItemID.tabActions, at: 3)
+        }
+        return identifiers
+    }
+
+    func toolbarImmovableItemIdentifiers(_ toolbar: NSToolbar) -> Set<NSToolbarItem.Identifier> {
+        AppSettings.shared.windowToolbarStyle == .unifiedCompact
+            ? [.sidebarTrackingSeparator, ToolbarItemID.editorTabs, ToolbarItemID.tabActions, ToolbarItemID.previewTrackingSeparator]
+            : []
+    }
+
+    func toolbar(
+        _ toolbar: NSToolbar,
+        itemIdentifier: NSToolbarItem.Identifier,
+        canBeInsertedAt index: Int
+    ) -> Bool {
+        guard AppSettings.shared.windowToolbarStyle == .unifiedCompact else {
+            return true
+        }
+        guard itemIdentifier != ToolbarItemID.editorTabs && itemIdentifier != ToolbarItemID.tabActions else {
+            return true
+        }
+        let items = toolbar.items
+        guard let sidebarIdx = items.firstIndex(where: { $0.itemIdentifier == .sidebarTrackingSeparator }),
+              let previewIdx = items.firstIndex(where: { $0.itemIdentifier == ToolbarItemID.previewTrackingSeparator }) else {
+            return true
+        }
+        return !(index > sidebarIdx && index <= previewIdx)
+    }
+
+    func toolbarWillAddItem(_ notification: Notification) {
+        DispatchQueue.main.async { [weak self] in
+            self?.updateCompactTabsWidth()
+        }
+    }
+
+    func toolbarDidRemoveItem(_ notification: Notification) {
+        DispatchQueue.main.async { [weak self] in
+            self?.updateCompactTabsWidth()
+        }
     }
 
     func toolbar(
@@ -468,6 +684,19 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
                 toolTip: "Show or hide the project sidebar",
                 symbolName: "sidebar.left",
                 action: #selector(toggleSidebar(_:))
+            )
+
+        case ToolbarItemID.editorTabs:
+            return makeEditorTabsToolbarItem(identifier: itemIdentifier, willBeInsertedIntoToolbar: flag)
+
+        case ToolbarItemID.tabActions:
+            return makeToolbarItem(
+                identifier: itemIdentifier,
+                label: "Tab Actions",
+                paletteLabel: "Tab Actions",
+                toolTip: "Tab Actions",
+                symbolName: "ellipsis",
+                action: #selector(showTabActionsMenu(_:))
             )
 
         case ToolbarItemID.saveDocument:
@@ -601,5 +830,72 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
             item.action = action
         }
         return item
+    }
+
+    private func makeEditorTabsToolbarItem(
+        identifier: NSToolbarItem.Identifier,
+        willBeInsertedIntoToolbar flag: Bool
+    ) -> NSToolbarItem {
+        let item = NSToolbarItem(itemIdentifier: identifier)
+        item.label = "Editor Tabs"
+        item.paletteLabel = "Editor Tabs"
+        item.isBordered = false
+        item.visibilityPriority = .high
+
+        if !flag {
+            let label = NSTextField(labelWithString: "Editor Tabs")
+            label.font = .systemFont(ofSize: 11, weight: .medium)
+            label.textColor = .secondaryLabelColor
+            label.alignment = .center
+            label.translatesAutoresizingMaskIntoConstraints = false
+            let preview = NSView()
+            preview.translatesAutoresizingMaskIntoConstraints = false
+            preview.addSubview(label)
+            NSLayoutConstraint.activate([
+                label.centerXAnchor.constraint(equalTo: preview.centerXAnchor),
+                label.centerYAnchor.constraint(equalTo: preview.centerYAnchor),
+                preview.widthAnchor.constraint(equalToConstant: 110),
+                preview.heightAnchor.constraint(equalToConstant: EditorTabBarView.compactHeight)
+            ])
+            item.view = preview
+            return item
+        }
+
+        let initialWidth = computeCompactTabsWidth()
+        let layoutWidth = initialWidth <= 0 ? 1 : initialWidth
+        let tabBarView = EditorTabBarView(
+            state: ctexDocument.state,
+            actions: splitViewController.textEditorViewController.makeTabBarActions(),
+            style: .compactToolbar
+        )
+        let hostingView = ToolbarTabHostingView(rootView: tabBarView)
+        hostingView.sizingOptions = []
+        hostingView.translatesAutoresizingMaskIntoConstraints = false
+        hostingView.targetWidth = layoutWidth
+        hostingView.frame = NSRect(x: 0, y: 0, width: layoutWidth, height: EditorTabBarView.compactHeight)
+        hostingView.isHidden = initialWidth <= 0
+
+        let widthConstraint = hostingView.widthAnchor.constraint(equalToConstant: layoutWidth)
+        NSLayoutConstraint.activate([
+            hostingView.heightAnchor.constraint(equalToConstant: EditorTabBarView.compactHeight),
+            widthConstraint
+        ])
+
+        self.editorTabsHostingView = hostingView
+        self.editorTabsWidthConstraint = widthConstraint
+
+        item.view = hostingView
+        return item
+    }
+}
+
+@MainActor
+private final class ToolbarTabHostingView: NSHostingView<EditorTabBarView> {
+    var targetWidth: CGFloat = 0
+
+    override var mouseDownCanMoveWindow: Bool { true }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: targetWidth, height: EditorTabBarView.compactHeight)
     }
 }
