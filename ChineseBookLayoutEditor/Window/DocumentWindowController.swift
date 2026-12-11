@@ -7,7 +7,6 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
     private let ctexDocument: CtexDocument
 
     private static let compactToolbarSymbolConfiguration = NSImage.SymbolConfiguration(scale: .medium)
-    private static var compactToolbarButtonSize: NSSize { ToolbarMetrics.compactIconButtonSize }
 
     private enum ToolbarItemID {
         static let toggleSidebar = NSToolbarItem.Identifier("toggleSidebar")
@@ -571,25 +570,20 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
 
         let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: paletteLabel)
         if AppSettings.shared.windowToolbarStyle == .unifiedCompact {
-            let button = CompactToolbarButton(
+            let button = NSButton(
                 image: image ?? NSImage(),
                 target: self,
                 action: action
             )
-            button.isBordered = false
+            button.bezelStyle = .accessoryBar
+            button.isBordered = true
+            button.showsBorderOnlyWhileMouseInside = true
             button.imagePosition = .imageOnly
             button.imageScaling = .scaleNone
             button.controlSize = .small
             button.symbolConfiguration = Self.compactToolbarSymbolConfiguration
-            button.frame = NSRect(origin: .zero, size: Self.compactToolbarButtonSize)
-            button.translatesAutoresizingMaskIntoConstraints = false
             button.toolTip = toolTip
             button.setAccessibilityLabel(paletteLabel)
-
-            NSLayoutConstraint.activate([
-                button.widthAnchor.constraint(equalToConstant: Self.compactToolbarButtonSize.width),
-                button.heightAnchor.constraint(equalToConstant: Self.compactToolbarButtonSize.height)
-            ])
             item.view = button
 
             let menuItem = NSMenuItem(title: label, action: action, keyEquivalent: "")
@@ -601,118 +595,5 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
             item.action = action
         }
         return item
-    }
-}
-
-@MainActor
-private final class CompactToolbarButton: NSButton {
-    static var highlightSize: NSSize { ToolbarMetrics.compactIconButtonSize }
-
-    private let highlightLayer = CALayer()
-    private var hoverTrackingArea: NSTrackingArea?
-    private var isHovered = false {
-        didSet {
-            if isHovered != oldValue {
-                updateHighlightBackground()
-            }
-        }
-    }
-    private var isPressed = false {
-        didSet {
-            if isPressed != oldValue {
-                updateHighlightBackground()
-            }
-        }
-    }
-
-    override var intrinsicContentSize: NSSize {
-        Self.highlightSize
-    }
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        configureLayer()
-    }
-
-    required init?(coder: NSCoder) {
-        super.init(coder: coder)
-        configureLayer()
-    }
-
-    private func configureLayer() {
-        wantsLayer = true
-        highlightLayer.cornerRadius = 5
-        highlightLayer.cornerCurve = .continuous
-        layer?.insertSublayer(highlightLayer, at: 0)
-        updateHighlightFrame()
-        updateHighlightBackground()
-    }
-
-    override func layout() {
-        super.layout()
-        updateHighlightFrame()
-    }
-
-    private func updateHighlightFrame() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        let size = Self.highlightSize
-        highlightLayer.frame = NSRect(
-            x: ((bounds.width - size.width) / 2).rounded(),
-            y: ((bounds.height - size.height) / 2).rounded(),
-            width: size.width,
-            height: size.height
-        )
-        CATransaction.commit()
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let hoverTrackingArea {
-            removeTrackingArea(hoverTrackingArea)
-        }
-        let area = NSTrackingArea(
-            rect: .zero,
-            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        hoverTrackingArea = area
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        super.mouseEntered(with: event)
-        isHovered = true
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        super.mouseExited(with: event)
-        isHovered = false
-    }
-
-    override func highlight(_ flag: Bool) {
-        super.highlight(flag)
-        isPressed = flag
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateHighlightBackground()
-    }
-
-    private func updateHighlightBackground() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            if isEnabled && isPressed {
-                highlightLayer.backgroundColor = NSColor.labelColor.withAlphaComponent(0.14).cgColor
-            } else if isEnabled && isHovered {
-                highlightLayer.backgroundColor = NSColor.labelColor.withAlphaComponent(0.09).cgColor
-            } else {
-                highlightLayer.backgroundColor = NSColor.clear.cgColor
-            }
-            CATransaction.commit()
-        }
     }
 }

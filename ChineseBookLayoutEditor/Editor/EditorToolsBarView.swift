@@ -169,7 +169,8 @@ struct EditorToolsBarView: View {
                 } label: {
                     Image(systemName: "textformat.size.smaller")
                 }
-                .buttonStyle(ToolbarButtonStyle())
+                .buttonStyle(.accessoryBar)
+                .controlSize(.small)
                 .help("Wrap in \\small{...}")
 
                 popoverButton(kind: .annotation, systemImage: "circle.inset.filled", help: "Insert annotation mark (\\m[...])") {
@@ -209,7 +210,8 @@ struct EditorToolsBarView: View {
                 Button(action: onToggleComment) {
                     Image(systemName: "percent")
                 }
-                .buttonStyle(ToolbarButtonStyle())
+                .buttonStyle(.accessoryBar)
+                .controlSize(.small)
                 .help("Toggle comment (⌘/)")
 
                 popoverButton(kind: .image, systemImage: "photo", help: "Insert column image (\\image)") {
@@ -249,7 +251,7 @@ struct EditorToolsBarView: View {
         } label: {
             ToolbarMenuLabel(systemImage: systemImage)
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.accessoryBar)
         .controlSize(.small)
         .fixedSize()
         .help(help)

@@ -34,7 +34,7 @@ final class MainSplitViewController: NSSplitViewController {
 
     private(set) lazy var previewItem: NSSplitViewItem = {
         let item = NSSplitViewItem(viewController: previewViewController)
-        item.minimumThickness = 425
+        item.minimumThickness = 460
         item.maximumThickness = NSSplitViewItem.unspecifiedDimension
         item.canCollapse = true
         item.holdingPriority = NSLayoutConstraint.Priority(250)

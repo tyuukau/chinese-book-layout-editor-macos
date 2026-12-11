@@ -205,22 +205,12 @@ private struct SidebarHeaderIconButton: View {
     let helpText: String
     let action: () -> Void
 
-    @State private var isHovered = false
-
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .frame(width: 20, height: 18, alignment: .center)
-                .foregroundStyle(isHovered ? Color.primary : Color.primary.opacity(0.85))
-                .background(
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(isHovered ? Color.primary.opacity(0.10) : .clear)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.accessoryBar)
         .controlSize(.small)
-        .onHover { isHovered = $0 }
         .help(helpText)
     }
 }

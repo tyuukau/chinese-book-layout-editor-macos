@@ -148,7 +148,8 @@ struct PreviewToolbarView: View {
                     Image(systemName: "chevron.up")
                         .font(.system(size: 10, weight: .semibold))
                 }
-                .buttonStyle(ToolbarButtonStyle())
+                .buttonStyle(.accessoryBar)
+                .controlSize(.small)
                 .disabled(state.currentPage <= 1)
                 .help("Previous Page")
 
@@ -158,7 +159,8 @@ struct PreviewToolbarView: View {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 10, weight: .semibold))
                 }
-                .buttonStyle(ToolbarButtonStyle())
+                .buttonStyle(.accessoryBar)
+                .controlSize(.small)
                 .disabled(state.currentPage >= max(1, state.totalPages))
                 .help("Next Page")
 
@@ -196,7 +198,8 @@ struct PreviewToolbarView: View {
                 } label: {
                     Image(systemName: "minus.magnifyingglass")
                 }
-                .buttonStyle(ToolbarButtonStyle())
+                .buttonStyle(.accessoryBar)
+                .controlSize(.small)
                 .foregroundStyle(.primary)
                 .help("Zoom Out (⌥⌘-)")
 
@@ -226,14 +229,15 @@ struct PreviewToolbarView: View {
                 } label: {
                     Image(systemName: "plus.magnifyingglass")
                 }
-                .buttonStyle(ToolbarButtonStyle())
+                .buttonStyle(.accessoryBar)
+                .controlSize(.small)
                 .foregroundStyle(.primary)
                 .help("Zoom In (⌥⌘+)")
 
                 Button("Fit") {
                     state.fitPreviewToWidth()
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.accessoryBarAction)
                 .controlSize(.small)
                 .font(.system(size: 11))
                 .fixedSize()
@@ -250,7 +254,8 @@ struct PreviewToolbarView: View {
                 Image(systemName: "grid")
                     .foregroundStyle(state.previewDebugOptions.enabled ? Color.accentColor : Color.primary)
             }
-            .buttonStyle(ToolbarButtonStyle())
+            .buttonStyle(.accessoryBar)
+            .controlSize(.small)
             .help("Debug Overlays (⌥⇧⌘D)")
             .popover(isPresented: $isDebugPopoverPresented, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -284,7 +289,8 @@ struct PreviewToolbarView: View {
             Button(action: onRefresh) {
                 Image(systemName: "arrow.clockwise")
             }
-            .buttonStyle(ToolbarButtonStyle())
+            .buttonStyle(.accessoryBar)
+            .controlSize(.small)
             .foregroundStyle(.primary)
             .help("Refresh Preview (⌘R)")
         }
