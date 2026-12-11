@@ -69,6 +69,7 @@ final class AppSettings {
         static let defaultPreviewZoom = "settings.preview.defaultZoom"
         static let previewHighlightFillHex = "settings.preview.highlightFillHex"
         static let previewHighlightOutlineHex = "settings.preview.highlightOutlineHex"
+        static let showsWelcomeOnLaunch = "settings.general.showsWelcomeOnLaunch"
     }
 
     var editorFontName: String {
@@ -185,6 +186,10 @@ final class AppSettings {
         didSet { UserDefaults.standard.set(previewHighlightOutlineHex, forKey: Keys.previewHighlightOutlineHex) }
     }
 
+    var showsWelcomeOnLaunch: Bool {
+        didSet { UserDefaults.standard.set(showsWelcomeOnLaunch, forKey: Keys.showsWelcomeOnLaunch) }
+    }
+
     var resolvedPreviewHighlightFillNSColor: NSColor {
         if !previewHighlightFillHex.isEmpty, let custom = Self.nsColor(fromHex: previewHighlightFillHex) {
             return custom
@@ -245,7 +250,8 @@ final class AppSettings {
             Keys.renderDebounceMs: 350,
             Keys.defaultPreviewZoom: 1.0,
             Keys.previewHighlightFillHex: "",
-            Keys.previewHighlightOutlineHex: ""
+            Keys.previewHighlightOutlineHex: "",
+            Keys.showsWelcomeOnLaunch: true
         ])
 
         self.editorFontName = defaults.string(forKey: Keys.editorFontName) ?? ""
@@ -267,5 +273,6 @@ final class AppSettings {
         self.defaultPreviewZoom = defaults.double(forKey: Keys.defaultPreviewZoom)
         self.previewHighlightFillHex = defaults.string(forKey: Keys.previewHighlightFillHex) ?? ""
         self.previewHighlightOutlineHex = defaults.string(forKey: Keys.previewHighlightOutlineHex) ?? ""
+        self.showsWelcomeOnLaunch = defaults.bool(forKey: Keys.showsWelcomeOnLaunch)
     }
 }

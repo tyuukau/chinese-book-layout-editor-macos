@@ -4,6 +4,7 @@ import AppKit
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var documentController: DocumentController?
+    private var recentMenuDelegate: RecentMenuDelegate?
 
     static func main() {
         let app = NSApplication.shared
@@ -18,8 +19,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = buildMainMenu()
     }
 
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        if !isRunningTests,
+           AppSettings.shared.showsWelcomeOnLaunch,
+           NSDocumentController.shared.documents.isEmpty {
+            WelcomeWindowController.shared.show()
+        }
+    }
+
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
-        true
+        false
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag && NSDocumentController.shared.documents.isEmpty {
+            WelcomeWindowController.shared.show()
+            return false
+        }
+        return true
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -34,6 +52,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func showSettings(_ sender: Any?) {
         SettingsWindowController.shared.show()
+    }
+
+    @objc func showWelcomeWindow(_ sender: Any?) {
+        WelcomeWindowController.shared.show()
     }
 
     // MARK: - Main Menu
@@ -61,9 +83,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let fileMenuItem = NSMenuItem()
         let fileMenu = NSMenu(title: "File")
         fileMenu.addItem(withTitle: "New", action: #selector(NSDocumentController.newDocument(_:)), keyEquivalent: "n")
+        let newProjectItem = fileMenu.addItem(withTitle: "New Project…", action: #selector(DocumentController.createNewProject(_:)), keyEquivalent: "n")
+        newProjectItem.keyEquivalentModifierMask = [.command, .shift]
         fileMenu.addItem(withTitle: "Open…", action: #selector(NSDocumentController.openDocument(_:)), keyEquivalent: "o")
         let openProjectItem = fileMenu.addItem(withTitle: "Open Project Folder…", action: #selector(DocumentController.openProjectFolder(_:)), keyEquivalent: "o")
         openProjectItem.keyEquivalentModifierMask = [.command, .shift]
+
+        let openRecentItem = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
+        let openRecentMenu = NSMenu(title: "Open Recent")
+        let recentDelegate = RecentMenuDelegate(
+            store: .shared,
+            onOpenFolder: { [weak self] url in
+                self?.documentController?.openProjectFolder(at: url)
+            },
+            onOpenFile: { [weak self] url in
+                self?.documentController?.openRecentFile(at: url)
+            },
+            onClear: { [weak self] in
+                self?.documentController?.clearRecentDocuments(nil)
+            }
+        )
+        recentMenuDelegate = recentDelegate
+        openRecentMenu.delegate = recentDelegate
+        openRecentItem.submenu = openRecentMenu
+        fileMenu.addItem(openRecentItem)
+
         fileMenu.addItem(.separator())
         fileMenu.addItem(withTitle: "Close Tab", action: #selector(DocumentWindowController.closeTabOrWindow(_:)), keyEquivalent: "w")
         let closeWindowItem = fileMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
@@ -181,6 +225,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Window Menu
         let windowMenuItem = NSMenuItem()
         let windowMenu = NSMenu(title: "Window")
+        let welcomeItem = windowMenu.addItem(withTitle: "Welcome to Woodblock", action: #selector(showWelcomeWindow(_:)), keyEquivalent: "1")
+        welcomeItem.keyEquivalentModifierMask = [.command, .shift]
+        windowMenu.addItem(.separator())
         windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         windowMenu.addItem(.separator())

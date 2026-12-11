@@ -1,5 +1,21 @@
 import SwiftUI
 
+struct GeneralSettingsView: View {
+    @Bindable var settings: AppSettings
+
+    var body: some View {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 14) {
+            GridRow {
+                Text("Startup:")
+                    .gridColumnAlignment(.trailing)
+                Toggle("Show Welcome window when Woodblock launches", isOn: $settings.showsWelcomeOnLaunch)
+            }
+        }
+        .padding(24)
+        .fixedSize()
+    }
+}
+
 struct EditorSettingsView: View {
     @Bindable var settings: AppSettings
 

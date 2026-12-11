@@ -591,7 +591,7 @@ final class CtexDocumentTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(settingsWindow.contentMinSize.width, AppearanceSettingsView.minimumWidth)
 
         let tabVC = try XCTUnwrap(settingsWindow.contentViewController as? NSTabViewController)
-        XCTAssertEqual(tabVC.tabViewItems.map(\.label), ["Appearance", "Editor", "Preview"])
+        XCTAssertEqual(tabVC.tabViewItems.map(\.label), ["General", "Appearance", "Editor", "Preview"])
         for item in tabVC.tabViewItems {
             let paneView = try XCTUnwrap(item.viewController?.view)
             paneView.layoutSubtreeIfNeeded()
@@ -1185,7 +1185,7 @@ final class CtexDocumentTests: XCTestCase {
         )
 
         let tabController = try XCTUnwrap(SettingsWindowController.shared.contentViewController as? NSTabViewController)
-        XCTAssertEqual(tabController.tabViewItems.map(\.label), ["Appearance", "Editor", "Preview"])
+        XCTAssertEqual(tabController.tabViewItems.map(\.label), ["General", "Appearance", "Editor", "Preview"])
     }
 
     func testCountCJKVCharactersIgnoresCommentsSetupAndSyntax() {
