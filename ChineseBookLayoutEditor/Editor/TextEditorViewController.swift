@@ -10,6 +10,10 @@ final class TextEditorViewController: NSViewController {
     let statusBarViewController: NSHostingController<StatusBarView>
     private var headerBottomConstraint: NSLayoutConstraint?
     private var headerHeightConstraint: NSLayoutConstraint?
+    private var tabBarHeightConstraint: NSLayoutConstraint?
+    private weak var tabBarView: NSView?
+    private weak var fallbackTopDivider: NSView?
+    private var updateTopAccessoryHeight: ((CGFloat) -> Void)?
 
     var textView: EditorTextView {
         editorTextViewController.textView
@@ -82,12 +86,6 @@ final class TextEditorViewController: NSViewController {
             // attached in MainSplitViewController; safeAreaInsets.top already accounts for its height.
             editorTextViewController.topBarHeight = 0
         } else {
-            let headerView = makeHeaderBarView()
-            let headerController = NSHostingController(rootView: headerView)
-            headerController.sizingOptions = []
-            headerController.safeAreaRegions = []
-            editorTextViewController.addChild(headerController)
-
             let blurBar = NSVisualEffectView()
             blurBar.material = .titlebar
             blurBar.blendingMode = .withinWindow
@@ -97,8 +95,7 @@ final class TextEditorViewController: NSViewController {
             let initialHeight = currentHeaderHeight
             editorTextViewController.topBarHeight = initialHeight
 
-            let barView = headerController.view
-            barView.translatesAutoresizingMaskIntoConstraints = false
+            let barView = makeHeaderContainerView(parent: editorTextViewController)
             blurBar.addSubview(barView)
             let heightConstraint = barView.heightAnchor.constraint(equalToConstant: initialHeight)
             self.headerHeightConstraint = heightConstraint
@@ -134,15 +131,9 @@ final class TextEditorViewController: NSViewController {
             accessory.preferredScrollEdgeEffectStyle = .hard
         }
 
-        let headerController = NSHostingController(rootView: makeHeaderBarView())
-        headerController.sizingOptions = []
-        headerController.safeAreaRegions = []
-        accessory.addChild(headerController)
-
         let initialHeight = currentHeaderHeight
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 480, height: initialHeight))
-        let barView = headerController.view
-        barView.translatesAutoresizingMaskIntoConstraints = false
+        let barView = makeHeaderContainerView(parent: accessory)
         container.addSubview(barView)
         let heightConstraint = container.heightAnchor.constraint(equalToConstant: initialHeight)
         self.headerHeightConstraint = heightConstraint
@@ -154,11 +145,14 @@ final class TextEditorViewController: NSViewController {
             heightConstraint
         ])
         accessory.preferredContentSize = NSSize(width: 0, height: initialHeight)
+        self.updateTopAccessoryHeight = { [weak accessory] height in
+            accessory?.preferredContentSize = NSSize(width: 0, height: height)
+        }
         accessory.view = container
         return accessory
     }
 
-    private func makeHeaderBarView() -> EditorHeaderBarView {
+    private func makeHeaderContainerView(parent: NSViewController) -> NSView {
         let tabActions = EditorTabBarActions(
             onActivate: { [weak self] id in
                 guard let self else { return }
@@ -196,9 +190,23 @@ final class TextEditorViewController: NSViewController {
             }
         )
 
-        return EditorHeaderBarView(
-            state: document.state,
-            tabActions: tabActions,
+        let container = NSView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+
+        let hasTabs = !document.state.openBuffers.isEmpty
+        let tabBarController = NSHostingController(rootView: EditorTabBarView(state: document.state, actions: tabActions))
+        tabBarController.sizingOptions = []
+        tabBarController.safeAreaRegions = []
+        parent.addChild(tabBarController)
+        let tabView = tabBarController.view
+        tabView.translatesAutoresizingMaskIntoConstraints = false
+        tabView.isHidden = !hasTabs
+        container.addSubview(tabView)
+        let tabHeightConstraint = tabView.heightAnchor.constraint(equalToConstant: hasTabs ? EditorTabBarView.height : 0)
+        self.tabBarView = tabView
+        self.tabBarHeightConstraint = tabHeightConstraint
+
+        let toolsBar = EditorToolsBarView(
             onInsertSnippet: { [weak self] snippet, offset in
                 self?.editorTextViewController.insertSnippet(snippet, cursorOffsetFromEnd: offset)
             },
@@ -216,6 +224,36 @@ final class TextEditorViewController: NSViewController {
                 self?.editorTextViewController.applyFontSetupSelection(font)
             }
         )
+        container.addSubview(toolsBar)
+
+        NSLayoutConstraint.activate([
+            tabView.topAnchor.constraint(equalTo: container.topAnchor),
+            tabView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            tabView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            tabHeightConstraint,
+
+            toolsBar.topAnchor.constraint(equalTo: tabView.bottomAnchor),
+            toolsBar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            toolsBar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            toolsBar.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+        ])
+
+        if #unavailable(macOS 26.0) {
+            let topDivider = NSBox()
+            topDivider.boxType = .separator
+            topDivider.translatesAutoresizingMaskIntoConstraints = false
+            topDivider.isHidden = hasTabs
+            container.addSubview(topDivider)
+            NSLayoutConstraint.activate([
+                topDivider.topAnchor.constraint(equalTo: container.topAnchor),
+                topDivider.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                topDivider.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+                topDivider.heightAnchor.constraint(equalToConstant: 1)
+            ])
+            self.fallbackTopDivider = topDivider
+        }
+
+        return container
     }
 
     private func observeTabBarVisibility() {
@@ -224,8 +262,14 @@ final class TextEditorViewController: NSViewController {
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                let hasTabs = !self.document.state.openBuffers.isEmpty
+                self.tabBarView?.isHidden = !hasTabs
+                self.tabBarHeightConstraint?.constant = hasTabs ? EditorTabBarView.height : 0
+                self.fallbackTopDivider?.isHidden = hasTabs
+
                 let nextHeight = self.currentHeaderHeight
                 self.headerHeightConstraint?.constant = nextHeight
+                self.updateTopAccessoryHeight?(nextHeight)
                 if #unavailable(macOS 26.0) {
                     self.headerBottomConstraint?.constant = nextHeight
                     self.editorTextViewController.topBarHeight = nextHeight
@@ -328,34 +372,5 @@ final class TextEditorViewController: NSViewController {
     var onGoToPreview: ((NSRange) -> Void)? {
         get { textView.onGoToPreview }
         set { textView.onGoToPreview = newValue }
-    }
-}
-
-private struct EditorHeaderBarView: View {
-    let state: CtexDocumentState
-    let tabActions: EditorTabBarActions
-    let onInsertSnippet: (String, Int) -> Void
-    let onWrapSelection: (String, String) -> Void
-    let onToggleComment: () -> Void
-    let svgFilesProvider: () -> [ProjectSVGFile]
-    let configuredFontsProvider: @MainActor @Sendable () async -> [String: String]
-    let onSelectFont: (InstalledCJKFont) -> Void
-
-    var body: some View {
-        VStack(spacing: 0) {
-            if !state.openBuffers.isEmpty {
-                EditorTabBarView(state: state, actions: tabActions)
-            } else if #unavailable(macOS 26.0) {
-                Divider()
-            }
-            EditorToolsBarView(
-                onInsertSnippet: onInsertSnippet,
-                onWrapSelection: onWrapSelection,
-                onToggleComment: onToggleComment,
-                svgFilesProvider: svgFilesProvider,
-                configuredFontsProvider: configuredFontsProvider,
-                onSelectFont: onSelectFont
-            )
-        }
     }
 }

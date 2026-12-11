@@ -341,8 +341,7 @@ final class CtexDocumentTests: XCTestCase {
             onSelectFont: { _ in },
             scrollable: false
         )
-        let editorToolbarHost = NSHostingView(rootView: editorToolbar)
-        let editorToolbarMinNeeded = editorToolbarHost.fittingSize.width
+        let editorToolbarMinNeeded = editorToolbar.fittingSize.width
         XCTAssertGreaterThanOrEqual(
             splitVC.textItem.minimumThickness,
             editorToolbarMinNeeded,

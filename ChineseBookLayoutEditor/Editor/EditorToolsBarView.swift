@@ -1,264 +1,419 @@
 import AppKit
 import SwiftUI
 
-private enum EditorPopoverKind: Hashable {
-    case structure
-    case columns
-    case scopes
-    case annotation
-    case flow
-    case image
-    case font
+private enum EditorPopoverKind: Int, Hashable {
+    case structure = 1
+    case columns = 2
+    case scopes = 3
+    case annotation = 4
+    case flow = 5
+    case image = 6
+    case font = 7
 }
 
 @MainActor
-private final class InstantPopoverController: NSObject, NSPopoverDelegate {
-    private struct WeakAnchor {
-        weak var view: NSView?
-    }
+final class EditorToolsBarView: NSView, NSPopoverDelegate {
+    static let height: CGFloat = 28
+
+    private let onInsertSnippet: (String, Int) -> Void
+    private let onWrapSelection: (String, String) -> Void
+    private let onToggleComment: () -> Void
+    private let svgFilesProvider: () -> [ProjectSVGFile]
+    private let configuredFontsProvider: @MainActor @Sendable () async -> [String: String]
+    private let onSelectFont: (InstalledCJKFont) -> Void
 
     private let popover: NSPopover
-    private var activeKind: EditorPopoverKind?
-    private var anchors: [EditorPopoverKind: WeakAnchor] = [:]
+    private var activePopoverKind: EditorPopoverKind?
 
-    override init() {
-        let p = NSPopover()
-        p.behavior = .transient
-        p.animates = false
-        self.popover = p
-        super.init()
-        p.delegate = self
+    init(
+        onInsertSnippet: @escaping (String, Int) -> Void,
+        onWrapSelection: @escaping (String, String) -> Void,
+        onToggleComment: @escaping () -> Void,
+        svgFilesProvider: @escaping () -> [ProjectSVGFile],
+        configuredFontsProvider: @escaping @MainActor @Sendable () async -> [String: String],
+        onSelectFont: @escaping (InstalledCJKFont) -> Void,
+        scrollable: Bool = true
+    ) {
+        self.onInsertSnippet = onInsertSnippet
+        self.onWrapSelection = onWrapSelection
+        self.onToggleComment = onToggleComment
+        self.svgFilesProvider = svgFilesProvider
+        self.configuredFontsProvider = configuredFontsProvider
+        self.onSelectFont = onSelectFont
+
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.animates = false
+        self.popover = popover
+
+        super.init(frame: NSRect(x: 0, y: 0, width: 480, height: Self.height))
+        popover.delegate = self
+
+        setupView(scrollable: scrollable)
     }
 
-    func setAnchor(_ view: NSView, for kind: EditorPopoverKind) {
-        if anchors[kind]?.view !== view {
-            anchors[kind] = WeakAnchor(view: view)
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: Self.height)
+    }
+
+    // MARK: - View Construction
+
+    private func setupView(scrollable: Bool) {
+        translatesAutoresizingMaskIntoConstraints = false
+
+        if #unavailable(macOS 26.0) {
+            let blurView = NSVisualEffectView()
+            blurView.material = .headerView
+            blurView.blendingMode = .withinWindow
+            blurView.state = .followsWindowActiveState
+            blurView.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(blurView)
+            NSLayoutConstraint.activate([
+                blurView.topAnchor.constraint(equalTo: topAnchor),
+                blurView.bottomAnchor.constraint(equalTo: bottomAnchor),
+                blurView.leadingAnchor.constraint(equalTo: leadingAnchor),
+                blurView.trailingAnchor.constraint(equalTo: trailingAnchor)
+            ])
         }
+
+        let contentStack = makeToolbarStack()
+
+        if scrollable {
+            let scrollView = NSScrollView()
+            scrollView.translatesAutoresizingMaskIntoConstraints = false
+            scrollView.drawsBackground = false
+            scrollView.borderType = .noBorder
+            scrollView.hasHorizontalScroller = false
+            scrollView.hasVerticalScroller = false
+            scrollView.autohidesScrollers = true
+            scrollView.verticalScrollElasticity = .none
+            scrollView.horizontalScrollElasticity = .automatic
+
+            let documentContainer = NSView()
+            documentContainer.translatesAutoresizingMaskIntoConstraints = false
+            documentContainer.addSubview(contentStack)
+            NSLayoutConstraint.activate([
+                contentStack.leadingAnchor.constraint(equalTo: documentContainer.leadingAnchor, constant: 10),
+                contentStack.trailingAnchor.constraint(equalTo: documentContainer.trailingAnchor, constant: -10),
+                contentStack.centerYAnchor.constraint(equalTo: documentContainer.centerYAnchor),
+                documentContainer.heightAnchor.constraint(equalToConstant: Self.height)
+            ])
+
+            scrollView.documentView = documentContainer
+            addSubview(scrollView)
+            NSLayoutConstraint.activate([
+                scrollView.topAnchor.constraint(equalTo: topAnchor),
+                scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
+                scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
+                scrollView.trailingAnchor.constraint(equalTo: trailingAnchor)
+            ])
+        } else {
+            addSubview(contentStack)
+            NSLayoutConstraint.activate([
+                contentStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+                contentStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+                contentStack.centerYAnchor.constraint(equalTo: centerYAnchor)
+            ])
+        }
+
+        if #unavailable(macOS 26.0) {
+            let bottomDivider = NSBox()
+            bottomDivider.boxType = .separator
+            bottomDivider.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(bottomDivider)
+            NSLayoutConstraint.activate([
+                bottomDivider.leadingAnchor.constraint(equalTo: leadingAnchor),
+                bottomDivider.trailingAnchor.constraint(equalTo: trailingAnchor),
+                bottomDivider.bottomAnchor.constraint(equalTo: bottomAnchor),
+                bottomDivider.heightAnchor.constraint(equalToConstant: 1)
+            ])
+        }
+
+        heightAnchor.constraint(equalToConstant: Self.height).isActive = true
     }
 
-    func toggle<Content: View>(kind: EditorPopoverKind, @ViewBuilder content: () -> Content) {
-        if popover.isShown && activeKind == kind {
-            close()
+    private func makeToolbarStack() -> NSStackView {
+        // Group 1: Structure, Columns, Scopes (3)
+        let group1 = makeGroupStack([
+            makePopoverButton(kind: .structure, systemImage: "number", toolTip: "Insert structure command"),
+            makePopoverButton(kind: .columns, systemImage: "rectangle.split.2x1", toolTip: "Column commands (\\dcol / \\lcol / \\rcol)"),
+            makePopoverButton(kind: .scopes, systemImage: "curlybraces", toolTip: "Insert scope or layout command")
+        ])
+
+        // Group 2: Small & Annotation Marks (2)
+        let group2 = makeGroupStack([
+            makeActionButton(
+                systemImage: "textformat.size.smaller",
+                toolTip: "Wrap in \\small{...}",
+                action: #selector(handleSmallButton(_:))
+            ),
+            makePopoverButton(kind: .annotation, systemImage: "circle.inset.filled", toolTip: "Insert annotation mark (\\m[...])")
+        ])
+
+        // Group 3: Flow, Comment, Image, Font (4)
+        let group3 = makeGroupStack([
+            makePopoverButton(kind: .flow, systemImage: "arrow.up.to.line", toolTip: "Honorific elevation & flow breaks"),
+            makeActionButton(
+                systemImage: "percent",
+                toolTip: "Toggle comment (⌘/)",
+                action: #selector(handleToggleCommentButton(_:))
+            ),
+            makePopoverButton(kind: .image, systemImage: "photo", toolTip: "Insert column image (\\image)"),
+            makePopoverButton(kind: .font, systemImage: "textformat", toolTip: "Insert font into \\setup[font]")
+        ])
+
+        let outer = NSStackView(views: [
+            group1,
+            makeGroupDivider(),
+            group2,
+            makeGroupDivider(),
+            group3
+        ])
+        outer.orientation = .horizontal
+        outer.alignment = .centerY
+        outer.spacing = 6
+        outer.translatesAutoresizingMaskIntoConstraints = false
+        return outer
+    }
+
+    private func makeGroupStack(_ views: [NSView]) -> NSStackView {
+        let stack = NSStackView(views: views)
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 4
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        return stack
+    }
+
+    private func makeGroupDivider() -> NSBox {
+        let box = NSBox()
+        box.boxType = .separator
+        box.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            box.widthAnchor.constraint(equalToConstant: 1),
+            box.heightAnchor.constraint(equalToConstant: 12)
+        ])
+        return box
+    }
+
+    private func makeActionButton(systemImage: String, toolTip: String, action: Selector) -> NSButton {
+        let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
+        let image = NSImage(systemSymbolName: systemImage, accessibilityDescription: toolTip)?
+            .withSymbolConfiguration(config)
+        let button = NSButton(image: image ?? NSImage(), target: self, action: action)
+        button.bezelStyle = .accessoryBarAction
+        button.controlSize = .small
+        button.isBordered = true
+        button.showsBorderOnlyWhileMouseInside = true
+        button.contentTintColor = .labelColor
+        button.imagePosition = .imageOnly
+        button.toolTip = toolTip
+        button.setContentHuggingPriority(.required, for: .horizontal)
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return button
+    }
+
+    private func makePopoverButton(kind: EditorPopoverKind, systemImage: String, toolTip: String) -> NSButton {
+        let button = NSButton(
+            image: Self.makeMenuIconImage(systemImage: systemImage, accessibilityDescription: toolTip),
+            target: self,
+            action: #selector(handlePopoverButton(_:))
+        )
+        button.tag = kind.rawValue
+        button.bezelStyle = .accessoryBarAction
+        button.controlSize = .small
+        button.isBordered = true
+        button.showsBorderOnlyWhileMouseInside = true
+        button.contentTintColor = .labelColor
+        button.imagePosition = .imageOnly
+        button.toolTip = toolTip
+        button.setContentHuggingPriority(.required, for: .horizontal)
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return button
+    }
+
+    private static func makeMenuIconImage(systemImage: String, accessibilityDescription: String) -> NSImage {
+        let mainConfig = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
+        let chevronConfig = NSImage.SymbolConfiguration(pointSize: 8, weight: .semibold)
+        let mainIcon = NSImage(systemSymbolName: systemImage, accessibilityDescription: accessibilityDescription)?
+            .withSymbolConfiguration(mainConfig)
+        let chevronIcon = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
+            .withSymbolConfiguration(chevronConfig)
+
+        let totalSize = NSSize(width: 24, height: 14)
+        let composite = NSImage(size: totalSize, flipped: false) { _ in
+            if let mainIcon {
+                let s = mainIcon.size
+                let rect = NSRect(
+                    x: (14 - s.width) / 2,
+                    y: (14 - s.height) / 2,
+                    width: s.width,
+                    height: s.height
+                )
+                mainIcon.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1.0)
+            }
+            if let chevronIcon {
+                let s = chevronIcon.size
+                let rect = NSRect(
+                    x: 16 + (8 - s.width) / 2,
+                    y: (14 - s.height) / 2,
+                    width: s.width,
+                    height: s.height
+                )
+                chevronIcon.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 0.65)
+            }
+            return true
+        }
+        composite.isTemplate = true
+        composite.accessibilityDescription = accessibilityDescription
+        return composite
+    }
+
+    // MARK: - Actions & Popovers
+
+    @objc private func handleSmallButton(_ sender: NSButton) {
+        closePopover()
+        onWrapSelection("\\small{", "}")
+    }
+
+    @objc private func handleToggleCommentButton(_ sender: NSButton) {
+        closePopover()
+        onToggleComment()
+    }
+
+    @objc private func handlePopoverButton(_ sender: NSButton) {
+        guard let kind = EditorPopoverKind(rawValue: sender.tag) else { return }
+        if popover.isShown && activePopoverKind == kind {
+            closePopover()
             return
         }
         if popover.isShown {
             popover.close()
         }
-        guard let anchor = anchors[kind]?.view, anchor.window != nil else { return }
-        let hosting = NSHostingController(rootView: AnyView(content()))
-        hosting.sizingOptions = .preferredContentSize
-        popover.contentViewController = hosting
-        activeKind = kind
-        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+        guard sender.window != nil else { return }
+
+        let contentController = makePopoverContentController(for: kind)
+        popover.contentViewController = contentController
+        activePopoverKind = kind
+        popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
     }
 
-    func close() {
+    private func closePopover() {
         if popover.isShown {
             popover.close()
         }
-        activeKind = nil
+        activePopoverKind = nil
     }
 
     func popoverDidClose(_ notification: Notification) {
-        activeKind = nil
+        activePopoverKind = nil
         popover.contentViewController = nil
     }
-}
 
-private struct PopoverAnchorCapture: NSViewRepresentable {
-    let onResolve: (NSView) -> Void
-
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView(frame: .zero)
-        onResolve(view)
-        return view
+    private func makePopoverContentController(for kind: EditorPopoverKind) -> NSViewController {
+        switch kind {
+        case .structure:
+            return makeHostingController(
+                CommandPopoverView(
+                    title: "Structure",
+                    items: [
+                        CommandPopoverItem(title: "Juan", code: "\\juan{}") { [weak self] in self?.onInsertSnippet("\\juan{}", 1) },
+                        CommandPopoverItem(title: "Section", code: "\\section{}") { [weak self] in self?.onInsertSnippet("\\section{}", 1) },
+                        CommandPopoverItem(title: "Subsection", code: "\\subsection{}") { [weak self] in self?.onInsertSnippet("\\subsection{}", 1) },
+                        CommandPopoverItem(title: "Juan opening", code: "juanopening") { [weak self] in self?.onInsertSnippet("\\begin{juanopening}\n\n\\end{juanopening}", 19) },
+                        CommandPopoverItem(title: "Include file", code: "\\include{}") { [weak self] in self?.onInsertSnippet("\\include{}", 1) }
+                    ],
+                    onDismiss: { [weak self] in self?.closePopover() }
+                )
+            )
+        case .columns:
+            return makeHostingController(
+                CommandPopoverView(
+                    title: "Columns",
+                    items: [
+                        CommandPopoverItem(title: "Dual col", code: "\\dcol{}") { [weak self] in self?.onWrapSelection("\\dcol{", "}") },
+                        CommandPopoverItem(title: "Dual col (flow)", code: "\\dcol[.flow]{}") { [weak self] in self?.onWrapSelection("\\dcol[.flow]{", "}") },
+                        CommandPopoverItem(title: "Half col (right)", code: "\\rcol{}") { [weak self] in self?.onWrapSelection("\\rcol{", "}") },
+                        CommandPopoverItem(title: "Half col (left)", code: "\\lcol{}") { [weak self] in self?.onWrapSelection("\\lcol{", "}") }
+                    ],
+                    onDismiss: { [weak self] in self?.closePopover() }
+                )
+            )
+        case .scopes:
+            return makeHostingController(
+                CommandPopoverView(
+                    title: "Scopes & Layout",
+                    items: [
+                        CommandPopoverItem(title: "Brace scope", code: "{ ... }") { [weak self] in self?.onWrapSelection("{", "}") },
+                        CommandPopoverItem(title: "Paragraph layout", code: "\\parlayout[...]") { [weak self] in self?.onInsertSnippet("\\parlayout[indent:1;]", 1) },
+                        CommandPopoverItem(title: "Text style", code: "\\text[...]") { [weak self] in self?.onInsertSnippet("\\text[full[normal[size:25];];]", 1) }
+                    ],
+                    onDismiss: { [weak self] in self?.closePopover() }
+                )
+            )
+        case .annotation:
+            return makeHostingController(
+                AnnotationPickerPopoverView(
+                    onSelectSpec: { [weak self] spec in
+                        self?.onWrapSelection("\\m[\(spec)]{", "}")
+                    },
+                    onDismiss: { [weak self] in self?.closePopover() }
+                )
+            )
+        case .flow:
+            return makeHostingController(
+                CommandPopoverView(
+                    title: "Elevation & Flow",
+                    items: [
+                        CommandPopoverItem(title: "平抬", code: "\\tai") { [weak self] in self?.onInsertSnippet("\\tai", 0) },
+                        CommandPopoverItem(title: "單抬", code: "\\tai[1]") { [weak self] in self?.onInsertSnippet("\\tai[1]", 0) },
+                        CommandPopoverItem(title: "雙抬", code: "\\tai[2]") { [weak self] in self?.onInsertSnippet("\\tai[2]", 0) },
+                        CommandPopoverItem(title: "三抬", code: "\\tai[3]") { [weak self] in self?.onInsertSnippet("\\tai[3]", 0) },
+                        CommandPopoverItem(title: "挪抬", code: "\\nuotai") { [weak self] in self?.onInsertSnippet("\\nuotai", 0) },
+                        .divider,
+                        CommandPopoverItem(title: "Pushup", code: "\\pushup[1]") { [weak self] in self?.onInsertSnippet("\\pushup[1]", 0) },
+                        CommandPopoverItem(title: "New column", code: "\\newline") { [weak self] in self?.onInsertSnippet("\\newline", 0) },
+                        CommandPopoverItem(title: "Last column", code: "\\lastcol") { [weak self] in self?.onInsertSnippet("\\lastcol", 0) },
+                        CommandPopoverItem(title: "New page", code: "\\newpage") { [weak self] in self?.onInsertSnippet("\\newpage", 0) },
+                        CommandPopoverItem(title: "New folio", code: "\\newfolio") { [weak self] in self?.onInsertSnippet("\\newfolio", 0) }
+                    ],
+                    onDismiss: { [weak self] in self?.closePopover() }
+                )
+            )
+        case .image:
+            return makeHostingController(
+                ImagePickerPopoverView(
+                    svgFiles: svgFilesProvider(),
+                    onSelectPath: { [weak self] relativePath in
+                        self?.onInsertSnippet("\\image{\(relativePath)}", 0)
+                    },
+                    onInsertEmpty: { [weak self] in
+                        self?.onInsertSnippet("\\image{}", 1)
+                    },
+                    onDismiss: { [weak self] in self?.closePopover() }
+                )
+            )
+        case .font:
+            return makeHostingController(
+                FontSetupPickerPopoverView(
+                    configuredFontsProvider: configuredFontsProvider,
+                    onSelectFont: { [weak self] font in
+                        self?.onSelectFont(font)
+                    },
+                    onDismiss: { [weak self] in self?.closePopover() }
+                )
+            )
+        }
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {
-        onResolve(nsView)
-    }
-}
-
-struct EditorToolsBarView: View {
-    static let height: CGFloat = 28
-
-    let onInsertSnippet: (String, Int) -> Void
-    let onWrapSelection: (String, String) -> Void
-    let onToggleComment: () -> Void
-    let svgFilesProvider: () -> [ProjectSVGFile]
-    let configuredFontsProvider: @MainActor @Sendable () async -> [String: String]
-    let onSelectFont: (InstalledCJKFont) -> Void
-    var scrollable: Bool = true
-
-    @State private var popoverController = InstantPopoverController()
-
-    var body: some View {
-        Group {
-            if scrollable {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    toolbarContent
-                }
-            } else {
-                toolbarContent
-            }
-        }
-        .frame(height: Self.height)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            if #unavailable(macOS 26.0) {
-                ToolbarBlurBackground()
-            }
-        }
-        .overlay(alignment: .bottom) {
-            if #unavailable(macOS 26.0) {
-                Divider()
-            }
-        }
-    }
-
-    private var toolbarContent: some View {
-        HStack(spacing: 6) {
-            // Group 1: Structure, Columns, Scopes (3)
-            HStack(spacing: 4) {
-                popoverButton(kind: .structure, systemImage: "number", help: "Insert structure command") {
-                    CommandPopoverView(
-                        title: "Structure",
-                        items: [
-                            CommandPopoverItem(title: "Juan", code: "\\juan{}") { onInsertSnippet("\\juan{}", 1) },
-                            CommandPopoverItem(title: "Section", code: "\\section{}") { onInsertSnippet("\\section{}", 1) },
-                            CommandPopoverItem(title: "Subsection", code: "\\subsection{}") { onInsertSnippet("\\subsection{}", 1) },
-                            CommandPopoverItem(title: "Juan opening", code: "juanopening") { onInsertSnippet("\\begin{juanopening}\n\n\\end{juanopening}", 19) },
-                            CommandPopoverItem(title: "Include file", code: "\\include{}") { onInsertSnippet("\\include{}", 1) }
-                        ],
-                        onDismiss: { popoverController.close() }
-                    )
-                }
-
-                popoverButton(kind: .columns, systemImage: "rectangle.split.2x1", help: "Column commands (\\dcol / \\lcol / \\rcol)") {
-                    CommandPopoverView(
-                        title: "Columns",
-                        items: [
-                            CommandPopoverItem(title: "Dual col", code: "\\dcol{}") { onWrapSelection("\\dcol{", "}") },
-                            CommandPopoverItem(title: "Dual col (flow)", code: "\\dcol[.flow]{}") { onWrapSelection("\\dcol[.flow]{", "}") },
-                            CommandPopoverItem(title: "Half col (right)", code: "\\rcol{}") { onWrapSelection("\\rcol{", "}") },
-                            CommandPopoverItem(title: "Half col (left)", code: "\\lcol{}") { onWrapSelection("\\lcol{", "}") }
-                        ],
-                        onDismiss: { popoverController.close() }
-                    )
-                }
-
-                popoverButton(kind: .scopes, systemImage: "curlybraces", help: "Insert scope or layout command") {
-                    CommandPopoverView(
-                        title: "Scopes & Layout",
-                        items: [
-                            CommandPopoverItem(title: "Brace scope", code: "{ ... }") { onWrapSelection("{", "}") },
-                            CommandPopoverItem(title: "Paragraph layout", code: "\\parlayout[...]") { onInsertSnippet("\\parlayout[indent:1;]", 1) },
-                            CommandPopoverItem(title: "Text style", code: "\\text[...]") { onInsertSnippet("\\text[full[normal[size:25];];]", 1) }
-                        ],
-                        onDismiss: { popoverController.close() }
-                    )
-                }
-            }
-
-            Divider().frame(height: 12)
-
-            // Group 2: Small & Annotation Marks (2)
-            HStack(spacing: 4) {
-                Button {
-                    onWrapSelection("\\small{", "}")
-                } label: {
-                    Image(systemName: "textformat.size.smaller")
-                }
-                .buttonStyle(.accessoryBar)
-                .controlSize(.small)
-                .help("Wrap in \\small{...}")
-
-                popoverButton(kind: .annotation, systemImage: "circle.inset.filled", help: "Insert annotation mark (\\m[...])") {
-                    AnnotationPickerPopoverView(
-                        onSelectSpec: { spec in
-                            onWrapSelection("\\m[\(spec)]{", "}")
-                        },
-                        onDismiss: { popoverController.close() }
-                    )
-                }
-            }
-
-            Divider().frame(height: 12)
-
-            // Group 3: Flow, Comment, Image, Font (4)
-            HStack(spacing: 4) {
-                popoverButton(kind: .flow, systemImage: "arrow.up.to.line", help: "Honorific elevation & flow breaks") {
-                    CommandPopoverView(
-                        title: "Elevation & Flow",
-                        items: [
-                            CommandPopoverItem(title: "平抬", code: "\\tai") { onInsertSnippet("\\tai", 0) },
-                            CommandPopoverItem(title: "單抬", code: "\\tai[1]") { onInsertSnippet("\\tai[1]", 0) },
-                            CommandPopoverItem(title: "雙抬", code: "\\tai[2]") { onInsertSnippet("\\tai[2]", 0) },
-                            CommandPopoverItem(title: "三抬", code: "\\tai[3]") { onInsertSnippet("\\tai[3]", 0) },
-                            CommandPopoverItem(title: "挪抬", code: "\\nuotai") { onInsertSnippet("\\nuotai", 0) },
-                            .divider,
-                            CommandPopoverItem(title: "Pushup", code: "\\pushup[1]") { onInsertSnippet("\\pushup[1]", 0) },
-                            CommandPopoverItem(title: "New column", code: "\\newline") { onInsertSnippet("\\newline", 0) },
-                            CommandPopoverItem(title: "Last column", code: "\\lastcol") { onInsertSnippet("\\lastcol", 0) },
-                            CommandPopoverItem(title: "New page", code: "\\newpage") { onInsertSnippet("\\newpage", 0) },
-                            CommandPopoverItem(title: "New folio", code: "\\newfolio") { onInsertSnippet("\\newfolio", 0) }
-                        ],
-                        onDismiss: { popoverController.close() }
-                    )
-                }
-
-                Button(action: onToggleComment) {
-                    Image(systemName: "percent")
-                }
-                .buttonStyle(.accessoryBar)
-                .controlSize(.small)
-                .help("Toggle comment (⌘/)")
-
-                popoverButton(kind: .image, systemImage: "photo", help: "Insert column image (\\image)") {
-                    ImagePickerPopoverView(
-                        svgFiles: svgFilesProvider(),
-                        onSelectPath: { relativePath in
-                            onInsertSnippet("\\image{\(relativePath)}", 0)
-                        },
-                        onInsertEmpty: {
-                            onInsertSnippet("\\image{}", 1)
-                        },
-                        onDismiss: { popoverController.close() }
-                    )
-                }
-
-                popoverButton(kind: .font, systemImage: "textformat", help: "Insert font into \\setup[font]") {
-                    FontSetupPickerPopoverView(
-                        configuredFontsProvider: configuredFontsProvider,
-                        onSelectFont: onSelectFont,
-                        onDismiss: { popoverController.close() }
-                    )
-                }
-            }
-        }
-        .foregroundStyle(.primary)
-        .padding(.horizontal, 10)
-    }
-
-    private func popoverButton<Content: View>(
-        kind: EditorPopoverKind,
-        systemImage: String,
-        help: String,
-        @ViewBuilder content: @escaping () -> Content
-    ) -> some View {
-        Button {
-            popoverController.toggle(kind: kind, content: content)
-        } label: {
-            ToolbarMenuLabel(systemImage: systemImage)
-        }
-        .buttonStyle(.accessoryBar)
-        .controlSize(.small)
-        .fixedSize()
-        .help(help)
-        .background(
-            PopoverAnchorCapture { view in
-                popoverController.setAnchor(view, for: kind)
-            }
-        )
+    private func makeHostingController<Content: View>(_ rootView: Content) -> NSHostingController<Content> {
+        let controller = NSHostingController(rootView: rootView)
+        controller.sizingOptions = .preferredContentSize
+        return controller
     }
 }
