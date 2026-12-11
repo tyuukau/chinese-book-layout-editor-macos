@@ -16,7 +16,6 @@ final class WelcomeWindowController: NSWindowController {
     static let shared = WelcomeWindowController()
 
     private static let windowSize = NSSize(width: 740, height: 460)
-    private var hasPositionedWindow = false
 
     private init() {
         let rootView = WelcomeView(
@@ -40,6 +39,7 @@ final class WelcomeWindowController: NSWindowController {
 
         let hostingController = NSHostingController(rootView: rootView)
         hostingController.safeAreaRegions = []
+        hostingController.preferredContentSize = Self.windowSize
 
         let window = WelcomeWindow(
             contentRect: NSRect(origin: .zero, size: Self.windowSize),
@@ -58,9 +58,11 @@ final class WelcomeWindowController: NSWindowController {
         window.contentMinSize = Self.windowSize
         window.contentMaxSize = Self.windowSize
         window.contentViewController = hostingController
+        window.setContentSize(Self.windowSize)
         window.center()
 
         super.init(window: window)
+        shouldCascadeWindows = false
     }
 
     @available(*, unavailable)
@@ -70,9 +72,9 @@ final class WelcomeWindowController: NSWindowController {
 
     func show() {
         RecentItemsStore.shared.pruneMissing()
-        if !hasPositionedWindow {
-            window?.center()
-            hasPositionedWindow = true
+        if let window, !window.isVisible {
+            window.setContentSize(Self.windowSize)
+            window.center()
         }
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)

@@ -186,4 +186,18 @@ final class RecentItemsAndWelcomeTests: XCTestCase {
         let contents = try String(contentsOf: mainURL, encoding: .utf8)
         XCTAssertEqual(contents, CtexDocumentState.defaultTemplate)
     }
+
+    func testWelcomeWindowHasExpectedSizeAndCenteredFrame() throws {
+        let controller = WelcomeWindowController.shared
+        let window = try XCTUnwrap(controller.window)
+
+        XCTAssertFalse(controller.shouldCascadeWindows)
+        XCTAssertEqual(window.frame.size.width, 740, accuracy: 1.0)
+        XCTAssertEqual(window.frame.size.height, 460, accuracy: 1.0)
+
+        if let screen = window.screen ?? NSScreen.main ?? NSScreen.screens.first {
+            let expectedMidX = screen.visibleFrame.midX
+            XCTAssertEqual(window.frame.midX, expectedMidX, accuracy: 2.0)
+        }
+    }
 }
