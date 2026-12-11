@@ -287,6 +287,10 @@ final class TextEditorViewController: NSViewController {
         editorTextViewController.performRedo()
     }
 
+    func toggleLineComment() {
+        editorTextViewController.toggleLineComment()
+    }
+
     func showFindBar() {
         editorTextViewController.showFindBar()
     }

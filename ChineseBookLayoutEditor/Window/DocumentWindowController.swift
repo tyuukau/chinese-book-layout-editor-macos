@@ -154,12 +154,25 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         splitViewController.textEditorViewController.saveAllBuffers()
     }
 
+    var hasMultipleOpenTabs: Bool {
+        ctexDocument.state.openBuffers.count > 1
+    }
+
     @objc func closeTabOrWindow(_ sender: Any?) {
-        if ctexDocument.state.openBuffers.count > 1 {
+        if hasMultipleOpenTabs {
             splitViewController.textEditorViewController.closeActiveBuffer()
         } else {
             window?.performClose(sender)
         }
+    }
+
+    @objc func revealActiveFileInFinder(_ sender: Any?) {
+        guard let url = ctexDocument.state.fileURL ?? ctexDocument.fileURL else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    @objc func newFileInProject(_ sender: Any?) {
+        splitViewController.sidebarViewController.createNewFileInProject()
     }
 
     @objc func closeOtherTabs(_ sender: Any?) {
@@ -225,8 +238,32 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         splitViewController.textEditorViewController.performRedo()
     }
 
+    @objc func toggleComment(_ sender: Any?) {
+        splitViewController.textEditorViewController.toggleLineComment()
+    }
+
     @objc func renderPreview(_ sender: Any?) {
         splitViewController.previewViewController.refreshPreview()
+    }
+
+    @objc func zoomInPreview(_ sender: Any?) {
+        ctexDocument.state.zoomInPreview()
+    }
+
+    @objc func zoomOutPreview(_ sender: Any?) {
+        ctexDocument.state.zoomOutPreview()
+    }
+
+    @objc func resetPreviewZoom(_ sender: Any?) {
+        ctexDocument.state.resetPreviewZoom()
+    }
+
+    @objc func fitPreviewToWidth(_ sender: Any?) {
+        ctexDocument.state.fitPreviewToWidth()
+    }
+
+    @objc func togglePreviewDebugOverlays(_ sender: Any?) {
+        ctexDocument.state.previewDebugOptions.enabled.toggle()
     }
 
     @objc func goToPreview(_ sender: Any?) {
@@ -306,9 +343,33 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
             menuItem.title = isVisible ? "Hide Toolbar" : "Show Toolbar"
             return window?.toolbar != nil
         }
-        if menuItem.action == #selector(closeTabOrWindow(_:)) {
-            menuItem.title = ctexDocument.state.openBuffers.count > 1 ? "Close Tab" : "Close Window"
-            return true
+        if menuItem.action == #selector(newFileInProject(_:)) {
+            return ctexDocument.state.projectRootURL != nil
+        }
+        if menuItem.action == #selector(zoomInPreview(_:)) {
+            return !splitViewController.isPreviewCollapsed
+                && !ctexDocument.state.previewPages.isEmpty
+                && ctexDocument.state.canZoomInPreview
+        }
+        if menuItem.action == #selector(zoomOutPreview(_:)) {
+            return !splitViewController.isPreviewCollapsed
+                && !ctexDocument.state.previewPages.isEmpty
+                && ctexDocument.state.canZoomOutPreview
+        }
+        if menuItem.action == #selector(resetPreviewZoom(_:)) {
+            return !splitViewController.isPreviewCollapsed
+                && !ctexDocument.state.previewPages.isEmpty
+        }
+        if menuItem.action == #selector(fitPreviewToWidth(_:)) {
+            return !splitViewController.isPreviewCollapsed
+                && !ctexDocument.state.previewPages.isEmpty
+                && ctexDocument.state.previewViewportWidth > 64
+        }
+        if menuItem.action == #selector(togglePreviewDebugOverlays(_:)) {
+            menuItem.title = ctexDocument.state.previewDebugOptions.enabled
+                ? "Hide Debug Overlays"
+                : "Show Debug Overlays"
+            return !splitViewController.isPreviewCollapsed
         }
         if menuItem.action == #selector(closeOtherTabs(_:)) {
             return ctexDocument.state.openBuffers.count > 1
@@ -321,6 +382,9 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         }
         if menuItem.action == #selector(saveAllDocuments(_:)) {
             return ctexDocument.state.hasDirtyBuffers
+        }
+        if menuItem.action == #selector(revealActiveFileInFinder(_:)) {
+            return (ctexDocument.state.fileURL ?? ctexDocument.fileURL) != nil
         }
         if menuItem.action == #selector(selectPreviousTab(_:))
             || menuItem.action == #selector(selectNextTab(_:)) {
@@ -462,7 +526,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
                 identifier: itemIdentifier,
                 label: "Render",
                 paletteLabel: "Render Preview",
-                toolTip: "Render layout preview",
+                toolTip: "Render layout preview (⌘R)",
                 symbolName: "play.fill",
                 action: #selector(renderPreview(_:))
             )
@@ -472,7 +536,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
                 identifier: itemIdentifier,
                 label: "Export",
                 paletteLabel: "Export PDF",
-                toolTip: "Export book layout as PDF",
+                toolTip: "Export book layout as PDF (⇧⌘E)",
                 symbolName: "arrow.down.doc",
                 action: #selector(exportPDF(_:))
             )

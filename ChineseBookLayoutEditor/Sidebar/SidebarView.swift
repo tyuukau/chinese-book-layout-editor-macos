@@ -22,6 +22,7 @@ enum SidebarTab: String, CaseIterable, Identifiable {
 final class SidebarNavigationState {
     var selectedTab: SidebarTab = .files
     var focusSearchTrigger: Int = 0
+    var selectedNodeURL: URL?
 }
 
 struct SidebarView: View {
@@ -33,8 +34,6 @@ struct SidebarView: View {
     let onSelectSearchMatch: (URL?, NSRange, Bool) -> Void
     let onReplaceInProject: (ProjectReplaceRequest) -> ProjectReplaceSummary?
     var fileActions: ProjectFileActions = ProjectFileActions()
-
-    @State private var selectedNodeURL: URL?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -101,7 +100,7 @@ struct SidebarView: View {
 
     private var targetDirectoryForHeaderCreate: URL? {
         guard let root = state.projectRootURL else { return nil }
-        if let selected = selectedNodeURL,
+        if let selected = navigationState.selectedNodeURL,
            ProjectFileService.isInsideProject(selected, projectRoot: root) {
             let isDir = (try? selected.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
             return isDir ? selected : selected.deletingLastPathComponent()
@@ -175,7 +174,7 @@ struct SidebarView: View {
                 activeFileURL: state.previewAssetURL ?? state.fileURL,
                 dirtyFileURLs: state.dirtyCanonicalURLs,
                 onOpenFile: onOpenFile,
-                onSelectNode: { selectedNodeURL = $0 },
+                onSelectNode: { navigationState.selectedNodeURL = $0 },
                 actions: fileActions
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)

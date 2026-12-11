@@ -121,6 +121,38 @@ final class CtexDocumentState {
     var previewViewportWidth: CGFloat = 0
     var previewTopSafeAreaInset: CGFloat = 0
 
+    var canZoomInPreview: Bool {
+        previewZoom < 4.0 - 0.0001
+    }
+
+    var canZoomOutPreview: Bool {
+        previewZoom > 0.05 + 0.0001
+    }
+
+    func zoomInPreview() {
+        previewZoom = min(4.0, ((previewZoom + 0.1) * 100).rounded() / 100)
+    }
+
+    func zoomOutPreview() {
+        let step = previewZoom <= 0.25 ? 0.05 : 0.1
+        previewZoom = max(0.05, ((previewZoom - step) * 100).rounded() / 100)
+    }
+
+    func resetPreviewZoom() {
+        previewZoom = 1.0
+    }
+
+    func fitPreviewToWidth() {
+        guard previewViewportWidth > 64 else { return }
+        let pageIndex = max(0, min(previewPages.count - 1, currentPage - 1))
+        let baseWidth: Double = previewPages.indices.contains(pageIndex)
+            ? max(1, previewPages[pageIndex].width)
+            : 646
+        let availableWidth = max(100, Double(previewViewportWidth) - 48)
+        let fitZoom = max(0.05, min(4.0, availableWidth / baseWidth))
+        previewZoom = (fitZoom * 100).rounded() / 100
+    }
+
     nonisolated static let rasterImageExtensions: Set<String> = [
         "png", "jpg", "jpeg", "webp", "gif", "tiff", "tif", "bmp", "heic"
     ]
@@ -692,6 +724,18 @@ final class CtexDocument: NSDocument {
         }
     }
 
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(revertToSaved(_:)) {
+            return MainActor.assumeIsolated {
+                if let activeBuffer = state.activeBuffer {
+                    return activeBuffer.isDirty && FileManager.default.fileExists(atPath: activeBuffer.url.path)
+                }
+                return super.validateUserInterfaceItem(item)
+            }
+        }
+        return super.validateUserInterfaceItem(item)
+    }
+
     override func revertToSaved(_ sender: Any?) {
         MainActor.assumeIsolated {
             guard let activeID = state.activeBufferID,
@@ -700,26 +744,58 @@ final class CtexDocument: NSDocument {
                 return
             }
             let targetURL = state.openBuffers[idx].url
-            do {
-                let data = try Data(contentsOf: targetURL)
-                guard let content = String(data: data, encoding: .utf8) else {
-                    throw NSError(
-                        domain: NSCocoaErrorDomain,
-                        code: NSFileReadInapplicableStringEncodingError,
-                        userInfo: [NSLocalizedDescriptionKey: "Unable to decode \(targetURL.lastPathComponent) as UTF-8."]
-                    )
+            let isDirty = state.openBuffers[idx].isDirty
+            if isDirty {
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = "Do you want to revert to the last saved version of “\(targetURL.lastPathComponent)”?"
+                alert.informativeText = "Your current changes will be lost."
+                let revertButton = alert.addButton(withTitle: "Revert")
+                revertButton.hasDestructiveAction = true
+                alert.addButton(withTitle: "Cancel")
+
+                let performRevert: () -> Void = { [weak self] in
+                    self?.revertOpenBufferFromDisk(id: activeID)
                 }
-                state.openBuffers[idx].content = content
-                state.openBuffers[idx].savedContent = content
+
+                if let window = windowForSheet {
+                    alert.beginSheetModal(for: window) { response in
+                        guard response == .alertFirstButtonReturn else { return }
+                        performRevert()
+                    }
+                } else if alert.runModal() == .alertFirstButtonReturn {
+                    performRevert()
+                }
+            } else {
+                revertOpenBufferFromDisk(id: activeID)
+            }
+        }
+    }
+
+    private func revertOpenBufferFromDisk(id: UUID) {
+        guard let idx = state.openBuffers.firstIndex(where: { $0.id == id }) else { return }
+        let targetURL = state.openBuffers[idx].url
+        do {
+            let data = try Data(contentsOf: targetURL)
+            guard let content = String(data: data, encoding: .utf8) else {
+                throw NSError(
+                    domain: NSCocoaErrorDomain,
+                    code: NSFileReadInapplicableStringEncodingError,
+                    userInfo: [NSLocalizedDescriptionKey: "Unable to decode \(targetURL.lastPathComponent) as UTF-8."]
+                )
+            }
+            state.openBuffers[idx].content = content
+            state.openBuffers[idx].savedContent = content
+            if state.activeBufferID == id {
                 state.updateText(content)
                 state.recomputeMetrics(refreshDiskCache: true)
                 replaceTextStorageContent(with: content)
                 syntaxController.highlightAll()
                 state.bufferReloadToken &+= 1
-                syncChangeCount()
-            } catch {
-                NSApp.presentError(error)
             }
+            syncChangeCount()
+        } catch {
+            NSApp.presentError(error)
         }
     }
 

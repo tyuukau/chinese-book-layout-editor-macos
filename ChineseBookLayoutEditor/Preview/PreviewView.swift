@@ -192,14 +192,13 @@ struct PreviewToolbarView: View {
 
             HStack(spacing: 2) {
                 Button {
-                    let step = state.previewZoom <= 0.25 ? 0.05 : 0.1
-                    state.previewZoom = max(0.05, ((state.previewZoom - step) * 100).rounded() / 100)
+                    state.zoomOutPreview()
                 } label: {
                     Image(systemName: "minus.magnifyingglass")
                 }
                 .buttonStyle(ToolbarButtonStyle())
                 .foregroundStyle(.primary)
-                .help("Zoom Out")
+                .help("Zoom Out (⌥⌘-)")
 
                 Menu {
                     ForEach(Self.zoomPresets, id: \.self) { preset in
@@ -209,7 +208,7 @@ struct PreviewToolbarView: View {
                     }
                     Divider()
                     Button("Fit Width") {
-                        fitPreviewToWidth()
+                        state.fitPreviewToWidth()
                     }
                 } label: {
                     Text("\(Int(round(state.previewZoom * 100)))%")
@@ -223,23 +222,23 @@ struct PreviewToolbarView: View {
                 .help("Choose Zoom Level")
 
                 Button {
-                    state.previewZoom = min(4.0, ((state.previewZoom + 0.1) * 100).rounded() / 100)
+                    state.zoomInPreview()
                 } label: {
                     Image(systemName: "plus.magnifyingglass")
                 }
                 .buttonStyle(ToolbarButtonStyle())
                 .foregroundStyle(.primary)
-                .help("Zoom In")
+                .help("Zoom In (⌥⌘+)")
 
                 Button("Fit") {
-                    fitPreviewToWidth()
+                    state.fitPreviewToWidth()
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .font(.system(size: 11))
                 .fixedSize()
                 .disabled(state.previewPages.isEmpty)
-                .help("Fit Page Width")
+                .help("Fit Page Width (⌥⌘9)")
             }
 
             Divider()
@@ -252,7 +251,7 @@ struct PreviewToolbarView: View {
                     .foregroundStyle(state.previewDebugOptions.enabled ? Color.accentColor : Color.primary)
             }
             .buttonStyle(ToolbarButtonStyle())
-            .help("Debug Overlays")
+            .help("Debug Overlays (⌥⇧⌘D)")
             .popover(isPresented: $isDebugPopoverPresented, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 8) {
                     Toggle("Debug Overlays", isOn: $state.previewDebugOptions.enabled)
@@ -287,7 +286,7 @@ struct PreviewToolbarView: View {
             }
             .buttonStyle(ToolbarButtonStyle())
             .foregroundStyle(.primary)
-            .help("Refresh Preview")
+            .help("Refresh Preview (⌘R)")
         }
         .padding(.horizontal, 6)
         .frame(height: Self.height)
@@ -329,17 +328,6 @@ struct PreviewToolbarView: View {
             pageInputText = "\(state.currentPage)"
         }
         isPageFieldFocused = false
-    }
-
-    private func fitPreviewToWidth() {
-        guard state.previewViewportWidth > 64 else { return }
-        let pageIndex = max(0, min(state.previewPages.count - 1, state.currentPage - 1))
-        let baseWidth: Double = state.previewPages.indices.contains(pageIndex)
-            ? max(1, state.previewPages[pageIndex].width)
-            : 646
-        let availableWidth = max(100, Double(state.previewViewportWidth) - 48)
-        let fitZoom = max(0.05, min(4.0, availableWidth / baseWidth))
-        state.previewZoom = (fitZoom * 100).rounded() / 100
     }
 }
 

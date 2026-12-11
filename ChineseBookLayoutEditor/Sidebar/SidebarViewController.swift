@@ -20,6 +20,25 @@ final class SidebarViewController: NSViewController {
         navigationState.focusSearchTrigger &+= 1
     }
 
+    func targetDirectoryForNewFile() -> URL? {
+        guard let root = document.state.projectRootURL else { return nil }
+        if let selected = navigationState.selectedNodeURL,
+           ProjectFileService.isInsideProject(selected, projectRoot: root) {
+            let isDir = (try? selected.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            return isDir ? selected : selected.deletingLastPathComponent()
+        }
+        if let active = document.state.fileURL,
+           ProjectFileService.isInsideProject(active, projectRoot: root) {
+            return active.deletingLastPathComponent()
+        }
+        return root
+    }
+
+    func createNewFileInProject() {
+        guard let targetDir = targetDirectoryForNewFile() else { return }
+        createUntitledFile(in: targetDir)
+    }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")

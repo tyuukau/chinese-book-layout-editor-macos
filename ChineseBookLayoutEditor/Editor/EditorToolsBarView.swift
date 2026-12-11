@@ -210,7 +210,7 @@ struct EditorToolsBarView: View {
                     Image(systemName: "percent")
                 }
                 .buttonStyle(ToolbarButtonStyle())
-                .help("Toggle comment (%)")
+                .help("Toggle comment (⌘/)")
 
                 popoverButton(kind: .image, systemImage: "photo", help: "Insert column image (\\image)") {
                     ImagePickerPopoverView(

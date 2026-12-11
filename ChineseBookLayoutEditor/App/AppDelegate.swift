@@ -2,9 +2,13 @@ import AppKit
 
 @main
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenuDelegate {
     private var documentController: DocumentController?
     private var recentMenuDelegate: RecentMenuDelegate?
+    private weak var fileMenu: NSMenu?
+    private weak var openRecentItem: NSMenuItem?
+    private weak var closeTabOrWindowItem: NSMenuItem?
+    private weak var closeWindowItem: NSMenuItem?
 
     static func main() {
         let app = NSApplication.shared
@@ -20,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        pruneDuplicateOpenRecentItems()
         let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
         if !isRunningTests,
            AppSettings.shared.showsWelcomeOnLaunch,
@@ -58,9 +63,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WelcomeWindowController.shared.show()
     }
 
+    @objc func closeActiveTabOrWindow(_ sender: Any?) {
+        guard let keyWindow = NSApp.keyWindow else { return }
+        if let docWC = keyWindow.windowController as? DocumentWindowController {
+            docWC.closeTabOrWindow(sender)
+        } else {
+            keyWindow.performClose(sender)
+        }
+    }
+
+    @objc func closeActiveWindow(_ sender: Any?) {
+        NSApp.keyWindow?.performClose(sender)
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === fileMenu else { return }
+        pruneDuplicateOpenRecentItems()
+        updateCloseMenuItems(for: NSApp.keyWindow)
+    }
+
+    func updateCloseMenuItems(for keyWindow: NSWindow?) {
+        let hasMultipleTabs = (keyWindow?.windowController as? DocumentWindowController)?.hasMultipleOpenTabs == true
+        closeTabOrWindowItem?.title = hasMultipleTabs ? "Close Tab" : "Close Window"
+        closeWindowItem?.isHidden = !hasMultipleTabs
+    }
+
+    private func pruneDuplicateOpenRecentItems() {
+        guard let fileMenu else { return }
+        for item in fileMenu.items where item !== openRecentItem {
+            let isBasicOpenRecent = item.title == "Open Recent"
+                || item.submenu?.items.contains(where: { $0.action == #selector(NSDocumentController.clearRecentDocuments(_:)) }) == true
+            if isBasicOpenRecent {
+                fileMenu.removeItem(item)
+            }
+        }
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(closeActiveTabOrWindow(_:)) {
+            return NSApp.keyWindow?.styleMask.contains(.closable) == true
+        }
+        if menuItem.action == #selector(closeActiveWindow(_:)) {
+            return (NSApp.keyWindow?.windowController as? DocumentWindowController)?.hasMultipleOpenTabs == true
+        }
+        return true
+    }
+
     // MARK: - Main Menu
 
-    private func buildMainMenu() -> NSMenu {
+    func buildMainMenu() -> NSMenu {
         let mainMenu = NSMenu()
 
         // Application Menu
@@ -82,9 +133,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // File Menu
         let fileMenuItem = NSMenuItem()
         let fileMenu = NSMenu(title: "File")
+        fileMenu.delegate = self
+        self.fileMenu = fileMenu
         fileMenu.addItem(withTitle: "New", action: #selector(NSDocumentController.newDocument(_:)), keyEquivalent: "n")
         let newProjectItem = fileMenu.addItem(withTitle: "New Project…", action: #selector(DocumentController.createNewProject(_:)), keyEquivalent: "n")
         newProjectItem.keyEquivalentModifierMask = [.command, .shift]
+        let newFileInProjectItem = fileMenu.addItem(withTitle: "New File in Project", action: #selector(DocumentWindowController.newFileInProject(_:)), keyEquivalent: "n")
+        newFileInProjectItem.keyEquivalentModifierMask = [.command, .option]
         fileMenu.addItem(withTitle: "Open…", action: #selector(NSDocumentController.openDocument(_:)), keyEquivalent: "o")
         let openProjectItem = fileMenu.addItem(withTitle: "Open Project Folder…", action: #selector(DocumentController.openProjectFolder(_:)), keyEquivalent: "o")
         openProjectItem.keyEquivalentModifierMask = [.command, .shift]
@@ -107,12 +162,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         openRecentMenu.delegate = recentDelegate
         openRecentItem.submenu = openRecentMenu
         fileMenu.addItem(openRecentItem)
+        self.openRecentItem = openRecentItem
 
         fileMenu.addItem(.separator())
-        fileMenu.addItem(withTitle: "Close Tab", action: #selector(DocumentWindowController.closeTabOrWindow(_:)), keyEquivalent: "w")
-        let closeWindowItem = fileMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let closeTabOrWindowItem = fileMenu.addItem(withTitle: "Close Window", action: #selector(closeActiveTabOrWindow(_:)), keyEquivalent: "w")
+        closeTabOrWindowItem.target = self
+        self.closeTabOrWindowItem = closeTabOrWindowItem
+        let closeWindowItem = fileMenu.addItem(withTitle: "Close Window", action: #selector(closeActiveWindow(_:)), keyEquivalent: "w")
         closeWindowItem.keyEquivalentModifierMask = [.command, .shift]
-        fileMenu.addItem(withTitle: "Close Other Tabs", action: #selector(DocumentWindowController.closeOtherTabs(_:)), keyEquivalent: "")
+        closeWindowItem.target = self
+        closeWindowItem.isHidden = true
+        self.closeWindowItem = closeWindowItem
+        let closeOtherTabsItem = fileMenu.addItem(withTitle: "Close Other Tabs", action: #selector(DocumentWindowController.closeOtherTabs(_:)), keyEquivalent: "w")
+        closeOtherTabsItem.keyEquivalentModifierMask = [.command, .option]
         fileMenu.addItem(withTitle: "Close Saved Tabs", action: #selector(DocumentWindowController.closeSavedTabs(_:)), keyEquivalent: "")
         fileMenu.addItem(withTitle: "Close All Tabs", action: #selector(DocumentWindowController.closeAllTabs(_:)), keyEquivalent: "")
         fileMenu.addItem(.separator())
@@ -121,8 +183,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         saveAllItem.keyEquivalentModifierMask = [.command, .option]
         let saveAsItem = fileMenu.addItem(withTitle: "Save As…", action: #selector(NSDocument.saveAs(_:)), keyEquivalent: "s")
         saveAsItem.keyEquivalentModifierMask = [.command, .shift]
-        fileMenu.addItem(withTitle: "Revert to Saved", action: #selector(NSDocument.revertToSaved(_:)), keyEquivalent: "r")
+        fileMenu.addItem(withTitle: "Revert to Saved", action: #selector(NSDocument.revertToSaved(_:)), keyEquivalent: "")
         fileMenu.addItem(.separator())
+        fileMenu.addItem(withTitle: "Reveal in Finder", action: #selector(DocumentWindowController.revealActiveFileInFinder(_:)), keyEquivalent: "")
         let exportPDFItem = fileMenu.addItem(withTitle: "Export PDF…", action: #selector(DocumentWindowController.exportPDF(_:)), keyEquivalent: "e")
         exportPDFItem.keyEquivalentModifierMask = [.command, .shift]
         fileMenuItem.submenu = fileMenu
@@ -139,6 +202,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Toggle Comment", action: #selector(DocumentWindowController.toggleComment(_:)), keyEquivalent: "/")
         editMenu.addItem(.separator())
 
         let findMenuItem = NSMenuItem(title: "Find", action: nil, keyEquivalent: "")
@@ -171,18 +236,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         findMenu.addItem(.separator())
         addFindItem("Find Next", action: .nextMatch, keyEquivalent: "g")
         addFindItem("Find Previous", action: .previousMatch, keyEquivalent: "g", modifiers: [.command, .shift])
-        addFindItem("Find All", action: .findAll, keyEquivalent: "g", modifiers: [.command, .control])
+        addFindItem("Find All", action: .findAll)
         addFindItem("Select All Find Matches", action: .selectAll)
         findMenu.addItem(.separator())
         addFindItem("Highlight All", action: .highlight)
         addFindItem("Unhighlight", action: .unhighlight)
         findMenu.addItem(.separator())
         addFindItem("Use Selection for Find", action: .setSearchString, keyEquivalent: "e")
-        addFindItem("Use Selection for Replace", action: .setReplaceString, keyEquivalent: "e", modifiers: [.command, .shift])
+        addFindItem("Use Selection for Replace", action: .setReplaceString)
         findMenu.addItem(withTitle: "Jump to Selection", action: #selector(NSTextView.centerSelectionInVisibleArea(_:)), keyEquivalent: "j")
         findMenu.addItem(.separator())
         addFindItem("Replace", action: .replace)
-        addFindItem("Replace and Find", action: .replaceAndFind, keyEquivalent: "g", modifiers: [.command, .option])
+        addFindItem("Replace and Find", action: .replaceAndFind)
         addFindItem("Replace All", action: .replaceAll)
 
         findMenuItem.submenu = findMenu
@@ -199,9 +264,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         togglePreviewItem.keyEquivalentModifierMask = [.command, .option]
         let toggleToolbarItem = viewMenu.addItem(withTitle: "Hide Toolbar", action: #selector(DocumentWindowController.toggleToolbar(_:)), keyEquivalent: "t")
         toggleToolbarItem.keyEquivalentModifierMask = [.command, .option]
+        viewMenu.addItem(withTitle: "Customize Toolbar…", action: #selector(NSWindow.runToolbarCustomizationPalette(_:)), keyEquivalent: "")
         viewMenu.addItem(.separator())
+        viewMenu.addItem(withTitle: "Render Preview", action: #selector(DocumentWindowController.renderPreview(_:)), keyEquivalent: "r")
         let goToPreviewItem = viewMenu.addItem(withTitle: "Go to Preview", action: #selector(DocumentWindowController.goToPreview(_:)), keyEquivalent: "p")
         goToPreviewItem.keyEquivalentModifierMask = [.command, .shift]
+        let previewZoomInItem = viewMenu.addItem(withTitle: "Preview Zoom In", action: #selector(DocumentWindowController.zoomInPreview(_:)), keyEquivalent: "=")
+        previewZoomInItem.keyEquivalentModifierMask = [.command, .option]
+        let previewZoomOutItem = viewMenu.addItem(withTitle: "Preview Zoom Out", action: #selector(DocumentWindowController.zoomOutPreview(_:)), keyEquivalent: "-")
+        previewZoomOutItem.keyEquivalentModifierMask = [.command, .option]
+        let previewActualSizeItem = viewMenu.addItem(withTitle: "Preview Actual Size", action: #selector(DocumentWindowController.resetPreviewZoom(_:)), keyEquivalent: "0")
+        previewActualSizeItem.keyEquivalentModifierMask = [.command, .option]
+        let previewFitWidthItem = viewMenu.addItem(withTitle: "Preview Fit Width", action: #selector(DocumentWindowController.fitPreviewToWidth(_:)), keyEquivalent: "9")
+        previewFitWidthItem.keyEquivalentModifierMask = [.command, .option]
+        let toggleDebugOverlaysItem = viewMenu.addItem(withTitle: "Show Debug Overlays", action: #selector(DocumentWindowController.togglePreviewDebugOverlays(_:)), keyEquivalent: "d")
+        toggleDebugOverlaysItem.keyEquivalentModifierMask = [.command, .option, .shift]
         viewMenu.addItem(.separator())
         let foldingMenuItem = NSMenuItem(title: "Code Folding", action: nil, keyEquivalent: "")
         let foldingMenu = NSMenu(title: "Code Folding")
@@ -255,9 +332,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         lastTabItem.tag = 9
         selectTabMenuItem.submenu = selectTabMenu
         windowMenu.addItem(selectTabMenuItem)
+        windowMenu.addItem(.separator())
+        windowMenu.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
         windowMenuItem.submenu = windowMenu
         mainMenu.addItem(windowMenuItem)
         NSApp.windowsMenu = windowMenu
+
+        // Help Menu
+        let helpMenuItem = NSMenuItem()
+        let helpMenu = NSMenu(title: "Help")
+        helpMenuItem.submenu = helpMenu
+        mainMenu.addItem(helpMenuItem)
+        NSApp.helpMenu = helpMenu
 
         return mainMenu
     }

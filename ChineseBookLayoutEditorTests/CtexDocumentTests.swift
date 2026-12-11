@@ -1594,4 +1594,176 @@ final class CtexDocumentTests: XCTestCase {
         XCTAssertEqual(AppSettings.hexString(from: color), "#0A84FF80")
         XCTAssertEqual(color.hexStringWithOptionalAlpha, "#0a84ff80")
     }
+
+    func testFileMenuValidationForRevealAndRevert() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("file-menu-validation-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let fileA = tempDir.appendingPathComponent("a.ctex")
+        let fileB = tempDir.appendingPathComponent("b.ctex")
+        try "A".write(to: fileA, atomically: true, encoding: .utf8)
+        try "B".write(to: fileB, atomically: true, encoding: .utf8)
+
+        let document = CtexDocument()
+        let windowController = DocumentWindowController(document: document)
+
+        let revealItem = NSMenuItem(
+            title: "Reveal in Finder",
+            action: #selector(DocumentWindowController.revealActiveFileInFinder(_:)),
+            keyEquivalent: ""
+        )
+        let revertItem = NSMenuItem(
+            title: "Revert to Saved",
+            action: #selector(NSDocument.revertToSaved(_:)),
+            keyEquivalent: ""
+        )
+
+        // Untitled document: Reveal in Finder disabled
+        XCTAssertFalse(windowController.validateMenuItem(revealItem))
+
+        // Open two files; make fileA dirty, keep fileB clean & active
+        document.state.fileURL = fileB
+        document.state.ensureOpenBuffer(url: fileA, content: "A edited", savedContent: "A")
+        let bufferB = document.state.ensureOpenBuffer(url: fileB, content: "B", savedContent: "B")
+        document.state.activeBufferID = bufferB.id
+
+        XCTAssertTrue(windowController.validateMenuItem(revealItem))
+        XCTAssertTrue(windowController.hasMultipleOpenTabs)
+        XCTAssertFalse(document.validateUserInterfaceItem(revertItem), "Clean active buffer should not enable Revert to Saved even when another tab is dirty")
+
+        // Dirty active buffer enables Revert to Saved
+        document.state.openBuffers[1].content = "B edited"
+        XCTAssertTrue(document.validateUserInterfaceItem(revertItem))
+    }
+
+    func testFileMenuDeduplicatesOpenRecentAndCloseWindow() throws {
+        let appDelegate = AppDelegate()
+        let mainMenu = appDelegate.buildMainMenu()
+        let fileMenu = try XCTUnwrap(mainMenu.items.compactMap(\.submenu).first(where: { $0.title == "File" }))
+
+        // Simulate AppKit's NSDocumentController auto-injecting its basic Open Recent submenu
+        let injectedOpenRecent = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
+        let injectedSubmenu = NSMenu(title: "Open Recent")
+        injectedSubmenu.addItem(withTitle: "Clear Menu", action: #selector(NSDocumentController.clearRecentDocuments(_:)), keyEquivalent: "")
+        injectedOpenRecent.submenu = injectedSubmenu
+        fileMenu.insertItem(injectedOpenRecent, at: 3)
+
+        appDelegate.menuNeedsUpdate(fileMenu)
+
+        let openRecentItems = fileMenu.items.filter { $0.title == "Open Recent" }
+        XCTAssertEqual(openRecentItems.count, 1)
+        XCTAssertTrue(openRecentItems.first !== injectedOpenRecent)
+
+        // Single-tab document: only one visible "Close Window"
+        let document = CtexDocument()
+        let windowController = DocumentWindowController(document: document)
+        appDelegate.updateCloseMenuItems(for: windowController.window)
+
+        let visibleCloseItemsSingle = fileMenu.items.filter { !$0.isHidden && ($0.title == "Close Window" || $0.title == "Close Tab") }
+        XCTAssertEqual(visibleCloseItemsSingle.map(\.title), ["Close Window"])
+
+        // Multi-tab document: "Close Tab" and "Close Window" both visible
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("close-menu-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        document.state.ensureOpenBuffer(url: tempDir.appendingPathComponent("a.ctex"), content: "A", savedContent: "A")
+        document.state.ensureOpenBuffer(url: tempDir.appendingPathComponent("b.ctex"), content: "B", savedContent: "B")
+        appDelegate.updateCloseMenuItems(for: windowController.window)
+
+        let visibleCloseItemsMulti = fileMenu.items.filter { !$0.isHidden && ($0.title == "Close Window" || $0.title == "Close Tab") }
+        XCTAssertEqual(visibleCloseItemsMulti.map(\.title), ["Close Tab", "Close Window"])
+    }
+
+    func testMainMenuHasNoDuplicateShortcutsAndIncludesNewItems() throws {
+        let appDelegate = AppDelegate()
+        let mainMenu = appDelegate.buildMainMenu()
+
+        func collectItems(from menu: NSMenu) -> [NSMenuItem] {
+            var all: [NSMenuItem] = []
+            for item in menu.items {
+                all.append(item)
+                if let submenu = item.submenu {
+                    all.append(contentsOf: collectItems(from: submenu))
+                }
+            }
+            return all
+        }
+
+        let allItems = collectItems(from: mainMenu)
+        var seenShortcuts: [String: String] = [:]
+        for item in allItems where !item.keyEquivalent.isEmpty {
+            let key = "\(item.keyEquivalentModifierMask.rawValue):\(item.keyEquivalent)"
+            if let existing = seenShortcuts[key] {
+                XCTFail("Duplicate shortcut \(key) shared by '\(existing)' and '\(item.title)'")
+            }
+            seenShortcuts[key] = item.title
+        }
+
+        let topTitles = mainMenu.items.compactMap { $0.submenu?.title }
+        XCTAssertTrue(topTitles.contains("Help"))
+        XCTAssertEqual(NSApp.helpMenu?.title, "Help")
+
+        let allTitles = Set(allItems.map(\.title))
+        XCTAssertTrue(allTitles.contains("New File in Project"))
+        XCTAssertTrue(allTitles.contains("Close Other Tabs"))
+        XCTAssertTrue(allTitles.contains("Toggle Comment"))
+        XCTAssertTrue(allTitles.contains("Customize Toolbar…"))
+        XCTAssertTrue(allTitles.contains("Preview Zoom In"))
+        XCTAssertTrue(allTitles.contains("Preview Zoom Out"))
+        XCTAssertTrue(allTitles.contains("Preview Actual Size"))
+        XCTAssertTrue(allTitles.contains("Preview Fit Width"))
+        XCTAssertTrue(allTitles.contains("Show Debug Overlays"))
+        XCTAssertTrue(allTitles.contains("Bring All to Front"))
+    }
+
+    func testPreviewZoomAndDebugOverlaysMenuActionsAndValidation() throws {
+        let document = CtexDocument()
+        let windowController = DocumentWindowController(document: document)
+
+        let zoomInItem = NSMenuItem(title: "Preview Zoom In", action: #selector(DocumentWindowController.zoomInPreview(_:)), keyEquivalent: "=")
+        let zoomOutItem = NSMenuItem(title: "Preview Zoom Out", action: #selector(DocumentWindowController.zoomOutPreview(_:)), keyEquivalent: "-")
+        let actualSizeItem = NSMenuItem(title: "Preview Actual Size", action: #selector(DocumentWindowController.resetPreviewZoom(_:)), keyEquivalent: "0")
+        let fitWidthItem = NSMenuItem(title: "Preview Fit Width", action: #selector(DocumentWindowController.fitPreviewToWidth(_:)), keyEquivalent: "9")
+        let debugItem = NSMenuItem(title: "Show Debug Overlays", action: #selector(DocumentWindowController.togglePreviewDebugOverlays(_:)), keyEquivalent: "d")
+        let newFileItem = NSMenuItem(title: "New File in Project", action: #selector(DocumentWindowController.newFileInProject(_:)), keyEquivalent: "n")
+
+        // No preview pages & no project root yet
+        XCTAssertFalse(windowController.validateMenuItem(zoomInItem))
+        XCTAssertFalse(windowController.validateMenuItem(zoomOutItem))
+        XCTAssertFalse(windowController.validateMenuItem(actualSizeItem))
+        XCTAssertFalse(windowController.validateMenuItem(fitWidthItem))
+        XCTAssertFalse(windowController.validateMenuItem(newFileItem))
+        XCTAssertTrue(windowController.validateMenuItem(debugItem))
+        XCTAssertEqual(debugItem.title, "Show Debug Overlays")
+
+        // Populate a preview page and viewport width
+        document.state.previewPages = [PreviewPageSVG(index: 0, width: 500, height: 700, svg: "<svg/>", debugOverlaySvg: "")]
+        document.state.previewViewportWidth = 548
+        document.state.previewZoom = 1.0
+
+        XCTAssertTrue(windowController.validateMenuItem(zoomInItem))
+        XCTAssertTrue(windowController.validateMenuItem(zoomOutItem))
+        XCTAssertTrue(windowController.validateMenuItem(actualSizeItem))
+        XCTAssertTrue(windowController.validateMenuItem(fitWidthItem))
+
+        windowController.zoomInPreview(nil)
+        XCTAssertEqual(document.state.previewZoom, 1.1, accuracy: 0.001)
+
+        windowController.zoomOutPreview(nil)
+        XCTAssertEqual(document.state.previewZoom, 1.0, accuracy: 0.001)
+
+        document.state.previewZoom = 1.5
+        windowController.resetPreviewZoom(nil)
+        XCTAssertEqual(document.state.previewZoom, 1.0, accuracy: 0.001)
+
+        document.state.previewViewportWidth = 298 // available = 250, baseWidth = 500 -> 0.50
+        windowController.fitPreviewToWidth(nil)
+        XCTAssertEqual(document.state.previewZoom, 0.5, accuracy: 0.001)
+
+        windowController.togglePreviewDebugOverlays(nil)
+        XCTAssertTrue(document.state.previewDebugOptions.enabled)
+        XCTAssertTrue(windowController.validateMenuItem(debugItem))
+        XCTAssertEqual(debugItem.title, "Hide Debug Overlays")
+    }
 }
