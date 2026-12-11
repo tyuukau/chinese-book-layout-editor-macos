@@ -174,6 +174,7 @@ struct WelcomeView: View {
                 )
         }
         .frame(width: 740, height: 460)
+        .ignoresSafeArea()
         .focusable(false)
         .onKeyPress(.return) {
             openSelectedItem()

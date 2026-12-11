@@ -39,6 +39,7 @@ final class WelcomeWindowController: NSWindowController {
         )
 
         let hostingController = NSHostingController(rootView: rootView)
+        hostingController.safeAreaRegions = []
 
         let window = WelcomeWindow(
             contentRect: NSRect(origin: .zero, size: Self.windowSize),
@@ -49,6 +50,7 @@ final class WelcomeWindowController: NSWindowController {
         window.title = "Welcome to Woodblock"
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
+        window.titlebarSeparatorStyle = .none
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         window.standardWindowButton(.miniaturizeButton)?.isHidden = true
