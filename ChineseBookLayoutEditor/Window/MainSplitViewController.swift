@@ -15,6 +15,7 @@ final class MainSplitViewController: NSSplitViewController {
     private var didApplyInitialProportions = false
     private var goToPreviewTask: Task<Void, Never>?
     private var goToSourceTask: Task<Void, Never>?
+    private var previewCollapseObservation: NSKeyValueObservation?
     var onSplitViewDidResize: (() -> Void)?
 
     private(set) lazy var sidebarItem: NSSplitViewItem = {
@@ -93,6 +94,13 @@ final class MainSplitViewController: NSSplitViewController {
 
             previewItem.titlebarSeparatorStyle = .none
             previewItem.addTopAlignedAccessoryViewController(previewViewController.makeTopAccessoryViewController())
+
+            previewCollapseObservation = previewItem.observe(\.isCollapsed, options: [.old, .new]) { [weak self] _, change in
+                guard change.oldValue == true, change.newValue == false else { return }
+                DispatchQueue.main.async { [weak self] in
+                    self?.handlePreviewDidUncollapse()
+                }
+            }
         }
 
         textEditorViewController.onGoToPreview = { [weak self] range in
@@ -141,7 +149,36 @@ final class MainSplitViewController: NSSplitViewController {
     }
 
     func togglePreview(_ sender: Any?) {
-        previewItem.animator().isCollapsed.toggle()
+        NSAnimationContext.runAnimationGroup { _ in
+            previewItem.animator().isCollapsed.toggle()
+        } completionHandler: { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.handlePreviewDidUncollapse()
+            }
+        }
+    }
+
+    private func handlePreviewDidUncollapse() {
+        guard !previewItem.isCollapsed else { return }
+        previewViewController.rebindScrollPocketAfterUncollapse()
+        reattachTopAlignedAccessories(for: previewItem)
+        if let themeFrame = view.window?.contentView?.superview {
+            themeFrame.needsLayout = true
+            themeFrame.layoutSubtreeIfNeeded()
+            themeFrame.needsDisplay = true
+        }
+    }
+
+    func reattachTopAlignedAccessories(for item: NSSplitViewItem) {
+        guard #available(macOS 26.0, *) else { return }
+        let accessories = item.topAlignedAccessoryViewControllers
+        guard !accessories.isEmpty else { return }
+        for index in accessories.indices.reversed() {
+            item.removeTopAlignedAccessoryViewController(at: index)
+        }
+        for accessory in accessories {
+            item.addTopAlignedAccessoryViewController(accessory)
+        }
     }
 
     // MARK: - Bidirectional Sync (Go to Preview / Go to Source)

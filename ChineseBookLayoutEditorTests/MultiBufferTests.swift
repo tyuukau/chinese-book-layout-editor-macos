@@ -391,4 +391,51 @@ final class MultiBufferTests: XCTestCase {
         XCTAssertEqual(window.toolbarStyle, .unified)
         XCTAssertEqual(scrollView.contentInsets.top, editorVC.view.safeAreaInsets.top, accuracy: 0.5)
     }
+
+    func testPreviewToggleKeepsUnifiedScrollPocket() async throws {
+        let f1 = try writeFile("main.ctex", content: "\\section{序}\n射之道，必先正其身，然後發矢。")
+        let doc = CtexDocument()
+        let wc = DocumentWindowController(document: doc)
+        let window = try XCTUnwrap(wc.window)
+        window.setFrame(NSRect(x: 100, y: 100, width: 1200, height: 760), display: true)
+        wc.showWindow(nil)
+        window.makeKeyAndOrderFront(nil)
+        doc.state.setProjectRoot(tempDir)
+        try doc.switchToProjectFile(at: f1)
+
+        let splitVC = try XCTUnwrap(window.contentViewController as? MainSplitViewController)
+        for _ in 0..<20 {
+            if !doc.state.previewPages.isEmpty { break }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        try? await Task.sleep(nanoseconds: 250_000_000)
+
+        splitVC.togglePreview(nil)
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertTrue(splitVC.previewItem.isCollapsed)
+
+        splitVC.togglePreview(nil)
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertFalse(splitVC.previewItem.isCollapsed)
+
+        let previewInset = splitVC.previewViewController.view.safeAreaInsets.top
+        XCTAssertEqual(doc.state.previewTopSafeAreaInset, previewInset, accuracy: 0.5)
+
+        if let themeFrame = window.contentView?.superview {
+            func findTitlebarBackgrounds(in view: NSView) -> [NSView] {
+                var results: [NSView] = []
+                if NSStringFromClass(type(of: view)) == "NSTitlebarBackgroundView" {
+                    results.append(view)
+                }
+                for sub in view.subviews {
+                    results.append(contentsOf: findTitlebarBackgrounds(in: sub))
+                }
+                return results
+            }
+            for bg in findTitlebarBackgrounds(in: themeFrame) {
+                let hasFallbackPocket = bg.subviews.contains { NSStringFromClass(type(of: $0)) == "NSScrollPocket" }
+                XCTAssertFalse(hasFallbackPocket, "Titlebar background should not carry a detached fallback NSScrollPocket after uncollapsing Preview")
+            }
+        }
+    }
 }

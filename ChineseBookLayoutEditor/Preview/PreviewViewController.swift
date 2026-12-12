@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import WebKit
 
 @MainActor
 final class PreviewViewController: NSViewController {
@@ -10,6 +11,7 @@ final class PreviewViewController: NSViewController {
     private var lastObservedFileURL: URL?
     private var lastObservedPreviewAssetURL: URL?
     private var lastObservedDebugOptions: PreviewDebugOptions
+    private weak var canvasView: NSView?
     var onGoToSource: (([PreviewSyncTarget]) -> Void)?
 
     init(
@@ -48,6 +50,7 @@ final class PreviewViewController: NSViewController {
         canvasController.view.autoresizingMask = [.width, .height]
         canvasController.view.frame = container.bounds
         container.addSubview(canvasController.view)
+        self.canvasView = canvasController.view
 
         // 2. Floating frosted toolbar overlay (macOS 15 fallback; macOS 26+ uses NSSplitViewItemAccessoryViewController)
         if #unavailable(macOS 26.0) {
@@ -134,6 +137,32 @@ final class PreviewViewController: NSViewController {
         if abs(document.state.previewTopSafeAreaInset - topInset) > 0.5 {
             document.state.previewTopSafeAreaInset = topInset
         }
+    }
+
+    func rebindScrollPocketAfterUncollapse() {
+        guard #available(macOS 26.0, *), let canvasView else { return }
+        if canvasView.superview === view {
+            canvasView.removeFromSuperview()
+            canvasView.frame = view.bounds
+            view.addSubview(canvasView, positioned: .below, relativeTo: nil)
+        }
+        if let webView = findWebView(in: canvasView) {
+            let topInset = view.safeAreaInsets.top
+            webView.obscuredContentInsets = NSEdgeInsetsZero
+            webView.obscuredContentInsets = NSEdgeInsets(top: topInset, left: 0, bottom: 0, right: 0)
+        }
+    }
+
+    private func findWebView(in root: NSView) -> WKWebView? {
+        if let webView = root as? WKWebView {
+            return webView
+        }
+        for subview in root.subviews {
+            if let match = findWebView(in: subview) {
+                return match
+            }
+        }
+        return nil
     }
 
     private func observeDocumentChanges() {

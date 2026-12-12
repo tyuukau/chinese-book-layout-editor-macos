@@ -279,19 +279,10 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
     }
 
     private func reattachTopAlignedAccessoriesIfNeeded() {
-        guard #available(macOS 26.0, *) else { return }
         // Re-attach top-aligned accessories after AppKit finishes installing the new
         // NSToolbarView so NSScrollPocket re-binds to the new titlebar immediately.
-        for item in [splitViewController.textItem, splitViewController.previewItem] {
-            let accessories = item.topAlignedAccessoryViewControllers
-            guard !accessories.isEmpty else { continue }
-            for index in accessories.indices.reversed() {
-                item.removeTopAlignedAccessoryViewController(at: index)
-            }
-            for accessory in accessories {
-                item.addTopAlignedAccessoryViewController(accessory)
-            }
-        }
+        splitViewController.reattachTopAlignedAccessories(for: splitViewController.textItem)
+        splitViewController.reattachTopAlignedAccessories(for: splitViewController.previewItem)
     }
 
     private func refreshTitlebarAndScrollPocket() {
