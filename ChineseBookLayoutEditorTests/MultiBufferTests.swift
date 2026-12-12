@@ -315,9 +315,9 @@ final class MultiBufferTests: XCTestCase {
         XCTAssertTrue(immovable.contains(.sidebarTrackingSeparator))
         XCTAssertTrue(immovable.contains(NSToolbarItem.Identifier("editorTabs")))
         XCTAssertTrue(immovable.contains(NSToolbarItem.Identifier("tabActions")))
-        XCTAssertTrue(immovable.contains(NSToolbarItem.Identifier("previewTrackingSeparator")))
+        XCTAssertTrue(immovable.contains(.inspectorTrackingSeparator))
         if let sidebarIdx = compactToolbar.items.firstIndex(where: { $0.itemIdentifier == .sidebarTrackingSeparator }),
-           let previewIdx = compactToolbar.items.firstIndex(where: { $0.itemIdentifier.rawValue == "previewTrackingSeparator" }) {
+           let previewIdx = compactToolbar.items.firstIndex(where: { $0.itemIdentifier == .inspectorTrackingSeparator }) {
             XCTAssertFalse(
                 wc.toolbar(compactToolbar, itemIdentifier: NSToolbarItem.Identifier("saveDocument"), canBeInsertedAt: sidebarIdx + 1)
             )
@@ -393,6 +393,9 @@ final class MultiBufferTests: XCTestCase {
     }
 
     func testPreviewToggleKeepsUnifiedScrollPocket() async throws {
+        let previousStyle = AppSettings.shared.windowToolbarStyle
+        defer { AppSettings.shared.windowToolbarStyle = previousStyle }
+
         let f1 = try writeFile("main.ctex", content: "\\section{序}\n射之道，必先正其身，然後發矢。")
         let doc = CtexDocument()
         let wc = DocumentWindowController(document: doc)
@@ -404,6 +407,7 @@ final class MultiBufferTests: XCTestCase {
         try doc.switchToProjectFile(at: f1)
 
         let splitVC = try XCTUnwrap(window.contentViewController as? MainSplitViewController)
+        XCTAssertEqual(splitVC.previewItem.behavior, .inspector)
         XCTAssertTrue(
             splitVC.previewViewController.view.subviews.contains { $0 === splitVC.previewViewController.webView },
             "PreviewViewController should host ZoomablePreviewWebView directly as a subview without an NSHostingView wrapper"
@@ -414,18 +418,8 @@ final class MultiBufferTests: XCTestCase {
         }
         try? await Task.sleep(nanoseconds: 250_000_000)
 
-        splitVC.togglePreview(nil)
-        try? await Task.sleep(nanoseconds: 400_000_000)
-        XCTAssertTrue(splitVC.previewItem.isCollapsed)
-
-        splitVC.togglePreview(nil)
-        try? await Task.sleep(nanoseconds: 400_000_000)
-        XCTAssertFalse(splitVC.previewItem.isCollapsed)
-
-        let previewInset = splitVC.previewViewController.view.safeAreaInsets.top
-        XCTAssertEqual(doc.state.previewTopSafeAreaInset, previewInset, accuracy: 0.5)
-
-        if let themeFrame = window.contentView?.superview {
+        func assertNoFallbackScrollPockets(_ context: String) {
+            guard let themeFrame = window.contentView?.superview else { return }
             func findTitlebarBackgrounds(in view: NSView) -> [NSView] {
                 var results: [NSView] = []
                 if NSStringFromClass(type(of: view)) == "NSTitlebarBackgroundView" {
@@ -438,8 +432,40 @@ final class MultiBufferTests: XCTestCase {
             }
             for bg in findTitlebarBackgrounds(in: themeFrame) {
                 let hasFallbackPocket = bg.subviews.contains { NSStringFromClass(type(of: $0)) == "NSScrollPocket" }
-                XCTAssertFalse(hasFallbackPocket, "Titlebar background should not carry a detached fallback NSScrollPocket after uncollapsing Preview")
+                XCTAssertFalse(
+                    hasFallbackPocket,
+                    "Titlebar background should not carry a detached fallback NSScrollPocket (\(context))"
+                )
             }
+        }
+
+        for style in [WindowToolbarStyle.unified, .unifiedCompact] {
+            AppSettings.shared.windowToolbarStyle = style
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            assertNoFallbackScrollPockets("\(style.rawValue) - all visible")
+
+            splitVC.togglePreview(nil)
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            XCTAssertTrue(splitVC.previewItem.isCollapsed)
+            assertNoFallbackScrollPockets("\(style.rawValue) - preview collapsed")
+
+            splitVC.togglePreview(nil)
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            XCTAssertFalse(splitVC.previewItem.isCollapsed)
+            assertNoFallbackScrollPockets("\(style.rawValue) - preview restored")
+
+            let previewInset = splitVC.previewViewController.view.safeAreaInsets.top
+            XCTAssertEqual(doc.state.previewTopSafeAreaInset, previewInset, accuracy: 0.5)
+
+            splitVC.toggleSidebar(nil)
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            XCTAssertTrue(splitVC.sidebarItem.isCollapsed)
+            assertNoFallbackScrollPockets("\(style.rawValue) - sidebar collapsed")
+
+            splitVC.toggleSidebar(nil)
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            XCTAssertFalse(splitVC.sidebarItem.isCollapsed)
+            assertNoFallbackScrollPockets("\(style.rawValue) - sidebar restored")
         }
     }
 

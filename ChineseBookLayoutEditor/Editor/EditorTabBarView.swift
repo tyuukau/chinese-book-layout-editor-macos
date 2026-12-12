@@ -209,6 +209,7 @@ final class EditorTabBarView: NSView {
         scrollView.allowsMouseDownToMoveWindow = (style == .compactToolbar)
 
         documentView.translatesAutoresizingMaskIntoConstraints = true
+        documentView.frame = NSRect(x: 0, y: 0, width: 0, height: barHeight)
         documentView.allowsMouseDownToMoveWindow = (style == .compactToolbar)
 
         tabStack.orientation = .horizontal
@@ -383,6 +384,9 @@ final class EditorTabBarView: NSView {
             }
         }
 
+        if abs(documentView.frame.height - barHeight) > 0.5 {
+            documentView.frame.size.height = barHeight
+        }
         tabStack.layoutSubtreeIfNeeded()
         updateDocumentWidth()
 
@@ -519,7 +523,7 @@ final class EditorTabBarView: NSView {
         let contentWidth = tabStack.fittingSize.width
         let minWidth = scrollView.bounds.width
         let width = style == .compactToolbar ? contentWidth : max(minWidth, contentWidth)
-        let height = scrollView.contentView.bounds.height > 0 ? scrollView.contentView.bounds.height : barHeight
+        let height = max(barHeight, scrollView.contentView.bounds.height)
         let targetFrame = NSRect(x: 0, y: 0, width: width, height: height)
         if abs(documentView.frame.width - targetFrame.width) > 0.5 || abs(documentView.frame.height - targetFrame.height) > 0.5 {
             documentView.frame = targetFrame

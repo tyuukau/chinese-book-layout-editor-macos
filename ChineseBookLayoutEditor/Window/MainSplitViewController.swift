@@ -23,6 +23,7 @@ final class MainSplitViewController: NSSplitViewController {
         item.minimumThickness = 268
         item.maximumThickness = 400
         item.canCollapse = true
+        item.holdingPriority = NSLayoutConstraint.Priority(260)
         item.collapseBehavior = .preferResizingSiblingsWithFixedSplitView
         return item
     }()
@@ -35,12 +36,15 @@ final class MainSplitViewController: NSSplitViewController {
     }()
 
     private(set) lazy var previewItem: NSSplitViewItem = {
-        let item = NSSplitViewItem(viewController: previewViewController)
+        let item = NSSplitViewItem(inspectorWithViewController: previewViewController)
         item.minimumThickness = 460
         item.maximumThickness = NSSplitViewItem.unspecifiedDimension
         item.canCollapse = true
         item.holdingPriority = NSLayoutConstraint.Priority(250)
         item.collapseBehavior = .preferResizingSiblingsWithFixedSplitView
+        if #available(macOS 26.0, *) {
+            item.allowsFullHeightLayout = true
+        }
         return item
     }()
 

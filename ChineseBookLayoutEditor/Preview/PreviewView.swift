@@ -107,7 +107,7 @@ struct PreviewToolbarView: View {
                 .help("Next Page")
 
                 TextField("", text: $pageInputText)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.squareBorder)
                     .controlSize(.mini)
                     .font(.system(size: 11))
                     .monospacedDigit()
