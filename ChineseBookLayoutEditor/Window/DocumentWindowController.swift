@@ -21,7 +21,6 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         static let saveDocument = NSToolbarItem.Identifier("saveDocument")
         static let findInDocument = NSToolbarItem.Identifier("findInDocument")
         static let undoRedo = NSToolbarItem.Identifier("undoRedo")
-        static let previewTrackingSeparator = NSToolbarItem.Identifier("previewTrackingSeparator")
         static let renderPreview = NSToolbarItem.Identifier("renderPreview")
         static let exportPDF = NSToolbarItem.Identifier("exportPDF")
         static let togglePreview = NSToolbarItem.Identifier("togglePreview")
@@ -131,8 +130,8 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
 
     private func makeToolbar() -> NSToolbar {
         let identifier = AppSettings.shared.windowToolbarStyle == .unifiedCompact
-            ? "DocumentWindowToolbarCompactV5"
-            : "DocumentWindowToolbarV3"
+            ? "DocumentWindowToolbarCompactV6"
+            : "DocumentWindowToolbarV4"
         let toolbar = NSToolbar(identifier: identifier)
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
@@ -225,7 +224,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
 
     private func trailingPreviewToolbarChromeWidth() -> CGFloat {
         guard let items = window?.toolbar?.items,
-              let previewIdx = items.firstIndex(where: { $0.itemIdentifier == ToolbarItemID.previewTrackingSeparator }),
+              let previewIdx = items.firstIndex(where: { $0.itemIdentifier == .inspectorTrackingSeparator }),
               previewIdx + 1 < items.count else {
             return 0
         }
@@ -665,7 +664,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
                 .sidebarTrackingSeparator,
                 ToolbarItemID.editorTabs,
                 ToolbarItemID.tabActions,
-                ToolbarItemID.previewTrackingSeparator,
+                .inspectorTrackingSeparator,
                 ToolbarItemID.renderPreview,
                 ToolbarItemID.exportPDF,
                 .flexibleSpace,
@@ -680,7 +679,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
             ToolbarItemID.saveDocument,
             ToolbarItemID.findInDocument,
             ToolbarItemID.undoRedo,
-            ToolbarItemID.previewTrackingSeparator,
+            .inspectorTrackingSeparator,
             ToolbarItemID.renderPreview,
             ToolbarItemID.exportPDF,
             .flexibleSpace,
@@ -695,7 +694,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
             ToolbarItemID.saveDocument,
             ToolbarItemID.findInDocument,
             ToolbarItemID.undoRedo,
-            ToolbarItemID.previewTrackingSeparator,
+            .inspectorTrackingSeparator,
             ToolbarItemID.renderPreview,
             ToolbarItemID.exportPDF,
             ToolbarItemID.togglePreview,
@@ -711,7 +710,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
 
     func toolbarImmovableItemIdentifiers(_ toolbar: NSToolbar) -> Set<NSToolbarItem.Identifier> {
         AppSettings.shared.windowToolbarStyle == .unifiedCompact
-            ? [.sidebarTrackingSeparator, ToolbarItemID.editorTabs, ToolbarItemID.tabActions, ToolbarItemID.previewTrackingSeparator]
+            ? [.sidebarTrackingSeparator, ToolbarItemID.editorTabs, ToolbarItemID.tabActions, .inspectorTrackingSeparator]
             : []
     }
 
@@ -728,7 +727,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         }
         let items = toolbar.items
         guard let sidebarIdx = items.firstIndex(where: { $0.itemIdentifier == .sidebarTrackingSeparator }),
-              let previewIdx = items.firstIndex(where: { $0.itemIdentifier == ToolbarItemID.previewTrackingSeparator }) else {
+              let previewIdx = items.firstIndex(where: { $0.itemIdentifier == .inspectorTrackingSeparator }) else {
             return true
         }
         return !(index > sidebarIdx && index <= previewIdx)
@@ -799,13 +798,6 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
 
         case ToolbarItemID.undoRedo:
             return makeUndoRedoToolbarItem(identifier: itemIdentifier)
-
-        case ToolbarItemID.previewTrackingSeparator:
-            return NSTrackingSeparatorToolbarItem(
-                identifier: itemIdentifier,
-                splitView: splitViewController.splitView,
-                dividerIndex: 1
-            )
 
         case ToolbarItemID.renderPreview:
             return makeToolbarItem(
