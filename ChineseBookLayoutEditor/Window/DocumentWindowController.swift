@@ -241,9 +241,12 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
     }
 
     private func applyToolbarStyle() {
-        let targetStyle = AppSettings.shared.windowToolbarStyle.nsToolbarStyle
+        let style = AppSettings.shared.windowToolbarStyle
+        let targetStyle = style.nsToolbarStyle
         if let window, window.toolbarStyle != targetStyle {
             let wasVisible = window.toolbar?.isVisible ?? true
+            let hideTitleForCompactTabs = style == .unifiedCompact && !ctexDocument.state.openBuffers.isEmpty
+            window.titleVisibility = hideTitleForCompactTabs ? .hidden : .visible
             window.toolbarStyle = targetStyle
             let toolbar = makeToolbar()
             toolbar.isVisible = wasVisible
@@ -252,6 +255,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
             splitViewController.previewViewController.view.needsLayout = true
             splitViewController.textEditorViewController.editorTextViewController.view.needsLayout = true
             window.contentView?.layoutSubtreeIfNeeded()
+            window.layoutIfNeeded()
         }
         updateWindowTitle()
     }
