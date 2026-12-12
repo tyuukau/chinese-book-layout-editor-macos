@@ -216,6 +216,7 @@ private final class OutlineRowCellView: NSTableCellView {
 
         addSubview(titleLabel)
         addSubview(lineLabel)
+        self.textField = titleLabel
 
         NSLayoutConstraint.activate([
             titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),

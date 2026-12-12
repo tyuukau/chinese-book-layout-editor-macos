@@ -28,9 +28,22 @@ final class ZoomablePreviewWebView: WKWebView {
         onContextMenuGoToSource?()
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyResolvedUnderPageBackgroundColor()
+    }
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        underPageBackgroundColor = .textBackgroundColor
+        applyResolvedUnderPageBackgroundColor()
+    }
+
+    func applyResolvedUnderPageBackgroundColor() {
+        var resolved: NSColor = .textBackgroundColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            resolved = NSColor.textBackgroundColor.usingColorSpace(.sRGB) ?? .textBackgroundColor
+        }
+        underPageBackgroundColor = resolved
     }
 
     override func scrollWheel(with event: NSEvent) {
@@ -91,7 +104,7 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
             config.userContentController = contentController
 
             let webView = ZoomablePreviewWebView(frame: .zero, configuration: config)
-            webView.underPageBackgroundColor = .textBackgroundColor
+            webView.applyResolvedUnderPageBackgroundColor()
             webView.allowsMagnification = false
             webView.navigationDelegate = self
             webView.onZoomDelta = { [weak self] factor in

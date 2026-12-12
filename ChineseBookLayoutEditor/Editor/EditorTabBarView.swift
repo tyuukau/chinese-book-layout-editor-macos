@@ -23,6 +23,9 @@ final class EditorTabBarView: NSView {
     static let compactHeight: CGFloat = 26
 
     fileprivate static let dragPasteboardType = NSPasteboard.PasteboardType("com.tyuukau.cble.editorTabID")
+    fileprivate static var dividerColor: NSColor {
+        NSColor.separatorColor.withAlphaComponent(0.35)
+    }
 
     let state: CtexDocumentState
     let actions: EditorTabBarActions
@@ -93,7 +96,9 @@ final class EditorTabBarView: NSView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        trailingSeparator?.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.6).cgColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            trailingSeparator?.layer?.backgroundColor = Self.dividerColor.cgColor
+        }
         bottomDividerOverlay?.needsDisplay = true
     }
 
@@ -107,6 +112,7 @@ final class EditorTabBarView: NSView {
         scrollView.borderType = .noBorder
         scrollView.hasHorizontalScroller = false
         scrollView.hasVerticalScroller = false
+        scrollView.verticalScrollElasticity = .none
         scrollView.automaticallyAdjustsContentInsets = false
         scrollView.contentView.postsBoundsChangedNotifications = true
         scrollView.allowsMouseDownToMoveWindow = (style == .compactToolbar)
@@ -134,7 +140,7 @@ final class EditorTabBarView: NSView {
 
             let sep = NSView()
             sep.wantsLayer = true
-            sep.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.6).cgColor
+            sep.layer?.backgroundColor = Self.dividerColor.cgColor
             sep.translatesAutoresizingMaskIntoConstraints = false
             trailingContainer.addSubview(sep)
             self.trailingSeparator = sep
@@ -159,8 +165,7 @@ final class EditorTabBarView: NSView {
 
                 button.leadingAnchor.constraint(equalTo: sep.trailingAnchor, constant: 4),
                 button.trailingAnchor.constraint(equalTo: trailingContainer.trailingAnchor, constant: -4),
-                button.centerYAnchor.constraint(equalTo: trailingContainer.centerYAnchor),
-                trailingContainer.heightAnchor.constraint(equalToConstant: barHeight)
+                button.centerYAnchor.constraint(equalTo: trailingContainer.centerYAnchor)
             ])
 
             addSubview(trailingContainer)
@@ -287,9 +292,13 @@ final class EditorTabBarView: NSView {
         let contentWidth = tabStack.fittingSize.width
         let minWidth = scrollView.bounds.width
         let width = style == .compactToolbar ? contentWidth : max(minWidth, contentWidth)
-        let targetFrame = NSRect(x: 0, y: 0, width: width, height: barHeight)
+        let height = scrollView.contentView.bounds.height > 0 ? scrollView.contentView.bounds.height : barHeight
+        let targetFrame = NSRect(x: 0, y: 0, width: width, height: height)
         if abs(documentView.frame.width - targetFrame.width) > 0.5 || abs(documentView.frame.height - targetFrame.height) > 0.5 {
             documentView.frame = targetFrame
+        }
+        if abs(scrollView.contentView.bounds.origin.y) > 0.5 {
+            scrollView.contentView.setBoundsOrigin(NSPoint(x: scrollView.contentView.bounds.origin.x, y: 0))
         }
     }
 
@@ -384,6 +393,14 @@ private final class TabStripScrollView: NSScrollView {
     override var mouseDownCanMoveWindow: Bool {
         allowsMouseDownToMoveWindow
     }
+
+    override func scrollWheel(with event: NSEvent) {
+        // Horizontal-only tab strip: ignore vertical scroll gestures so the bar never shifts vertically.
+        if abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX) {
+            return
+        }
+        super.scrollWheel(with: event)
+    }
 }
 
 @MainActor
@@ -410,7 +427,7 @@ private final class TabBarBottomDividerView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.separatorColor.setFill()
+        EditorTabBarView.dividerColor.setFill()
         let full = bounds
         guard let cutout = cutoutRange else {
             full.fill()
@@ -522,7 +539,9 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        applyColors()
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            applyColors()
+        }
     }
 
     // MARK: - Setup & Styling
@@ -668,7 +687,7 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
     private func applyColors() {
         dirtyDot.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
 
-        let sepColor = NSColor.separatorColor.withAlphaComponent(0.6).cgColor
+        let sepColor = EditorTabBarView.dividerColor.cgColor
         topSeparator?.layer?.backgroundColor = sepColor
         leadingSeparator?.layer?.backgroundColor = sepColor
         trailingSeparator?.layer?.backgroundColor = sepColor
@@ -866,7 +885,9 @@ private final class TabCloseButton: NSButton {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        updateAppearance()
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            updateAppearance()
+        }
     }
 
     private func updateAppearance() {
