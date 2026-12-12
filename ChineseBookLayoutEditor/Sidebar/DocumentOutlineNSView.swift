@@ -4,6 +4,7 @@ import AppKit
 final class DocumentOutlineViewController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate {
     var onJumpToLine: (Int) -> Void
     private var outlineView: NSOutlineView?
+    private let sectionHeaderItem = OutlineSectionHeaderItem()
     private var items: [OutlineItem] = []
     private var rootNodes: [OutlineItemNode] = []
 
@@ -20,7 +21,7 @@ final class DocumentOutlineViewController: NSViewController, NSOutlineViewDataSo
     override func loadView() {
         let outlineView = NSOutlineView()
         outlineView.headerView = nil
-        outlineView.style = .inset
+        outlineView.style = .sourceList
         outlineView.rowHeight = 20
         outlineView.intercellSpacing = NSSize(width: 0, height: 1)
         outlineView.backgroundColor = .clear
@@ -47,7 +48,7 @@ final class DocumentOutlineViewController: NSViewController, NSOutlineViewDataSo
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
         scrollView.automaticallyAdjustsContentInsets = false
-        scrollView.contentInsets = NSEdgeInsets(top: -8, left: -4, bottom: 0, right: -4)
+        scrollView.contentInsets = NSEdgeInsetsZero
 
         self.outlineView = outlineView
         self.view = scrollView
@@ -96,14 +97,14 @@ final class DocumentOutlineViewController: NSViewController, NSOutlineViewDataSo
 
         func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
             guard let node = item as? OutlineItemNode else {
-                return rootNodes.count
+                return 1 + rootNodes.count
             }
             return node.children.count
         }
 
         func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
             guard let node = item as? OutlineItemNode else {
-                return rootNodes[index]
+                return index == 0 ? sectionHeaderItem : rootNodes[index - 1]
             }
             return node.children[index]
         }
@@ -111,6 +112,18 @@ final class DocumentOutlineViewController: NSViewController, NSOutlineViewDataSo
         func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
             guard let node = item as? OutlineItemNode else { return false }
             return !node.children.isEmpty
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, isGroupItem item: Any) -> Bool {
+            item is OutlineSectionHeaderItem
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
+            !(item is OutlineSectionHeaderItem)
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
+            item is OutlineSectionHeaderItem ? 22 : 20
         }
 
         // MARK: - NSOutlineViewDelegate
@@ -124,6 +137,18 @@ final class DocumentOutlineViewController: NSViewController, NSOutlineViewDataSo
         }
 
         func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
+            if item is OutlineSectionHeaderItem {
+                let identifier = NSUserInterfaceItemIdentifier("OutlineSectionHeaderCell")
+                let cell: OutlineSectionHeaderCellView
+                if let reused = outlineView.makeView(withIdentifier: identifier, owner: nil) as? OutlineSectionHeaderCellView {
+                    cell = reused
+                } else {
+                    cell = OutlineSectionHeaderCellView()
+                    cell.identifier = identifier
+                }
+                return cell
+            }
+
             guard let node = item as? OutlineItemNode else { return nil }
             let identifier = NSUserInterfaceItemIdentifier("OutlineCell")
             let cell: OutlineRowCellView
@@ -137,6 +162,30 @@ final class DocumentOutlineViewController: NSViewController, NSOutlineViewDataSo
             cell.configure(title: node.item.title, lineNumber: node.item.lineNumber)
             return cell
         }
+}
+
+private final class OutlineSectionHeaderItem: NSObject {}
+
+@MainActor
+private final class OutlineSectionHeaderCellView: NSTableCellView {
+    private let titleLabel = NSTextField(labelWithString: "OUTLINE")
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.font = .systemFont(ofSize: 10, weight: .semibold)
+        titleLabel.textColor = .secondaryLabelColor
+        addSubview(titleLabel)
+        NSLayoutConstraint.activate([
+            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
 }
 
 private final class OutlineItemNode: NSObject {

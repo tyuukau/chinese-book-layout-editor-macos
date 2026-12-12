@@ -38,8 +38,6 @@ final class SidebarViewController: NSViewController, NSSplitViewDelegate {
     private var filesOutlineSplitView: NSSplitView?
     private var filesOutlineController: ProjectFilesOutlineViewController?
     private var documentOutlineController: DocumentOutlineViewController?
-    private var filesNewFileButton: NSButton?
-    private var filesNewFolderButton: NSButton?
     private var filesEmptyStateView: SidebarEmptyStateView?
     private var outlineEmptyStateView: SidebarEmptyStateView?
     private var searchHostingController: NSHostingController<SidebarSearchView>?
@@ -183,6 +181,12 @@ final class SidebarViewController: NSViewController, NSSplitViewDelegate {
             },
             actions: actions
         )
+        filesController.onCreateNewFile = { [weak self] in
+            self?.handleNewFileButton(nil)
+        }
+        filesController.onCreateNewFolder = { [weak self] in
+            self?.handleNewFolderButton(nil)
+        }
         addChild(filesController)
         self.filesOutlineController = filesController
 
@@ -198,20 +202,6 @@ final class SidebarViewController: NSViewController, NSSplitViewDelegate {
         let filesPane = NSView()
         filesPane.translatesAutoresizingMaskIntoConstraints = false
 
-        let newFileButton = makeHeaderIconButton(
-            systemName: "doc.badge.plus",
-            toolTip: "New File",
-            action: #selector(handleNewFileButton(_:))
-        )
-        let newFolderButton = makeHeaderIconButton(
-            systemName: "folder.badge.plus",
-            toolTip: "New Folder",
-            action: #selector(handleNewFolderButton(_:))
-        )
-        self.filesNewFileButton = newFileButton
-        self.filesNewFolderButton = newFolderButton
-
-        let filesHeader = makeSectionHeader(title: "FILES", trailingButtons: [newFileButton, newFolderButton])
         let filesScrollView = filesController.view
         filesScrollView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -222,21 +212,16 @@ final class SidebarViewController: NSViewController, NSSplitViewDelegate {
         )
         self.filesEmptyStateView = filesEmpty
 
-        filesPane.addSubview(filesHeader)
         filesPane.addSubview(filesScrollView)
         filesPane.addSubview(filesEmpty)
 
         NSLayoutConstraint.activate([
-            filesHeader.topAnchor.constraint(equalTo: filesPane.topAnchor, constant: 6),
-            filesHeader.leadingAnchor.constraint(equalTo: filesPane.leadingAnchor, constant: 10),
-            filesHeader.trailingAnchor.constraint(equalTo: filesPane.trailingAnchor, constant: -10),
-
-            filesScrollView.topAnchor.constraint(equalTo: filesHeader.bottomAnchor),
+            filesScrollView.topAnchor.constraint(equalTo: filesPane.topAnchor),
             filesScrollView.leadingAnchor.constraint(equalTo: filesPane.leadingAnchor),
             filesScrollView.trailingAnchor.constraint(equalTo: filesPane.trailingAnchor),
             filesScrollView.bottomAnchor.constraint(equalTo: filesPane.bottomAnchor),
 
-            filesEmpty.topAnchor.constraint(equalTo: filesHeader.bottomAnchor),
+            filesEmpty.topAnchor.constraint(equalTo: filesPane.topAnchor, constant: 34),
             filesEmpty.leadingAnchor.constraint(equalTo: filesPane.leadingAnchor),
             filesEmpty.trailingAnchor.constraint(equalTo: filesPane.trailingAnchor),
             filesEmpty.bottomAnchor.constraint(equalTo: filesPane.bottomAnchor)
@@ -246,7 +231,6 @@ final class SidebarViewController: NSViewController, NSSplitViewDelegate {
         let outlinePane = NSView()
         outlinePane.translatesAutoresizingMaskIntoConstraints = false
 
-        let outlineHeader = makeSectionHeader(title: "OUTLINE", trailingButtons: [])
         let outlineScrollView = outlineController.view
         outlineScrollView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -257,21 +241,16 @@ final class SidebarViewController: NSViewController, NSSplitViewDelegate {
         )
         self.outlineEmptyStateView = outlineEmpty
 
-        outlinePane.addSubview(outlineHeader)
         outlinePane.addSubview(outlineScrollView)
         outlinePane.addSubview(outlineEmpty)
 
         NSLayoutConstraint.activate([
-            outlineHeader.topAnchor.constraint(equalTo: outlinePane.topAnchor, constant: 6),
-            outlineHeader.leadingAnchor.constraint(equalTo: outlinePane.leadingAnchor, constant: 10),
-            outlineHeader.trailingAnchor.constraint(equalTo: outlinePane.trailingAnchor, constant: -10),
-
-            outlineScrollView.topAnchor.constraint(equalTo: outlineHeader.bottomAnchor),
+            outlineScrollView.topAnchor.constraint(equalTo: outlinePane.topAnchor),
             outlineScrollView.leadingAnchor.constraint(equalTo: outlinePane.leadingAnchor),
             outlineScrollView.trailingAnchor.constraint(equalTo: outlinePane.trailingAnchor),
             outlineScrollView.bottomAnchor.constraint(equalTo: outlinePane.bottomAnchor),
 
-            outlineEmpty.topAnchor.constraint(equalTo: outlineHeader.bottomAnchor),
+            outlineEmpty.topAnchor.constraint(equalTo: outlinePane.topAnchor, constant: 34),
             outlineEmpty.leadingAnchor.constraint(equalTo: outlinePane.leadingAnchor),
             outlineEmpty.trailingAnchor.constraint(equalTo: outlinePane.trailingAnchor),
             outlineEmpty.bottomAnchor.constraint(equalTo: outlinePane.bottomAnchor)
@@ -285,44 +264,6 @@ final class SidebarViewController: NSViewController, NSSplitViewDelegate {
         splitView.addArrangedSubview(filesPane)
         splitView.addArrangedSubview(outlinePane)
         self.filesOutlineSplitView = splitView
-    }
-
-    private func makeSectionHeader(title: String, trailingButtons: [NSButton]) -> NSView {
-        let label = NSTextField(labelWithString: title)
-        label.font = .systemFont(ofSize: 10, weight: .semibold)
-        label.textColor = .secondaryLabelColor
-        label.translatesAutoresizingMaskIntoConstraints = false
-
-        let row = NSStackView()
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 2
-        row.translatesAutoresizingMaskIntoConstraints = false
-        row.addArrangedSubview(label)
-
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        row.addArrangedSubview(spacer)
-
-        for button in trailingButtons {
-            row.addArrangedSubview(button)
-        }
-        return row
-    }
-
-    private func makeHeaderIconButton(systemName: String, toolTip: String, action: Selector) -> NSButton {
-        let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .regular)
-        let image = NSImage(systemSymbolName: systemName, accessibilityDescription: toolTip)?
-            .withSymbolConfiguration(config)
-        let button = NSButton(image: image ?? NSImage(), target: self, action: action)
-        button.bezelStyle = .accessoryBarAction
-        button.controlSize = .small
-        button.isBordered = true
-        button.showsBorderOnlyWhileMouseInside = true
-        button.imagePosition = .imageOnly
-        button.toolTip = toolTip
-        button.setContentHuggingPriority(.required, for: .horizontal)
-        return button
     }
 
     @objc private func handleTabSegmentChanged(_ sender: NSSegmentedControl) {
@@ -453,16 +394,12 @@ final class SidebarViewController: NSViewController, NSSplitViewDelegate {
         let hasProjectRoot = state.projectRootURL != nil
         let hasProjectFiles = !state.projectFiles.isEmpty
 
-        filesNewFileButton?.isHidden = !hasProjectRoot
-        filesNewFolderButton?.isHidden = !hasProjectRoot
-
         filesOutlineController?.updateNodes(
             state.projectFiles,
             projectRootURL: state.projectRootURL,
             activeFileURL: state.previewAssetURL ?? state.fileURL,
             dirtyFileURLs: state.dirtyCanonicalURLs
         )
-        filesOutlineController?.view.isHidden = !hasProjectRoot || !hasProjectFiles
 
         if !hasProjectRoot {
             filesEmptyStateView?.configure(
@@ -484,7 +421,6 @@ final class SidebarViewController: NSViewController, NSSplitViewDelegate {
 
         let hasOutlineItems = !state.outlineItems.isEmpty
         documentOutlineController?.updateItems(state.outlineItems)
-        documentOutlineController?.view.isHidden = !hasOutlineItems
         outlineEmptyStateView?.isHidden = hasOutlineItems
     }
 

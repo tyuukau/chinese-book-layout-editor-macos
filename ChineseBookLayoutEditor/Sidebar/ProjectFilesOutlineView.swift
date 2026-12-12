@@ -16,7 +16,10 @@ final class ProjectFilesOutlineViewController: NSViewController, NSOutlineViewDa
     var onOpenFile: (URL) -> Void
     var onSelectNode: (URL?) -> Void
     var actions: ProjectFileActions
+    var onCreateNewFile: (() -> Void)?
+    var onCreateNewFolder: (() -> Void)?
     private var outlineView: NSOutlineView?
+    private let sectionHeaderItem = FilesSectionHeaderItem()
 
     private var projectRootURL: URL?
     private var nodes: [ProjectFileNode] = []
@@ -47,7 +50,7 @@ final class ProjectFilesOutlineViewController: NSViewController, NSOutlineViewDa
     override func loadView() {
         let outlineView = NSOutlineView()
         outlineView.headerView = nil
-        outlineView.style = .inset
+        outlineView.style = .sourceList
         outlineView.rowHeight = 20
         outlineView.intercellSpacing = NSSize(width: 0, height: 1)
         outlineView.backgroundColor = .clear
@@ -81,7 +84,7 @@ final class ProjectFilesOutlineViewController: NSViewController, NSOutlineViewDa
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
         scrollView.automaticallyAdjustsContentInsets = false
-        scrollView.contentInsets = NSEdgeInsets(top: -8, left: -4, bottom: 0, right: -4)
+        scrollView.contentInsets = NSEdgeInsetsZero
 
         self.outlineView = outlineView
         self.view = scrollView
@@ -94,7 +97,8 @@ final class ProjectFilesOutlineViewController: NSViewController, NSOutlineViewDa
             dirtyFileURLs: Set<URL>
         ) {
             let canonicalRoot = projectRootURL.map(ProjectFileService.canonicalURL)
-            if self.projectRootURL != canonicalRoot {
+            let rootChanged = self.projectRootURL != canonicalRoot
+            if rootChanged {
                 self.projectRootURL = canonicalRoot
                 expandedDirectories.removeAll()
                 hasInitializedExpansion = false
@@ -121,6 +125,8 @@ final class ProjectFilesOutlineViewController: NSViewController, NSOutlineViewDa
             } else if dirtyChanged, let outlineView, outlineView.numberOfRows > 0 {
                 let rows = IndexSet(integersIn: 0..<outlineView.numberOfRows)
                 outlineView.reloadData(forRowIndexes: rows, columnIndexes: IndexSet(integer: 0))
+            } else if rootChanged {
+                outlineView?.reloadItem(sectionHeaderItem)
             }
 
             if let outlineView {
@@ -287,14 +293,14 @@ final class ProjectFilesOutlineViewController: NSViewController, NSOutlineViewDa
 
         func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
             guard let wrapper = item as? OutlineNodeWrapper else {
-                return rootWrappers.count
+                return 1 + rootWrappers.count
             }
             return wrapper.children.count
         }
 
         func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
             guard let wrapper = item as? OutlineNodeWrapper else {
-                return rootWrappers[index]
+                return index == 0 ? sectionHeaderItem : rootWrappers[index - 1]
             }
             return wrapper.children[index]
         }
@@ -302,6 +308,18 @@ final class ProjectFilesOutlineViewController: NSViewController, NSOutlineViewDa
         func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
             guard let wrapper = item as? OutlineNodeWrapper else { return false }
             return wrapper.node.isDirectory
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, isGroupItem item: Any) -> Bool {
+            item is FilesSectionHeaderItem
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
+            !(item is FilesSectionHeaderItem)
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
+            item is FilesSectionHeaderItem ? 22 : 20
         }
 
         // MARK: - Drag and Drop
@@ -323,6 +341,10 @@ final class ProjectFilesOutlineViewController: NSViewController, NSOutlineViewDa
         ) -> NSDragOperation {
             guard let projectRootURL,
                   let draggedURL = draggedProjectURL(from: info.draggingPasteboard, projectRoot: projectRootURL) else {
+                return []
+            }
+
+            if item is FilesSectionHeaderItem {
                 return []
             }
 
@@ -353,6 +375,10 @@ final class ProjectFilesOutlineViewController: NSViewController, NSOutlineViewDa
         ) -> Bool {
             guard let projectRootURL,
                   let draggedURL = draggedProjectURL(from: info.draggingPasteboard, projectRoot: projectRootURL) else {
+                return false
+            }
+
+            if item is FilesSectionHeaderItem {
                 return false
             }
 
@@ -411,6 +437,23 @@ final class ProjectFilesOutlineViewController: NSViewController, NSOutlineViewDa
         }
 
         func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
+            if item is FilesSectionHeaderItem {
+                let identifier = NSUserInterfaceItemIdentifier("FilesSectionHeaderCell")
+                let cell: FilesSectionHeaderCellView
+                if let reused = outlineView.makeView(withIdentifier: identifier, owner: nil) as? FilesSectionHeaderCellView {
+                    cell = reused
+                } else {
+                    cell = FilesSectionHeaderCellView()
+                    cell.identifier = identifier
+                }
+                cell.configure(
+                    showsCreateButtons: projectRootURL != nil,
+                    onNewFile: { [weak self] in self?.onCreateNewFile?() },
+                    onNewFolder: { [weak self] in self?.onCreateNewFolder?() }
+                )
+                return cell
+            }
+
             guard let wrapper = item as? OutlineNodeWrapper else { return nil }
             let identifier = NSUserInterfaceItemIdentifier("FileCell")
             let cell: NSTableCellView
@@ -466,6 +509,89 @@ final class ProjectFilesOutlineViewController: NSViewController, NSOutlineViewDa
             cell.textField?.stringValue = isDirty ? "\(wrapper.node.name) •" : wrapper.node.name
             return cell
         }
+}
+
+private final class FilesSectionHeaderItem: NSObject {}
+
+@MainActor
+private final class FilesSectionHeaderCellView: NSTableCellView {
+    private let titleLabel = NSTextField(labelWithString: "FILES")
+    private let newFileButton: NSButton
+    private let newFolderButton: NSButton
+    private var onNewFile: (() -> Void)?
+    private var onNewFolder: (() -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        let iconConfig = NSImage.SymbolConfiguration(pointSize: 11, weight: .regular)
+        let fileIcon = NSImage(systemSymbolName: "doc.badge.plus", accessibilityDescription: "New File")?
+            .withSymbolConfiguration(iconConfig) ?? NSImage()
+        let folderIcon = NSImage(systemSymbolName: "folder.badge.plus", accessibilityDescription: "New Folder")?
+            .withSymbolConfiguration(iconConfig) ?? NSImage()
+
+        self.newFileButton = NSButton(image: fileIcon, target: nil, action: nil)
+        self.newFolderButton = NSButton(image: folderIcon, target: nil, action: nil)
+
+        super.init(frame: frameRect)
+
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.font = .systemFont(ofSize: 10, weight: .semibold)
+        titleLabel.textColor = .secondaryLabelColor
+
+        for (button, tip, action) in [
+            (newFileButton, "New File", #selector(handleNewFile(_:))),
+            (newFolderButton, "New Folder", #selector(handleNewFolder(_:)))
+        ] {
+            button.translatesAutoresizingMaskIntoConstraints = false
+            button.target = self
+            button.action = action
+            button.bezelStyle = .accessoryBarAction
+            button.controlSize = .small
+            button.isBordered = true
+            button.showsBorderOnlyWhileMouseInside = true
+            button.imagePosition = .imageOnly
+            button.toolTip = tip
+            button.setContentHuggingPriority(.required, for: .horizontal)
+        }
+
+        addSubview(titleLabel)
+        addSubview(newFileButton)
+        addSubview(newFolderButton)
+
+        NSLayoutConstraint.activate([
+            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+            newFolderButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+            newFolderButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+            newFileButton.trailingAnchor.constraint(equalTo: newFolderButton.leadingAnchor, constant: -2),
+            newFileButton.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(
+        showsCreateButtons: Bool,
+        onNewFile: @escaping () -> Void,
+        onNewFolder: @escaping () -> Void
+    ) {
+        self.onNewFile = onNewFile
+        self.onNewFolder = onNewFolder
+        newFileButton.isHidden = !showsCreateButtons
+        newFolderButton.isHidden = !showsCreateButtons
+    }
+
+    @objc private func handleNewFile(_ sender: Any?) {
+        onNewFile?()
+    }
+
+    @objc private func handleNewFolder(_ sender: Any?) {
+        onNewFolder?()
+    }
 }
 
 private final class OutlineNodeWrapper: NSObject {
