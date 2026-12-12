@@ -11,7 +11,7 @@ final class DocumentController: NSDocumentController {
 
     override func addDocument(_ document: NSDocument) {
         super.addDocument(document)
-        WelcomeWindowController.shared.dismiss()
+        WelcomeWindowController.dismissIfLoaded()
     }
 
     override func noteNewRecentDocumentURL(_ url: URL) {

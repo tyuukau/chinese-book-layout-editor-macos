@@ -55,7 +55,7 @@ struct PreviewErrorBannerView: View {
     @Bindable var state: CtexDocumentState
 
     var body: some View {
-        if let errorMessage = state.previewErrorMessage, !state.previewPages.isEmpty {
+        if let errorMessage = state.previewErrorMessage, state.hasPreviewPages {
             HStack(spacing: 4) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
@@ -162,7 +162,7 @@ struct PreviewToolbarView: View {
                 .controlSize(.small)
                 .font(.system(size: 11))
                 .fixedSize()
-                .disabled(state.previewPages.isEmpty)
+                .disabled(!state.hasPreviewPages)
                 .help("Fit Page Width (⌥⌘9)")
 
                 Menu {

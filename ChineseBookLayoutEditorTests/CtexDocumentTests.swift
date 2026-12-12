@@ -1841,7 +1841,7 @@ final class CtexDocumentTests: XCTestCase {
         XCTAssertEqual(debugItem.title, "Show Debug Overlays")
 
         // Populate a preview page and viewport width
-        document.state.previewPages = [PreviewPageSVG(index: 0, width: 500, height: 700, svg: "<svg/>", debugOverlaySvg: "")]
+        document.state.previewPageMetrics = [PreviewPageMetric(index: 0, width: 500, height: 700)]
         document.state.previewViewportWidth = 548
         document.state.previewZoom = 1.0
 
@@ -1916,5 +1916,115 @@ final class CtexDocumentTests: XCTestCase {
         let lightCanvas = try XCTUnwrap(NSColor(cgColor: lightCanvasCG)?.usingColorSpace(.sRGB))
         XCTAssertGreaterThan(lightUnderPage.brightnessComponent, 0.85, "Preview underPageBackgroundColor should be light")
         XCTAssertGreaterThan(lightCanvas.brightnessComponent, 0.85, "Preview container background should be light")
+    }
+
+    func testRawJSONExtractorExtractsTopLevelArraysAndEscapesScriptEnd() {
+        let json = """
+        {
+          "type": "result",
+          "pages": [{"svg": "<svg>{\\"syncGeometry\\":[]}</svg>"}],
+          "syncGeometry": [{"pageIndex":0,"x":10.5,"y":20,"file":"a\\"b/c.ctex","line":1}],
+          "selectionModel": [{"id":"n1","text":"</script>測試","suffix":"","breakAfter":true}],
+          "error": null
+        }
+        """
+        let data = Data(json.utf8)
+
+        let syncData = RawJSONExtractor.extractValue(forKey: "syncGeometry", in: data)
+        XCTAssertEqual(
+            syncData.flatMap { String(data: $0, encoding: .utf8) },
+            "[{\"pageIndex\":0,\"x\":10.5,\"y\":20,\"file\":\"a\\\"b/c.ctex\",\"line\":1}]"
+        )
+
+        let selData = RawJSONExtractor.extractValue(forKey: "selectionModel", in: data)
+        XCTAssertEqual(
+            selData.flatMap { String(data: $0, encoding: .utf8) },
+            "[{\"id\":\"n1\",\"text\":\"</script>測試\",\"suffix\":\"\",\"breakAfter\":true}]"
+        )
+
+        XCTAssertNil(RawJSONExtractor.extractValue(forKey: "error", in: data))
+        XCTAssertNil(RawJSONExtractor.extractValue(forKey: "missing", in: data))
+
+        if let selData {
+            let escaped = RawJSONExtractor.escapeForInlineScript(selData)
+            let escapedStr = String(data: escaped, encoding: .utf8) ?? ""
+            XCTAssertFalse(escapedStr.contains("</script>"))
+            XCTAssertTrue(escapedStr.contains("<\\/script>"))
+        }
+    }
+
+    func testPreviewWebViewCoordinatorStreamsHTMLAndCleansUpTempFiles() throws {
+        let coordinator = PreviewWebViewCoordinator(
+            onVisiblePageChanged: { _ in },
+            onZoomChanged: { _ in },
+            onGoToSource: { _ in }
+        )
+        _ = coordinator.makeWebView()
+
+        let sessionDir = coordinator.sessionDirectory
+        coordinator.loadIfNeeded(
+            pages: [PreviewPageSVG(index: 0, width: 400, height: 600, svg: "<svg><text>天地</text></svg>")],
+            syncGeometryJSON: Data("[{\"pageIndex\":0,\"x\":10,\"y\":20,\"size\":18}]".utf8),
+            selectionModelJSON: Data("[{\"id\":\"s1\",\"text\":\"天地\",\"suffix\":\"\",\"breakAfter\":false}]".utf8),
+            fontFaceCSS: "",
+            highlightFillCSS: "rgba(0,0,0,0.1)",
+            highlightOutlineCSS: "rgba(0,0,0,0.5)",
+            zoom: 1.0,
+            revision: 1,
+            sourceKey: "/tmp/test.ctex",
+            topInset: 28
+        )
+
+        let renderDirs = try FileManager.default.contentsOfDirectory(at: sessionDir, includingPropertiesForKeys: nil)
+        XCTAssertEqual(renderDirs.count, 1)
+        let renderDir = try XCTUnwrap(renderDirs.first)
+
+        let indexHTML = try String(contentsOf: renderDir.appendingPathComponent("index.html"), encoding: .utf8)
+        XCTAssertTrue(indexHTML.contains("window.__useFetchAssets = true;"))
+        XCTAssertFalse(indexHTML.contains("<svg><text>天地</text></svg>"))
+
+        let pageSVG = try String(contentsOf: renderDir.appendingPathComponent("page-0.svg"), encoding: .utf8)
+        XCTAssertEqual(pageSVG, "<svg><text>天地</text></svg>")
+
+        let syncJSON = try String(contentsOf: renderDir.appendingPathComponent("sync.json"), encoding: .utf8)
+        XCTAssertEqual(syncJSON, "[{\"pageIndex\":0,\"x\":10,\"y\":20,\"size\":18}]")
+
+        // Verify URL scheme handler path validation
+        let validURL = try XCTUnwrap(URL(string: "woodblock-preview://session/\(renderDir.lastPathComponent)/page-0.svg"))
+        XCTAssertEqual(
+            PreviewURLSchemeHandler.resolveFileURL(for: validURL, inside: sessionDir)?.standardizedFileURL,
+            renderDir.appendingPathComponent("page-0.svg").standardizedFileURL
+        )
+        let traversalURL = try XCTUnwrap(URL(string: "woodblock-preview://session/..%2Fetc/passwd"))
+        XCTAssertNil(PreviewURLSchemeHandler.resolveFileURL(for: traversalURL, inside: sessionDir))
+
+        coordinator.teardown()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sessionDir.path))
+    }
+
+    func testStreamedPreviewRenderWritesPerPageAssetsAndDigest() async throws {
+        let streamDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("woodblock-stream-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: streamDir) }
+
+        let service = NodePreviewRenderService()
+        let output = try await service.render(
+            ctexSource: "\\begin{document}\n天地玄黃，宇宙洪荒。\n\\end{document}\n",
+            activeFileURL: nil,
+            projectRoot: nil,
+            debugOptions: PreviewDebugOptions(),
+            fileOverrides: [:],
+            streamDirectory: streamDir
+        )
+
+        XCTAssertTrue(output.pages.isEmpty, "Streamed render should not retain full SVG strings in Swift")
+        XCTAssertFalse(output.pageMetrics.isEmpty)
+        XCTAssertEqual(output.streamedDirectory, streamDir)
+        XCTAssertEqual(output.baseSVGsDigest?.count, 32)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: streamDir.appendingPathComponent("page-0.svg").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: streamDir.appendingPathComponent("sync.json").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: streamDir.appendingPathComponent("selection.json").path))
+        XCTAssertFalse(output.syncGeometry.isEmpty)
+        XCTAssertFalse(output.selectionModel.isEmpty)
     }
 }

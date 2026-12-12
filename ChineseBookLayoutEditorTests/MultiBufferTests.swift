@@ -409,7 +409,7 @@ final class MultiBufferTests: XCTestCase {
             "PreviewViewController should host ZoomablePreviewWebView directly as a subview without an NSHostingView wrapper"
         )
         for _ in 0..<20 {
-            if !doc.state.previewPages.isEmpty { break }
+            if doc.state.hasPreviewPages { break }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
         try? await Task.sleep(nanoseconds: 250_000_000)

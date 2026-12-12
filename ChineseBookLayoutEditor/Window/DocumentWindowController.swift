@@ -582,21 +582,21 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         }
         if menuItem.action == #selector(zoomInPreview(_:)) {
             return !splitViewController.isPreviewCollapsed
-                && !ctexDocument.state.previewPages.isEmpty
+                && ctexDocument.state.hasPreviewPages
                 && ctexDocument.state.canZoomInPreview
         }
         if menuItem.action == #selector(zoomOutPreview(_:)) {
             return !splitViewController.isPreviewCollapsed
-                && !ctexDocument.state.previewPages.isEmpty
+                && ctexDocument.state.hasPreviewPages
                 && ctexDocument.state.canZoomOutPreview
         }
         if menuItem.action == #selector(resetPreviewZoom(_:)) {
             return !splitViewController.isPreviewCollapsed
-                && !ctexDocument.state.previewPages.isEmpty
+                && ctexDocument.state.hasPreviewPages
         }
         if menuItem.action == #selector(fitPreviewToWidth(_:)) {
             return !splitViewController.isPreviewCollapsed
-                && !ctexDocument.state.previewPages.isEmpty
+                && ctexDocument.state.hasPreviewPages
                 && ctexDocument.state.previewViewportWidth > 64
         }
         if menuItem.action == #selector(togglePreviewDebugOverlays(_:)) {

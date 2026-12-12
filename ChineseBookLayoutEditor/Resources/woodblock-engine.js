@@ -16570,13 +16570,6 @@ ${formatSchemaFields("font", {}, "  ")}
       for (const p of scene.pages) {
         assignFamilies(p.children);
       }
-      const pages = scene.pages.map((page, idx) => ({
-        index: idx,
-        width: page.width,
-        height: page.height,
-        svg: scenePageSvg(page, /* @__PURE__ */ new Map(), `page-${idx}`, null, { browserText: true }),
-        debugOverlaySvg: debugOptions?.enabled ? buildPageDebugOverlayMarkup(page, layoutModel.items?.[idx] ?? null, context, debugOptions) : ""
-      }));
       const inspectorItems = collectSceneInspectorItems(scene);
       const syncGeometry = collectSceneTextGeometry(scene).map((item) => ({
         pageIndex: item.pageIndex,
@@ -16599,6 +16592,35 @@ ${formatSchemaFields("font", {}, "  ")}
           line: entry.source.line ?? null,
           charIndex: entry.source.charIndex ?? null
         } : null
+      }));
+      if (typeof host.writeRenderAsset === "function") {
+        const pageMetrics = [];
+        for (let idx = 0; idx < scene.pages.length; idx += 1) {
+          const page = scene.pages[idx];
+          const svg = scenePageSvg(page, /* @__PURE__ */ new Map(), `page-${idx}`, null, { browserText: true });
+          host.writeRenderAsset(`page-${idx}.svg`, svg);
+          const debugOverlaySvg = debugOptions?.enabled ? buildPageDebugOverlayMarkup(page, layoutModel.items?.[idx] ?? null, context, debugOptions) : "";
+          if (debugOverlaySvg) {
+            host.writeRenderAsset(`debug-${idx}.svg`, debugOverlaySvg);
+          }
+          pageMetrics.push({
+            index: idx,
+            width: page.width,
+            height: page.height,
+            hasDebugOverlay: Boolean(debugOverlaySvg)
+          });
+        }
+        host.writeRenderAsset("sync.json", JSON.stringify(syncGeometry));
+        host.writeRenderAsset("selection.json", JSON.stringify(selectionModel));
+        onSuccess(JSON.stringify({ type: "result", streamed: true, pageMetrics, fonts, inspectorItems }));
+        return;
+      }
+      const pages = scene.pages.map((page, idx) => ({
+        index: idx,
+        width: page.width,
+        height: page.height,
+        svg: scenePageSvg(page, /* @__PURE__ */ new Map(), `page-${idx}`, null, { browserText: true }),
+        debugOverlaySvg: debugOptions?.enabled ? buildPageDebugOverlayMarkup(page, layoutModel.items?.[idx] ?? null, context, debugOptions) : ""
       }));
       onSuccess(JSON.stringify({ type: "result", pages, fonts, inspectorItems, syncGeometry, selectionModel }));
     }).catch((error) => {

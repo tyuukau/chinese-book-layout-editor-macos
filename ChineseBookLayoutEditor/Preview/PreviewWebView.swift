@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import WebKit
 
 final class ZoomablePreviewWebView: WKWebView {
@@ -61,6 +62,86 @@ final class ZoomablePreviewWebView: WKWebView {
     }
 }
 
+/// Serves per-render preview assets (`index.html`, `page-N.svg`, `debug-N.svg`,
+/// `sync.json`, `selection.json`) directly from a coordinator's temp session directory
+/// so neither Swift nor `WKWebView` holds all pages or sync/selection models in RAM.
+final class PreviewURLSchemeHandler: NSObject, WKURLSchemeHandler {
+    static let scheme = "woodblock-preview"
+    private let sessionDirectory: URL
+
+    init(sessionDirectory: URL) {
+        self.sessionDirectory = sessionDirectory.standardizedFileURL
+        super.init()
+    }
+
+    static func resolveFileURL(for requestURL: URL, inside sessionDirectory: URL) -> URL? {
+        guard requestURL.scheme == Self.scheme else { return nil }
+        let components = requestURL.pathComponents.filter { $0 != "/" }
+        guard components.count == 2 else { return nil }
+        let token = components[0]
+        let filename = components[1]
+        guard isSafePathComponent(token), isSafePathComponent(filename) else { return nil }
+        let base = sessionDirectory.standardizedFileURL
+        let candidate = base.appendingPathComponent(token).appendingPathComponent(filename).standardizedFileURL
+        let prefix = base.path.hasSuffix("/") ? base.path : base.path + "/"
+        guard candidate.path.hasPrefix(prefix) else { return nil }
+        return candidate
+    }
+
+    private static func isSafePathComponent(_ component: String) -> Bool {
+        !component.isEmpty
+            && component != "."
+            && component != ".."
+            && !component.contains("/")
+            && !component.contains("\\")
+    }
+
+    private static func mimeType(for url: URL) -> String {
+        switch url.pathExtension.lowercased() {
+        case "html": return "text/html"
+        case "svg": return "image/svg+xml"
+        case "json": return "application/json"
+        default: return "application/octet-stream"
+        }
+    }
+
+    func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
+        guard let url = urlSchemeTask.request.url else {
+            urlSchemeTask.didFailWithError(URLError(.badURL))
+            return
+        }
+        guard let fileURL = Self.resolveFileURL(for: url, inside: sessionDirectory),
+              let data = try? Data(contentsOf: fileURL) else {
+            let response = HTTPURLResponse(
+                url: url,
+                statusCode: 404,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Length": "0", "Cache-Control": "no-store"]
+            )!
+            urlSchemeTask.didReceive(response)
+            urlSchemeTask.didReceive(Data())
+            urlSchemeTask.didFinish()
+            return
+        }
+        let mime = Self.mimeType(for: fileURL)
+        let response = HTTPURLResponse(
+            url: url,
+            statusCode: 200,
+            httpVersion: "HTTP/1.1",
+            headerFields: [
+                "Content-Type": "\(mime); charset=utf-8",
+                "Content-Length": "\(data.count)",
+                "Cache-Control": "no-store"
+            ]
+        )!
+        urlSchemeTask.didReceive(response)
+        urlSchemeTask.didReceive(data)
+        urlSchemeTask.didFinish()
+    }
+
+    func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {}
+}
+
 @MainActor
 final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         static let pageMessageName = "previewPageChanged"
@@ -73,7 +154,7 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
 
         private var lastLoadedRevision: Int = -1
         private var lastSourceKey: String = ""
-        private var lastPageBaseSVGs: [String] = []
+        private var lastPageBaseSVGsDigest: Data?
         private var lastZoom: Double = 1.0
         private var lastTopInset: Double = 28.0
         private var lastHighlightFillCSS: String = ""
@@ -81,9 +162,35 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
         private var savedScrollRatio: Double = 0.0
         private var isDocumentReady = false
         private var loadToken: Int = 0
+        private var debugOverlayRevision: Int = 0
         private var lastHandledHighlightID: UUID?
         private var deferredHighlightRequest: PreviewHighlightRequest?
         private var deferredScrollPage: Int?
+        private let tempSessionID = UUID().uuidString
+        private var activeRenderDirectory: URL?
+        private var previousRenderDirectory: URL?
+
+        static var previewTempDirectory: URL {
+            FileManager.default.temporaryDirectory.appendingPathComponent("woodblock-preview", isDirectory: true)
+        }
+
+        var sessionDirectory: URL {
+            Self.previewTempDirectory.appendingPathComponent(tempSessionID, isDirectory: true)
+        }
+
+        func makeRenderDirectory() -> URL {
+            let dir = sessionDirectory.appendingPathComponent("render-\(UUID().uuidString)", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            return dir
+        }
+
+        func discardRenderDirectory(_ url: URL) {
+            try? FileManager.default.removeItem(at: url)
+        }
+
+        isolated deinit {
+            cleanupSessionDirectory()
+        }
 
         init(
             onVisiblePageChanged: @escaping (Int) -> Void,
@@ -102,6 +209,11 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
 
             let config = WKWebViewConfiguration()
             config.userContentController = contentController
+            config.websiteDataStore = .nonPersistent()
+            config.setURLSchemeHandler(
+                PreviewURLSchemeHandler(sessionDirectory: sessionDirectory),
+                forURLScheme: PreviewURLSchemeHandler.scheme
+            )
 
             let webView = ZoomablePreviewWebView(frame: .zero, configuration: config)
             webView.setValue(false, forKey: "drawsBackground")
@@ -120,11 +232,64 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
         }
 
         func teardown() {
+            cleanupSessionDirectory()
             guard let webView else { return }
             webView.navigationDelegate = nil
             webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.pageMessageName)
             webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.goToSourceMessageName)
             self.webView = nil
+        }
+
+        private func cleanupPreviousRenderDirectory() {
+            guard let dir = previousRenderDirectory else { return }
+            previousRenderDirectory = nil
+            try? FileManager.default.removeItem(at: dir)
+        }
+
+        private func cleanupSessionDirectory() {
+            previousRenderDirectory = nil
+            activeRenderDirectory = nil
+            try? FileManager.default.removeItem(at: sessionDirectory)
+        }
+
+        static func baseSVGsDigest(for pages: [PreviewPageSVG]) -> Data {
+            var hasher = SHA256()
+            let separator: [UInt8] = [0]
+            for page in pages {
+                hasher.update(data: Data(page.svg.utf8))
+                hasher.update(data: separator)
+            }
+            return Data(hasher.finalize())
+        }
+
+        private func materializeInMemoryOutput(
+            pages: [PreviewPageSVG],
+            syncGeometryJSON: Data,
+            selectionModelJSON: Data
+        ) -> URL? {
+            let dir = makeRenderDirectory()
+            do {
+                for page in pages {
+                    try Data(page.svg.utf8).write(to: dir.appendingPathComponent("page-\(page.index).svg"))
+                    if !page.debugOverlaySvg.isEmpty {
+                        try Data(page.debugOverlaySvg.utf8).write(to: dir.appendingPathComponent("debug-\(page.index).svg"))
+                    }
+                }
+                try syncGeometryJSON.write(to: dir.appendingPathComponent("sync.json"))
+                try selectionModelJSON.write(to: dir.appendingPathComponent("selection.json"))
+                return dir
+            } catch {
+                discardRenderDirectory(dir)
+                return nil
+            }
+        }
+
+        private func loadIndexURL(for renderDir: URL, in webView: WKWebView) {
+            let token = renderDir.lastPathComponent
+            guard let url = URL(string: "\(PreviewURLSchemeHandler.scheme)://session/\(token)/index.html") else {
+                return
+            }
+            webView.load(URLRequest(url: url))
         }
 
         func handleInteractiveZoom(factor: Double) {
@@ -138,10 +303,7 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
         }
 
         func loadIfNeeded(
-            pages: [PreviewPageSVG],
-            syncGeometry: [PreviewSyncGeometryItem],
-            selectionModel: [PreviewSelectionEntry],
-            fontFaceCSS: String,
+            output: PreviewRenderOutput,
             highlightFillCSS: String,
             highlightOutlineCSS: String,
             zoom: Double,
@@ -151,7 +313,9 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
         ) {
             guard revision != lastLoadedRevision, let webView else { return }
             let switchedSource = !lastSourceKey.isEmpty && sourceKey != lastSourceKey
-            let baseSVGs = pages.map(\.svg)
+            let metrics = output.pageMetrics
+            let digest = output.baseSVGsDigest ?? Self.baseSVGsDigest(for: output.pages)
+
             lastLoadedRevision = revision
             lastSourceKey = sourceKey
             lastZoom = zoom
@@ -160,31 +324,66 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
             lastHighlightOutlineCSS = highlightOutlineCSS
 
             // Fast in-place update when only debug overlays changed (zero HTML reload / zero flicker)
-            if isDocumentReady && !switchedSource && baseSVGs == lastPageBaseSVGs {
-                applyDebugOverlays(pages: pages, in: webView)
+            if isDocumentReady && !switchedSource && digest == lastPageBaseSVGsDigest,
+               let activeDir = activeRenderDirectory {
+                updateDebugOverlayFiles(from: output, into: activeDir)
+                if let streamedDir = output.streamedDirectory, streamedDir != activeDir {
+                    discardRenderDirectory(streamedDir)
+                }
+                let flags = metrics.map(\.hasDebugOverlay)
+                debugOverlayRevision += 1
+                webView.callAsyncJavaScript(
+                    "window.__refreshDebugOverlays && window.__refreshDebugOverlays(flags, rev);",
+                    arguments: ["flags": flags, "rev": debugOverlayRevision],
+                    in: nil,
+                    in: .page,
+                    completionHandler: nil
+                )
                 return
             }
-            lastPageBaseSVGs = baseSVGs
+            lastPageBaseSVGsDigest = digest
 
-            if switchedSource {
-                loadToken += 1
-                savedScrollRatio = 0.0
-                deferredScrollPage = nil
-                isDocumentReady = false
-                let html = Self.buildHTML(
-                    pages: pages,
-                    syncGeometry: syncGeometry,
-                    selectionModel: selectionModel,
-                    fontFaceCSS: fontFaceCSS,
+            let renderDir: URL
+            if let streamedDir = output.streamedDirectory {
+                renderDir = streamedDir
+            } else if let materialized = materializeInMemoryOutput(
+                pages: output.pages,
+                syncGeometryJSON: output.syncGeometryJSON,
+                selectionModelJSON: output.selectionModelJSON
+            ) {
+                renderDir = materialized
+            } else {
+                return
+            }
+
+            do {
+                try Self.writeShellIndexHTML(
+                    to: renderDir.appendingPathComponent("index.html"),
+                    pageMetrics: metrics,
+                    fontFaceCSS: output.fontFaceCSS,
                     highlightFillCSS: highlightFillCSS,
                     highlightOutlineCSS: highlightOutlineCSS,
                     zoom: zoom,
                     topInset: topInset
                 )
-                webView.loadHTMLString(html, baseURL: nil)
+            } catch {
+                discardRenderDirectory(renderDir)
+                return
+            }
+
+            cleanupPreviousRenderDirectory()
+            previousRenderDirectory = activeRenderDirectory
+            activeRenderDirectory = renderDir
+
+            loadToken += 1
+            let expectedToken = loadToken
+
+            if switchedSource {
+                savedScrollRatio = 0.0
+                deferredScrollPage = nil
+                isDocumentReady = false
+                loadIndexURL(for: renderDir, in: webView)
             } else if isDocumentReady {
-                loadToken += 1
-                let expectedToken = loadToken
                 isDocumentReady = false
                 webView.evaluateJavaScript(
                     "(() => { const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight); return window.scrollY / max; })()"
@@ -194,33 +393,64 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
                         if let ratio = result as? Double, ratio.isFinite {
                             self.savedScrollRatio = max(0, min(1, ratio))
                         }
-                        let html = Self.buildHTML(
-                            pages: pages,
-                            syncGeometry: syncGeometry,
-                            selectionModel: selectionModel,
-                            fontFaceCSS: fontFaceCSS,
-                            highlightFillCSS: self.lastHighlightFillCSS,
-                            highlightOutlineCSS: self.lastHighlightOutlineCSS,
-                            zoom: self.lastZoom,
-                            topInset: self.lastTopInset
-                        )
-                        webView.loadHTMLString(html, baseURL: nil)
+                        self.loadIndexURL(for: renderDir, in: webView)
                     }
                 }
             } else {
-                loadToken += 1
                 isDocumentReady = false
-                let html = Self.buildHTML(
-                    pages: pages,
-                    syncGeometry: syncGeometry,
-                    selectionModel: selectionModel,
-                    fontFaceCSS: fontFaceCSS,
-                    highlightFillCSS: highlightFillCSS,
-                    highlightOutlineCSS: highlightOutlineCSS,
-                    zoom: zoom,
-                    topInset: topInset
-                )
-                webView.loadHTMLString(html, baseURL: nil)
+                loadIndexURL(for: renderDir, in: webView)
+            }
+        }
+
+        /// Convenience overload used by tests passing in-memory `PreviewPageSVG`s.
+        func loadIfNeeded(
+            pages: [PreviewPageSVG],
+            syncGeometryJSON: Data,
+            selectionModelJSON: Data,
+            fontFaceCSS: String,
+            highlightFillCSS: String,
+            highlightOutlineCSS: String,
+            zoom: Double,
+            revision: Int,
+            sourceKey: String,
+            topInset: Double
+        ) {
+            let output = PreviewRenderOutput(
+                pages: pages,
+                fontFaceCSS: fontFaceCSS,
+                syncGeometryJSON: syncGeometryJSON,
+                selectionModelJSON: selectionModelJSON
+            )
+            loadIfNeeded(
+                output: output,
+                highlightFillCSS: highlightFillCSS,
+                highlightOutlineCSS: highlightOutlineCSS,
+                zoom: zoom,
+                revision: revision,
+                sourceKey: sourceKey,
+                topInset: topInset
+            )
+        }
+
+        private func updateDebugOverlayFiles(from output: PreviewRenderOutput, into activeDir: URL) {
+            let fm = FileManager.default
+            if let existing = try? fm.contentsOfDirectory(at: activeDir, includingPropertiesForKeys: nil) {
+                for url in existing where url.lastPathComponent.hasPrefix("debug-") {
+                    try? fm.removeItem(at: url)
+                }
+            }
+            if let streamedDir = output.streamedDirectory {
+                if let files = try? fm.contentsOfDirectory(at: streamedDir, includingPropertiesForKeys: nil) {
+                    for url in files where url.lastPathComponent.hasPrefix("debug-") {
+                        let dst = activeDir.appendingPathComponent(url.lastPathComponent)
+                        try? fm.moveItem(at: url, to: dst)
+                    }
+                }
+            } else {
+                for page in output.pages where !page.debugOverlaySvg.isEmpty {
+                    let dst = activeDir.appendingPathComponent("debug-\(page.index).svg")
+                    try? Data(page.debugOverlaySvg.utf8).write(to: dst)
+                }
             }
         }
 
@@ -336,6 +566,7 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             isDocumentReady = true
+            cleanupPreviousRenderDirectory()
             applyObscuredInsets(lastTopInset, on: webView)
             if !Self.usesNativeObscuredInsets {
                 webView.callAsyncJavaScript(
@@ -378,6 +609,14 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
             }
         }
 
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+            cleanupPreviousRenderDirectory()
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+            cleanupPreviousRenderDirectory()
+        }
+
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             if message.name == Self.pageMessageName {
                 if let page = message.body as? Int, page >= 1 {
@@ -395,6 +634,35 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
             }
         }
 
+        static func writeShellIndexHTML(
+            to url: URL,
+            pageMetrics: [PreviewPageMetric],
+            fontFaceCSS: String,
+            highlightFillCSS: String,
+            highlightOutlineCSS: String,
+            zoom: Double,
+            topInset: Double
+        ) throws {
+            FileManager.default.createFile(atPath: url.path, contents: nil)
+            let handle = try FileHandle(forWritingTo: url)
+            defer { try? handle.close() }
+            try emitHTMLChunks(
+                pageMetrics: pageMetrics,
+                inlinePages: nil,
+                syncGeometryJSON: nil,
+                selectionModelJSON: nil,
+                fontFaceCSS: fontFaceCSS,
+                highlightFillCSS: highlightFillCSS,
+                highlightOutlineCSS: highlightOutlineCSS,
+                zoom: zoom,
+                topInset: topInset
+            ) { chunk in
+                if !chunk.isEmpty {
+                    try handle.write(contentsOf: chunk)
+                }
+            }
+        }
+
         static func buildHTML(
             pages: [PreviewPageSVG],
             syncGeometry: [PreviewSyncGeometryItem],
@@ -405,38 +673,43 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
             zoom: Double,
             topInset: Double
         ) -> String {
-            let syncGeometryJSON: String = {
-                guard let data = try? JSONEncoder().encode(syncGeometry),
-                      let str = String(data: data, encoding: .utf8) else {
-                    return "[]"
-                }
-                return str.replacingOccurrences(of: "</", with: "<\\/")
-            }()
-            let selectionModelJSON: String = {
-                guard let data = try? JSONEncoder().encode(selectionModel),
-                      let str = String(data: data, encoding: .utf8) else {
-                    return "[]"
-                }
-                return str.replacingOccurrences(of: "</", with: "<\\/")
-            }()
-            let shells = pages.map { page in
-                let w = max(1, page.width)
-                let h = max(1, page.height)
-                let debugLayer: String = page.debugOverlaySvg.isEmpty
-                    ? ""
-                    : "<svg class=\"scene-debug-overlay\" viewBox=\"0 0 \(w) \(h)\" width=\"\(w)\" height=\"\(h)\" aria-hidden=\"true\">\(page.debugOverlaySvg)</svg>"
-                return """
-                <div class="page-shell" data-page-index="\(page.index)" data-base-width="\(w)" data-base-height="\(h)" style="width:\(w * zoom)px;height:\(h * zoom)px;">
-                <div class="scene-page" data-width="\(w)" data-height="\(h)" style="width:\(w)px;height:\(h)px;transform:scale(\(zoom));transform-origin:0 0;">
-                \(page.svg)
-                \(debugLayer)
-                </div>
-                </div>
-                """
-            }.joined(separator: "\n")
+            let syncGeometryJSON = (try? JSONEncoder().encode(syncGeometry)) ?? PreviewRenderOutput.emptyJSONArray
+            let selectionModelJSON = (try? JSONEncoder().encode(selectionModel)) ?? PreviewRenderOutput.emptyJSONArray
+            var buffer = Data()
+            try? emitHTMLChunks(
+                pageMetrics: pages.map(\.metric),
+                inlinePages: pages,
+                syncGeometryJSON: syncGeometryJSON,
+                selectionModelJSON: selectionModelJSON,
+                fontFaceCSS: fontFaceCSS,
+                highlightFillCSS: highlightFillCSS,
+                highlightOutlineCSS: highlightOutlineCSS,
+                zoom: zoom,
+                topInset: topInset
+            ) { chunk in
+                buffer.append(chunk)
+            }
+            return String(data: buffer, encoding: .utf8) ?? ""
+        }
+
+        private static func emitHTMLChunks(
+            pageMetrics: [PreviewPageMetric],
+            inlinePages: [PreviewPageSVG]?,
+            syncGeometryJSON: Data?,
+            selectionModelJSON: Data?,
+            fontFaceCSS: String,
+            highlightFillCSS: String,
+            highlightOutlineCSS: String,
+            zoom: Double,
+            topInset: Double,
+            emit: (Data) throws -> Void
+        ) throws {
+            func emitString(_ string: String) throws {
+                try emit(Data(string.utf8))
+            }
 
             let cssTopInset = Self.usesNativeObscuredInsets ? 0.0 : topInset
-            return """
+            try emitString("""
             <!doctype html>
             <html>
             <head>
@@ -587,115 +860,270 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
             </head>
             <body>
             <div class="pages">
-            \(shells)
-            </div>
-            <script>
-            // Split SVG foreignObject HTML layers into sibling DOM layers to avoid
-            // WebKit foreignObject positioning/compositing bugs (matches web/js/preview/browser_page.js).
-            (function mountAllBrowserPages() {
-              document.querySelectorAll('.scene-page').forEach((shell) => {
-                const svg = shell.firstElementChild;
-                if (!svg || svg.tagName.toLowerCase() !== 'svg') {
-                  shell.dataset.mounted = 'true';
-                  return;
-                }
-                const debugOverlay = shell.querySelector(':scope > svg.scene-debug-overlay');
-                const batches = Array.from(svg.querySelectorAll('foreignObject.scene-html-text'));
-                if (!batches.length) {
-                  shell.dataset.mounted = 'true';
-                  return;
-                }
-                const pageW = Number(shell.dataset.width) || 646;
-                const pageH = Number(shell.dataset.height) || 460;
-                const fragment = document.createDocumentFragment();
-                let start = { node: svg, offset: 0 };
-                function graphics(endNode, endOffset) {
-                  const range = document.createRange();
-                  range.setStart(start.node, start.offset);
-                  range.setEnd(endNode, endOffset);
-                  let content = range.cloneContents();
-                  if (!content.hasChildNodes()) return;
-                  const layer = svg.cloneNode(false);
-                  layer.classList.add('scene-graphics-layer');
-                  layer.setAttribute('role', 'presentation');
-                  layer.removeAttribute('aria-label');
-                  for (const child of Array.from(content.childNodes)) {
-                    if (child.nodeName === 'defs') child.remove();
-                  }
-                  for (let ancestor = range.commonAncestorContainer; ancestor && ancestor !== svg; ancestor = ancestor.parentNode) {
-                    const wrapper = ancestor.cloneNode(false);
-                    wrapper.append(content);
-                    content = wrapper;
-                  }
-                  const defs = svg.querySelector('defs');
-                  if (defs) layer.append(defs.cloneNode(true));
-                  layer.append(content);
-                  fragment.append(layer);
-                }
-                for (const batch of batches) {
-                  const parent = batch.parentNode;
-                  const offset = Array.from(parent.childNodes).indexOf(batch);
-                  graphics(parent, offset);
-                  const ancestors = [];
-                  for (let n = parent; n && n !== svg; n = n.parentNode) ancestors.unshift(n);
-                  const layer = document.createElement('div');
-                  layer.className = 'scene-html-layer';
-                  layer.style.width = pageW + 'px';
-                  layer.style.height = pageH + 'px';
-                  let target = layer;
-                  for (const ancestor of ancestors) {
-                    const wrapper = document.createElement('div');
-                    wrapper.className = 'scene-html-group';
-                    const matrix = ancestor.getAttribute('transform')?.match(/^matrix\\(([^)]+)\\)$/);
-                    if (matrix) wrapper.style.transform = 'matrix(' + matrix[1].trim().split(/[ ,]+/).join(',') + ')';
-                    const opacity = ancestor.getAttribute('opacity');
-                    if (opacity !== null) wrapper.style.opacity = opacity;
-                    const clip = ancestor.getAttribute('clip-path')?.match(/^url\\(#(.+)\\)$/);
-                    const rect = clip && Array.from(svg.querySelectorAll('clipPath')).find((n) => n.id === clip[1])?.firstElementChild;
-                    if (rect) {
-                      const x = Number(rect.getAttribute('x')), y = Number(rect.getAttribute('y'));
-                      const right = x + Number(rect.getAttribute('width')), bottom = y + Number(rect.getAttribute('height'));
-                      wrapper.style.clipPath = 'polygon(' + x + 'px ' + y + 'px,' + right + 'px ' + y + 'px,' + right + 'px ' + bottom + 'px,' + x + 'px ' + bottom + 'px)';
+
+            """)
+
+            for metric in pageMetrics {
+                let w = max(1, metric.width)
+                let h = max(1, metric.height)
+                try emitString("""
+                <div class="page-shell" data-page-index="\(metric.index)" data-base-width="\(w)" data-base-height="\(h)" style="width:\(w * zoom)px;height:\(h * zoom)px;">
+                <div class="scene-page" data-width="\(w)" data-height="\(h)" style="width:\(w)px;height:\(h)px;transform:scale(\(zoom));transform-origin:0 0;"></div>
+                </div>
+
+                """)
+            }
+
+            let useFetchAssets = (inlinePages == nil)
+            let debugFlagsJSON = "[" + pageMetrics.map { $0.hasDebugOverlay ? "true" : "false" }.joined(separator: ",") + "]"
+            try emitString("</div>\n<script>\nwindow.__useFetchAssets = \(useFetchAssets ? "true" : "false");\nwindow.__pageHasDebug = \(debugFlagsJSON);\nwindow.__debugRev = 0;\n")
+
+            if let inlinePages {
+                try emitString("window.__pageSVGs = [")
+                let encoder = JSONEncoder()
+                for (i, page) in inlinePages.enumerated() {
+                    if i > 0 { try emitString(",") }
+                    if let encoded = try? encoder.encode(page.svg) {
+                        try emit(RawJSONExtractor.escapeForInlineScript(encoded))
+                    } else {
+                        try emitString("\"\"")
                     }
-                    target.append(wrapper);
-                    target = wrapper;
-                  }
-                  if (batch.firstElementChild) {
-                    target.append(batch.firstElementChild.cloneNode(true));
-                  }
-                  fragment.append(layer);
-                  start = { node: parent, offset: offset + 1 };
                 }
-                graphics(svg, svg.childNodes.length);
-                shell.replaceChildren(fragment);
-                if (debugOverlay) shell.appendChild(debugOverlay);
-                shell.dataset.mounted = 'true';
-              });
+                try emitString("];\nwindow.__debugOverlays = [")
+                for (i, page) in inlinePages.enumerated() {
+                    if i > 0 { try emitString(",") }
+                    if page.debugOverlaySvg.isEmpty {
+                        try emitString("\"\"")
+                    } else if let encoded = try? encoder.encode(page.debugOverlaySvg) {
+                        try emit(RawJSONExtractor.escapeForInlineScript(encoded))
+                    } else {
+                        try emitString("\"\"")
+                    }
+                }
+                try emitString("];\n")
+            } else {
+                try emitString("window.__pageSVGs = null;\nwindow.__debugOverlays = null;\n")
+            }
+
+            try emitString("""
+            // Virtualized page mounting: keep off-screen pages as empty placeholder shells and
+            // fetch page SVGs on demand via woodblock-preview:// so neither DOM nor JS heap holds
+            // off-screen pages in memory.
+            const __SVG_NS = 'http://www.w3.org/2000/svg';
+            function __setDebugOverlayMarkup(scenePage, markup) {
+              scenePage.querySelector(':scope > svg.scene-debug-overlay')?.remove();
+              if (!markup) return;
+              const w = Number(scenePage.dataset.width) || 646;
+              const h = Number(scenePage.dataset.height) || 460;
+              const svg = document.createElementNS(__SVG_NS, 'svg');
+              svg.setAttribute('class', 'scene-debug-overlay');
+              svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+              svg.setAttribute('width', String(w));
+              svg.setAttribute('height', String(h));
+              svg.setAttribute('aria-hidden', 'true');
+              svg.innerHTML = markup;
+              const syncLayer = scenePage.querySelector(':scope > .preview-sync-layer');
+              if (syncLayer) {
+                scenePage.insertBefore(svg, syncLayer);
+              } else {
+                scenePage.appendChild(svg);
+              }
+            }
+            async function __applyDebugOverlayToScenePage(scenePage, idx, expectedGen, pageShell) {
+              if (!window.__useFetchAssets) {
+                const overlays = window.__debugOverlays;
+                const markup = Array.isArray(overlays) ? overlays[idx] : '';
+                __setDebugOverlayMarkup(scenePage, markup);
+                return;
+              }
+              if (!window.__pageHasDebug?.[idx]) {
+                __setDebugOverlayMarkup(scenePage, '');
+                return;
+              }
+              try {
+                const res = await fetch('debug-' + idx + '.svg?v=' + (window.__debugRev || 0));
+                if (!res.ok) {
+                  __setDebugOverlayMarkup(scenePage, '');
+                  return;
+                }
+                const markup = await res.text();
+                if (pageShell && expectedGen != null && Number(pageShell.dataset.mountGen) !== expectedGen) return;
+                __setDebugOverlayMarkup(scenePage, markup);
+              } catch (_) {}
+            }
+            function __splitForeignObjectLayers(scenePage, rawSvg) {
+              const syncLayer = scenePage.querySelector(':scope > .preview-sync-layer');
+              scenePage.innerHTML = rawSvg;
+              const svg = scenePage.firstElementChild;
+              if (svg && svg.tagName.toLowerCase() === 'svg') {
+                const batches = Array.from(svg.querySelectorAll('foreignObject.scene-html-text'));
+                if (batches.length) {
+                  const pageW = Number(scenePage.dataset.width) || 646;
+                  const pageH = Number(scenePage.dataset.height) || 460;
+                  const fragment = document.createDocumentFragment();
+                  let start = { node: svg, offset: 0 };
+                  function graphics(endNode, endOffset) {
+                    const range = document.createRange();
+                    range.setStart(start.node, start.offset);
+                    range.setEnd(endNode, endOffset);
+                    let content = range.cloneContents();
+                    if (!content.hasChildNodes()) return;
+                    const layer = svg.cloneNode(false);
+                    layer.classList.add('scene-graphics-layer');
+                    layer.setAttribute('role', 'presentation');
+                    layer.removeAttribute('aria-label');
+                    for (const child of Array.from(content.childNodes)) {
+                      if (child.nodeName === 'defs') child.remove();
+                    }
+                    for (let ancestor = range.commonAncestorContainer; ancestor && ancestor !== svg; ancestor = ancestor.parentNode) {
+                      const wrapper = ancestor.cloneNode(false);
+                      wrapper.append(content);
+                      content = wrapper;
+                    }
+                    const defs = svg.querySelector('defs');
+                    if (defs) layer.append(defs.cloneNode(true));
+                    layer.append(content);
+                    fragment.append(layer);
+                  }
+                  for (const batch of batches) {
+                    const parent = batch.parentNode;
+                    const offset = Array.from(parent.childNodes).indexOf(batch);
+                    graphics(parent, offset);
+                    const ancestors = [];
+                    for (let n = parent; n && n !== svg; n = n.parentNode) ancestors.unshift(n);
+                    const layer = document.createElement('div');
+                    layer.className = 'scene-html-layer';
+                    layer.style.width = pageW + 'px';
+                    layer.style.height = pageH + 'px';
+                    let target = layer;
+                    for (const ancestor of ancestors) {
+                      const wrapper = document.createElement('div');
+                      wrapper.className = 'scene-html-group';
+                      const matrix = ancestor.getAttribute('transform')?.match(/^matrix\\(([^)]+)\\)$/);
+                      if (matrix) wrapper.style.transform = 'matrix(' + matrix[1].trim().split(/[ ,]+/).join(',') + ')';
+                      const opacity = ancestor.getAttribute('opacity');
+                      if (opacity !== null) wrapper.style.opacity = opacity;
+                      const clip = ancestor.getAttribute('clip-path')?.match(/^url\\(#(.+)\\)$/);
+                      const rect = clip && Array.from(svg.querySelectorAll('clipPath')).find((n) => n.id === clip[1])?.firstElementChild;
+                      if (rect) {
+                        const x = Number(rect.getAttribute('x')), y = Number(rect.getAttribute('y'));
+                        const right = x + Number(rect.getAttribute('width')), bottom = y + Number(rect.getAttribute('height'));
+                        wrapper.style.clipPath = 'polygon(' + x + 'px ' + y + 'px,' + right + 'px ' + y + 'px,' + right + 'px ' + bottom + 'px,' + x + 'px ' + bottom + 'px)';
+                      }
+                      target.append(wrapper);
+                      target = wrapper;
+                    }
+                    if (batch.firstElementChild) {
+                      target.append(batch.firstElementChild.cloneNode(true));
+                    }
+                    fragment.append(layer);
+                    start = { node: parent, offset: offset + 1 };
+                  }
+                  graphics(svg, svg.childNodes.length);
+                  scenePage.replaceChildren(fragment);
+                }
+              }
+              if (syncLayer) scenePage.appendChild(syncLayer);
+            }
+            const __inflightMounts = new Map();
+            function __mountBrowserPage(pageShell) {
+              if (!pageShell) return Promise.resolve();
+              if (pageShell.dataset.mounted === 'true') return Promise.resolve();
+              const existing = __inflightMounts.get(pageShell);
+              if (existing) return existing;
+              const scenePage = pageShell.querySelector('.scene-page');
+              if (!scenePage) return Promise.resolve();
+              const idx = Number(pageShell.dataset.pageIndex);
+              const gen = (Number(pageShell.dataset.mountGen) || 0) + 1;
+              pageShell.dataset.mountGen = String(gen);
+
+              if (!window.__useFetchAssets) {
+                const rawSvg = Array.isArray(window.__pageSVGs) ? window.__pageSVGs[idx] : '';
+                if (rawSvg) {
+                  __splitForeignObjectLayers(scenePage, rawSvg);
+                  __applyDebugOverlayToScenePage(scenePage, idx, gen, pageShell);
+                }
+                pageShell.dataset.mounted = 'true';
+                scenePage.dataset.mounted = 'true';
+                return Promise.resolve();
+              }
+
+              const promise = (async () => {
+                try {
+                  const res = await fetch('page-' + idx + '.svg');
+                  if (!res.ok) return;
+                  const rawSvg = await res.text();
+                  if (Number(pageShell.dataset.mountGen) !== gen) return;
+                  __splitForeignObjectLayers(scenePage, rawSvg);
+                  pageShell.dataset.mounted = 'true';
+                  scenePage.dataset.mounted = 'true';
+                  await __applyDebugOverlayToScenePage(scenePage, idx, gen, pageShell);
+                } catch (_) {
+                } finally {
+                  if (__inflightMounts.get(pageShell) === promise) {
+                    __inflightMounts.delete(pageShell);
+                  }
+                }
+              })();
+              __inflightMounts.set(pageShell, promise);
+              return promise;
+            }
+            function __unmountBrowserPage(pageShell) {
+              if (!pageShell) return;
+              const sel = window.getSelection();
+              if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
+                try {
+                  if (sel.getRangeAt(0).intersectsNode(pageShell)) return;
+                } catch (_) {}
+              }
+              const nextGen = (Number(pageShell.dataset.mountGen) || 0) + 1;
+              pageShell.dataset.mountGen = String(nextGen);
+              __inflightMounts.delete(pageShell);
+              if (pageShell.dataset.mounted !== 'true') return;
+              const scenePage = pageShell.querySelector('.scene-page');
+              if (scenePage) {
+                scenePage.replaceChildren();
+                delete scenePage.dataset.mounted;
+              }
+              delete pageShell.dataset.mounted;
+            }
+            (function initVirtualizedPages() {
+              const shells = Array.from(document.querySelectorAll('.page-shell'));
+              if (!shells.length) return;
+              const initialCount = Math.min(3, shells.length);
+              for (let i = 0; i < initialCount; i += 1) {
+                __mountBrowserPage(shells[i]);
+              }
+              if (typeof IntersectionObserver === 'undefined') {
+                shells.forEach(__mountBrowserPage);
+                return;
+              }
+              const mountObserver = new IntersectionObserver((entries) => {
+                for (const entry of entries) {
+                  if (entry.isIntersecting) {
+                    __mountBrowserPage(entry.target);
+                  } else {
+                    __unmountBrowserPage(entry.target);
+                  }
+                }
+              }, { rootMargin: '150% 0px' });
+              shells.forEach((s) => mountObserver.observe(s));
             })();
             window.__setDebugOverlays = function(overlays) {
-              const SVG_NS = 'http://www.w3.org/2000/svg';
-              document.querySelectorAll('.page-shell').forEach((pageShell) => {
+              window.__debugOverlays = Array.isArray(overlays) ? overlays : [];
+              document.querySelectorAll('.page-shell[data-mounted="true"]').forEach((pageShell) => {
                 const idx = Number(pageShell.dataset.pageIndex);
                 const scenePage = pageShell.querySelector('.scene-page');
-                if (!scenePage) return;
-                scenePage.querySelector(':scope > svg.scene-debug-overlay')?.remove();
-                const markup = Array.isArray(overlays) ? overlays[idx] : '';
-                if (!markup) return;
-                const w = Number(scenePage.dataset.width) || 646;
-                const h = Number(scenePage.dataset.height) || 460;
-                const svg = document.createElementNS(SVG_NS, 'svg');
-                svg.setAttribute('class', 'scene-debug-overlay');
-                svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
-                svg.setAttribute('width', String(w));
-                svg.setAttribute('height', String(h));
-                svg.setAttribute('aria-hidden', 'true');
-                svg.innerHTML = markup;
-                const syncLayer = scenePage.querySelector(':scope > .preview-sync-layer');
-                if (syncLayer) {
-                  scenePage.insertBefore(svg, syncLayer);
-                } else {
-                  scenePage.appendChild(svg);
-                }
+                if (scenePage) __applyDebugOverlayToScenePage(scenePage, idx, Number(pageShell.dataset.mountGen), pageShell);
+              });
+            };
+            window.__refreshDebugOverlays = function(flags, rev) {
+              window.__pageHasDebug = Array.isArray(flags) ? flags : [];
+              window.__debugRev = Number(rev) || 0;
+              document.querySelectorAll('.page-shell[data-mounted="true"]').forEach((pageShell) => {
+                const idx = Number(pageShell.dataset.pageIndex);
+                const scenePage = pageShell.querySelector('.scene-page');
+                if (scenePage) __applyDebugOverlayToScenePage(scenePage, idx, Number(pageShell.dataset.mountGen), pageShell);
               });
             };
             window.__applyTopInset = function(px) {
@@ -721,6 +1149,7 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
             window.__scrollToPage = function(idx) {
               const target = document.querySelector('.page-shell[data-page-index="' + idx + '"]');
               if (target) {
+                __mountBrowserPage(target);
                 __programmaticScrollUntil = Date.now() + 500;
                 target.scrollIntoView({ behavior: 'smooth', block: 'start' });
               }
@@ -753,24 +1182,96 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
             })();
 
             // Bidirectional Editor <-> Preview sync (Go to Preview highlights & Go to Source hit-testing)
-            window.__syncGeometry = \(syncGeometryJSON);
-            window.__selectionEntries = \(selectionModelJSON);
+            """)
+
+            if let syncGeometryJSON {
+                try emitString("window.__syncGeometry = ")
+                try emit(RawJSONExtractor.escapeForInlineScript(syncGeometryJSON))
+                try emitString(";\n")
+            } else {
+                try emitString("window.__syncGeometry = null;\n")
+            }
+
+            if let selectionModelJSON {
+                try emitString("window.__selectionEntries = ")
+                try emit(RawJSONExtractor.escapeForInlineScript(selectionModelJSON))
+                try emitString(";\n")
+            } else {
+                try emitString("window.__selectionEntries = null;\n")
+            }
+
+            try emitString("""
+            let __syncGeometryPromise = null;
+            async function __ensureSyncGeometry() {
+              if (Array.isArray(window.__syncGeometry)) return window.__syncGeometry;
+              if (!window.__useFetchAssets) return [];
+              if (!__syncGeometryPromise) {
+                __syncGeometryPromise = fetch('sync.json')
+                  .then((r) => (r.ok ? r.json() : []))
+                  .then((arr) => {
+                    window.__syncGeometry = Array.isArray(arr) ? arr : [];
+                    return window.__syncGeometry;
+                  })
+                  .catch(() => {
+                    window.__syncGeometry = [];
+                    return [];
+                  });
+              }
+              return __syncGeometryPromise;
+            }
 
             // Reading-order preview text selection & copy (matches web/js/preview/selection.js)
             const __previewSelectionAPI = (function installPreviewSelection() {
               const root = document.querySelector('.pages');
-              const rawEntries = Array.isArray(window.__selectionEntries) ? window.__selectionEntries : [];
-              const entries = rawEntries.map((e, idx) => ({
-                id: String(e.id ?? ''),
-                index: idx,
-                text: String(e.text ?? ''),
-                suffix: String(e.suffix ?? ''),
-                breakAfter: Boolean(e.breakAfter),
-                source: e.source ?? null,
-              }));
-              const byId = new Map(entries.map((e) => [e.id, e]));
-              const model = { entries, byId };
-              if (!root || !entries.length) {
+              let model = null;
+              let prefetchPromise = null;
+
+              function buildModel(rawEntries) {
+                const list = Array.isArray(rawEntries) ? rawEntries : [];
+                const entries = list.map((e, idx) => ({
+                  id: String(e.id ?? ''),
+                  index: idx,
+                  text: String(e.text ?? ''),
+                  suffix: String(e.suffix ?? ''),
+                  breakAfter: Boolean(e.breakAfter),
+                  source: e.source ?? null,
+                }));
+                const byId = new Map(entries.map((e) => [e.id, e]));
+                return { entries, byId };
+              }
+
+              function prefetchModel() {
+                if (model || !window.__useFetchAssets || prefetchPromise) return;
+                prefetchPromise = fetch('selection.json')
+                  .then((r) => (r.ok ? r.json() : []))
+                  .then((arr) => {
+                    if (!model) model = buildModel(arr);
+                  })
+                  .catch(() => {});
+              }
+
+              function ensureModelSync() {
+                if (model) return model;
+                if (Array.isArray(window.__selectionEntries)) {
+                  model = buildModel(window.__selectionEntries);
+                  return model;
+                }
+                if (window.__useFetchAssets) {
+                  try {
+                    const xhr = new XMLHttpRequest();
+                    xhr.open('GET', 'selection.json', false);
+                    xhr.send(null);
+                    if (xhr.status === 200 && xhr.responseText) {
+                      model = buildModel(JSON.parse(xhr.responseText));
+                      return model;
+                    }
+                  } catch (_) {}
+                }
+                model = { entries: [], byId: new Map() };
+                return model;
+              }
+
+              if (!root) {
                 return {
                   getSelectedText: () => '',
                   getSelectedSources: () => [],
@@ -778,6 +1279,10 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
               }
 
               root.tabIndex = 0;
+              document.addEventListener('selectionchange', () => {
+                const sel = window.getSelection();
+                if (sel && !sel.isCollapsed) prefetchModel();
+              });
               const graphemes = typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
                 ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
                 : null;
@@ -793,10 +1298,12 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
               }
 
               function previewSelectionText(a, b) {
+                const m = ensureModelSync();
+                if (!m.entries.length) return '';
                 if (a.index > b.index || (a.index === b.index && a.offset > b.offset)) [a, b] = [b, a];
                 const parts = [];
                 for (let i = a.index; i <= b.index; i += 1) {
-                  const n = model.entries[i];
+                  const n = m.entries[i];
                   const start = snap(n.text, i === a.index ? a.offset : 0, false);
                   const end = snap(n.text, i === b.index ? b.offset : n.text.length, true);
                   if (end > start) parts.push(n.text.slice(start, end) + (end === n.text.length ? n.suffix : ''));
@@ -806,11 +1313,12 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
               }
 
               function previewRunEndpoint(mapping, offset, end = false) {
+                const m = ensureModelSync();
                 let remaining = Math.max(0, offset);
                 for (let i = 0; i < mapping.length; i += 1) {
                   const [id, length] = mapping[i];
                   if (remaining < length || (remaining === length && (end || i === mapping.length - 1))) {
-                    const entry = model.byId.get(id);
+                    const entry = m.byId.get(id);
                     return entry && { index: entry.index, offset: Math.min(remaining, length) };
                   }
                   remaining -= length;
@@ -819,9 +1327,10 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
               }
 
               function endpoint(node, offset, end = false) {
-                if (!node) return null;
+                const m = ensureModelSync();
+                if (!node || !m.entries.length) return null;
                 if (node === root || node === document.body || node === document.documentElement) {
-                  const entry = offset === 0 ? model.entries[0] : model.entries[model.entries.length - 1];
+                  const entry = offset === 0 ? m.entries[0] : m.entries[m.entries.length - 1];
                   return entry && { index: entry.index, offset: offset === 0 ? 0 : entry.text.length };
                 }
                 const run = (node.nodeType === 1 ? node : node.parentElement)?.closest('[data-scene-run]');
@@ -858,7 +1367,7 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
                   }
                 }
                 if (!element || !root.contains(element)) return null;
-                const entry = model.byId.get(element.dataset.sceneText);
+                const entry = m.byId.get(element.dataset.sceneText);
                 if (node.nodeType === 3 && node.parentElement !== element) {
                   const before = document.createRange();
                   before.setStart(element, 0);
@@ -898,12 +1407,15 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
                 if (event.button === 0 && !event.shiftKey &&
                     !event.target?.closest?.('[data-scene-text][data-selectable="true"], [data-scene-run][data-selectable="true"]')) {
                   window.getSelection()?.removeAllRanges();
+                } else if (event.button === 0) {
+                  prefetchModel();
                 }
               });
 
               document.addEventListener('keydown', (event) => {
                 if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'a') {
                   event.preventDefault();
+                  prefetchModel();
                   const range = document.createRange();
                   range.selectNodeContents(root);
                   const selection = window.getSelection();
@@ -919,19 +1431,21 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
                   return previewSelectionText(resolved.a, resolved.b);
                 },
                 getSelectedSources() {
+                  const m = ensureModelSync();
+                  if (!m.entries.length) return [];
                   const resolved = resolveSelectionEndpoints();
                   if (!resolved) return [];
                   let { a, b } = resolved;
                   if (a.index > b.index || (a.index === b.index && a.offset > b.offset)) [a, b] = [b, a];
                   let startIdx = a.index;
                   let endIdx = b.index;
-                  if (startIdx < endIdx && a.offset >= model.entries[startIdx].text.length) startIdx += 1;
+                  if (startIdx < endIdx && a.offset >= m.entries[startIdx].text.length) startIdx += 1;
                   if (endIdx > startIdx && b.offset === 0) endIdx -= 1;
                   if (startIdx === endIdx && a.offset >= b.offset) return [];
                   const sources = [];
                   const seen = new Set();
                   for (let i = startIdx; i <= endIdx; i += 1) {
-                    const src = model.entries[i]?.source;
+                    const src = m.entries[i]?.source;
                     if (!src || src.line == null) continue;
                     const key = (src.file ?? '') + ':' + src.line + ':' + (src.charIndex ?? '');
                     if (!seen.has(key)) {
@@ -1084,9 +1598,9 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
               return rects;
             }
 
-            window.__highlightPreviewTargets = function(targets, activeFile, showOverlay) {
+            window.__highlightPreviewTargets = async function(targets, activeFile, showOverlay) {
               window.__clearPreviewHighlights();
-              const geometry = window.__syncGeometry || [];
+              const geometry = await __ensureSyncGeometry();
               if (!targets || !targets.length || !geometry.length) return false;
 
               const targetKeys = new Set();
@@ -1126,8 +1640,10 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
               let firstShell = null;
               for (const [pageIndex, items] of byPage.entries()) {
                 const pageShell = document.querySelector('.page-shell[data-page-index="' + pageIndex + '"]');
-                const scenePage = pageShell?.querySelector('.scene-page');
-                if (!pageShell || !scenePage) continue;
+                if (!pageShell) continue;
+                await __mountBrowserPage(pageShell);
+                const scenePage = pageShell.querySelector('.scene-page');
+                if (!scenePage) continue;
                 if (!firstShell) firstShell = pageShell;
                 if (showOverlay) {
                   const layer = document.createElement('div');
@@ -1154,7 +1670,7 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
               return true;
             };
 
-            function __resolveSourcesFromSelection() {
+            async function __resolveSourcesFromSelection() {
               const modelSources = __previewSelectionAPI.getSelectedSources();
               if (modelSources.length) return modelSources;
               const sel = window.getSelection();
@@ -1163,7 +1679,7 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
               const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0.5 && r.height > 0.5);
               if (!rects.length) return [];
 
-              const geometry = window.__syncGeometry || [];
+              const geometry = await __ensureSyncGeometry();
               const found = [];
               const seen = new Set();
               const shells = Array.from(document.querySelectorAll('.page-shell'));
@@ -1203,9 +1719,9 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
               return found;
             }
 
-            function __resolveSourcesAtPoint(clientX, clientY) {
+            async function __resolveSourcesAtPoint(clientX, clientY) {
               const shells = Array.from(document.querySelectorAll('.page-shell'));
-              const geometry = window.__syncGeometry || [];
+              const geometry = await __ensureSyncGeometry();
               for (const shell of shells) {
                 const scenePage = shell.querySelector('.scene-page');
                 if (!scenePage) continue;
@@ -1244,10 +1760,10 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
               window.webkit?.messageHandlers?.previewGoToSource?.postMessage(JSON.stringify(sources));
             }
 
-            window.__triggerGoToSourceFromContextMenu = function() {
-              let sources = __resolveSourcesFromSelection();
+            window.__triggerGoToSourceFromContextMenu = async function() {
+              let sources = await __resolveSourcesFromSelection();
               if (!sources.length && window.__lastContextClientPoint) {
-                sources = __resolveSourcesAtPoint(window.__lastContextClientPoint.x, window.__lastContextClientPoint.y);
+                sources = await __resolveSourcesAtPoint(window.__lastContextClientPoint.x, window.__lastContextClientPoint.y);
               }
               if (sources.length) {
                 window.getSelection()?.removeAllRanges();
@@ -1255,10 +1771,10 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
               }
             };
 
-            document.addEventListener('dblclick', (e) => {
-              let sources = __resolveSourcesFromSelection();
+            document.addEventListener('dblclick', async (e) => {
+              let sources = await __resolveSourcesFromSelection();
               if (!sources.length) {
-                sources = __resolveSourcesAtPoint(e.clientX, e.clientY);
+                sources = await __resolveSourcesAtPoint(e.clientX, e.clientY);
               }
               if (sources.length) {
                 __postGoToSource(sources);
@@ -1279,6 +1795,6 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
             </script>
             </body>
             </html>
-            """
+            """)
         }
 }

@@ -85,7 +85,7 @@ final class PreviewViewController: NSViewController {
         let placeholderView = placeholderController.view
         placeholderView.autoresizingMask = [.width, .height]
         placeholderView.frame = container.bounds
-        placeholderView.isHidden = !document.state.previewPages.isEmpty
+        placeholderView.isHidden = document.state.hasPreviewPages
         container.addSubview(placeholderView)
         self.placeholderView = placeholderView
 
@@ -98,7 +98,7 @@ final class PreviewViewController: NSViewController {
         addChild(errorBannerController)
         let errorBannerView = errorBannerController.view
         errorBannerView.translatesAutoresizingMaskIntoConstraints = false
-        errorBannerView.isHidden = document.state.previewErrorMessage == nil || document.state.previewPages.isEmpty
+        errorBannerView.isHidden = document.state.previewErrorMessage == nil || !document.state.hasPreviewPages
         container.addSubview(errorBannerView)
         self.errorBannerView = errorBannerView
 
@@ -188,7 +188,7 @@ final class PreviewViewController: NSViewController {
 
     override func viewDidAppear() {
         super.viewDidAppear()
-        if document.state.previewPages.isEmpty && !document.state.isRenderingPreview {
+        if !document.state.hasPreviewPages && !document.state.isRenderingPreview {
             refreshPreview(debounceMs: 0)
         }
     }
@@ -220,27 +220,14 @@ final class PreviewViewController: NSViewController {
 
     private func syncWebViewState() {
         let state = document.state
-        let hasPages = !state.previewPages.isEmpty
+        let hasPages = state.hasPreviewPages
         placeholderView?.isHidden = hasPages
         errorBannerView?.isHidden = state.previewErrorMessage == nil || !hasPages
 
         guard hasPages, let webCoordinator else { return }
         let settings = AppSettings.shared
-        let sourceKey = (state.previewAssetURL ?? state.fileURL)?.standardizedFileURL.path ?? ""
         let inset = Double(effectiveTopInset)
 
-        webCoordinator.loadIfNeeded(
-            pages: state.previewPages,
-            syncGeometry: state.previewSyncGeometry,
-            selectionModel: state.previewSelectionModel,
-            fontFaceCSS: state.previewFontFaceCSS,
-            highlightFillCSS: settings.resolvedPreviewHighlightFillCSS,
-            highlightOutlineCSS: settings.resolvedPreviewHighlightOutlineCSS,
-            zoom: state.previewZoom,
-            revision: state.previewRevision,
-            sourceKey: sourceKey,
-            topInset: inset
-        )
         webCoordinator.applyZoomIfNeeded(state.previewZoom)
         webCoordinator.applyTopInsetIfNeeded(inset)
         webCoordinator.applyHighlightColorsIfNeeded(
@@ -271,7 +258,7 @@ final class PreviewViewController: NSViewController {
         let state = document.state
         let settings = AppSettings.shared
         withObservationTracking {
-            _ = state.previewPages.count
+            _ = state.previewPageMetrics.count
             _ = state.previewRevision
             _ = state.previewZoom
             _ = state.previewErrorMessage
@@ -358,21 +345,31 @@ final class PreviewViewController: NSViewController {
                     self.document.state.isRenderingPreview = false
                 }
             }
+            let streamDirectory = self.webCoordinator?.makeRenderDirectory()
             do {
                 let output = try await service.render(
                     ctexSource: source,
                     activeFileURL: fileURL,
                     projectRoot: root,
                     debugOptions: debugOptions,
-                    fileOverrides: fileOverrides
+                    fileOverrides: fileOverrides,
+                    streamDirectory: streamDirectory
                 )
-                guard !Task.isCancelled, self.renderGeneration == generation else { return }
+                guard !Task.isCancelled, self.renderGeneration == generation else {
+                    if let streamDirectory {
+                        self.webCoordinator?.discardRenderDirectory(streamDirectory)
+                    }
+                    return
+                }
 
-                self.document.state.previewPages = output.pages
-                self.document.state.previewSyncGeometry = output.syncGeometry
-                self.document.state.previewSelectionModel = output.selectionModel
-                self.document.state.previewFontFaceCSS = output.fontFaceCSS
-                self.document.state.totalPages = max(1, output.pages.count)
+                // If the render didn't use the stream directory (e.g. SVG/raster asset or mock), clean it up.
+                if let streamDirectory, output.streamedDirectory != streamDirectory {
+                    self.webCoordinator?.discardRenderDirectory(streamDirectory)
+                }
+
+                let metrics = output.pageMetrics
+                self.document.state.previewPageMetrics = metrics
+                self.document.state.totalPages = max(1, metrics.count)
                 self.document.state.currentPage = min(
                     max(1, self.document.state.currentPage),
                     self.document.state.totalPages
@@ -383,7 +380,28 @@ final class PreviewViewController: NSViewController {
                 if previewAssetURL == nil {
                     self.document.state.applySceneInspectorItems(output.inspectorItems)
                 }
+
+                // Hand streamed directory (or lightweight in-memory asset) to the web coordinator.
+                if !metrics.isEmpty, let webCoordinator = self.webCoordinator {
+                    let settings = AppSettings.shared
+                    let sourceKey = (self.document.state.previewAssetURL ?? self.document.state.fileURL)?.standardizedFileURL.path ?? ""
+                    webCoordinator.loadIfNeeded(
+                        output: output,
+                        highlightFillCSS: settings.resolvedPreviewHighlightFillCSS,
+                        highlightOutlineCSS: settings.resolvedPreviewHighlightOutlineCSS,
+                        zoom: self.document.state.previewZoom,
+                        revision: self.document.state.previewRevision,
+                        sourceKey: sourceKey,
+                        topInset: Double(self.effectiveTopInset)
+                    )
+                } else if let streamedDir = output.streamedDirectory {
+                    self.webCoordinator?.discardRenderDirectory(streamedDir)
+                }
+                self.syncWebViewState()
             } catch {
+                if let streamDirectory {
+                    self.webCoordinator?.discardRenderDirectory(streamDirectory)
+                }
                 guard !Task.isCancelled, self.renderGeneration == generation else { return }
                 self.document.state.previewErrorMessage = error.localizedDescription
             }

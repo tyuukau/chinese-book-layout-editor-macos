@@ -13,7 +13,20 @@ private final class WelcomeWindow: NSWindow {
 
 @MainActor
 final class WelcomeWindowController: NSWindowController {
-    static let shared = WelcomeWindowController()
+    private static var _shared: WelcomeWindowController?
+
+    static var shared: WelcomeWindowController {
+        if let existing = _shared {
+            return existing
+        }
+        let created = WelcomeWindowController()
+        _shared = created
+        return created
+    }
+
+    static func dismissIfLoaded() {
+        _shared?.dismiss()
+    }
 
     private static let windowSize = NSSize(width: 740, height: 460)
 

@@ -34,8 +34,8 @@ final class NativeFontBoundsService: @unchecked Sendable {
         var runs: [String: [Int]] = [:]
     }
 
-    private static let maxCachedFonts = 64
-    private static let maxCachedRunsPerFont = 8192
+    private static let maxCachedFonts = 16
+    private static let maxCachedRunsPerFont = 4096
 
     private let lock = NSLock()
     private var cache: [String: CachedFontMetrics] = [:]

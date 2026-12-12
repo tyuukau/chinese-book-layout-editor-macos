@@ -113,12 +113,10 @@ final class CtexDocumentState {
     var totalPages: Int = 1
     var isAutoPreviewEnabled: Bool { AppSettings.shared.autoRenderPreview }
     var lastRenderTimestamp: Date?
-    var previewPages: [PreviewPageSVG] = []
-    var previewSyncGeometry: [PreviewSyncGeometryItem] = []
-    var previewSelectionModel: [PreviewSelectionEntry] = []
+    var previewPageMetrics: [PreviewPageMetric] = []
+    var hasPreviewPages: Bool { !previewPageMetrics.isEmpty }
     var pendingPreviewHighlight: PreviewHighlightRequest?
     var previewDebugOptions = PreviewDebugOptions()
-    var previewFontFaceCSS: String = ""
     var isRenderingPreview: Bool = false
     var previewErrorMessage: String?
     var previewRevision: Int = 0
@@ -150,9 +148,9 @@ final class CtexDocumentState {
 
     func fitPreviewToWidth() {
         guard previewViewportWidth > 64 else { return }
-        let pageIndex = max(0, min(previewPages.count - 1, currentPage - 1))
-        let baseWidth: Double = previewPages.indices.contains(pageIndex)
-            ? max(1, previewPages[pageIndex].width)
+        let pageIndex = max(0, min(previewPageMetrics.count - 1, currentPage - 1))
+        let baseWidth: Double = previewPageMetrics.indices.contains(pageIndex)
+            ? max(1, previewPageMetrics[pageIndex].width)
             : 646
         let availableWidth = max(100, Double(previewViewportWidth) - 48)
         let fitZoom = max(0.05, min(4.0, availableWidth / baseWidth))

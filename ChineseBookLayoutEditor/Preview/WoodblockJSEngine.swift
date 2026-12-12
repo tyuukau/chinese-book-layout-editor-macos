@@ -1,3 +1,5 @@
+import CryptoKit
+import Darwin
 import Foundation
 @preconcurrency import JavaScriptCore
 import os
@@ -45,8 +47,11 @@ actor WoodblockJSEngine {
     private var context: JSContext?
     private var isExecuting = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var pendingGCTask: Task<Void, Never>?
 
     private func acquireGate() async {
+        pendingGCTask?.cancel()
+        pendingGCTask = nil
         if !isExecuting {
             isExecuting = true
             return
@@ -63,6 +68,28 @@ actor WoodblockJSEngine {
         } else {
             isExecuting = false
         }
+    }
+
+    /// Schedules a deferred `JSGarbageCollect` after renders pause so instant re-renders
+    /// incur zero GC latency while stale AST/scene/SVG/JSON garbage is still reclaimed.
+    private func scheduleDeferredGC(delayMs: UInt64 = 1500) {
+        pendingGCTask?.cancel()
+        pendingGCTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: delayMs * 1_000_000)
+            guard !Task.isCancelled, let self else { return }
+            await self.collectGarbageIfIdle()
+        }
+    }
+
+    private func collectGarbageIfIdle() async {
+        guard !isExecuting, let ctx = context else { return }
+        isExecuting = true
+        defer { releaseGate() }
+        autoreleasepool {
+            JSGarbageCollect(ctx.jsGlobalContextRef)
+        }
+        // Return empty freed libmalloc pages from peak render allocations back to macOS.
+        Darwin.malloc_zone_pressure_relief(nil, 0)
     }
 
     private func withSerializedJS<T>(_ body: (JSContext) throws -> T) async throws -> T {
@@ -163,8 +190,27 @@ actor WoodblockJSEngine {
             payloadJSON: payloadJSON,
             projectRoot: projectRoot,
             engineRoot: engineRoot,
-            fileOverrides: fileOverrides
+            fileOverrides: fileOverrides,
+            streamDirectory: nil
+        ).data
+    }
+
+    func renderStreamed(
+        payloadJSON: String,
+        projectRoot: URL?,
+        engineRoot: URL?,
+        fileOverrides: [URL: String] = [:],
+        outputDirectory: URL
+    ) async throws -> (data: Data, baseSVGsDigest: Data) {
+        let result = try await invoke(
+            method: "render",
+            payloadJSON: payloadJSON,
+            projectRoot: projectRoot,
+            engineRoot: engineRoot,
+            fileOverrides: fileOverrides,
+            streamDirectory: outputDirectory
         )
+        return (result.data, result.baseSVGsDigest ?? Data())
     }
 
     func diagnose(
@@ -177,8 +223,9 @@ actor WoodblockJSEngine {
             payloadJSON: payloadJSON,
             projectRoot: projectRoot,
             engineRoot: nil,
-            fileOverrides: fileOverrides
-        )
+            fileOverrides: fileOverrides,
+            streamDirectory: nil
+        ).data
     }
 
     func findPreviewTargets(
@@ -361,8 +408,9 @@ actor WoodblockJSEngine {
         payloadJSON: String,
         projectRoot: URL?,
         engineRoot: URL?,
-        fileOverrides: [URL: String] = [:]
-    ) async throws -> Data {
+        fileOverrides: [URL: String] = [:],
+        streamDirectory: URL? = nil
+    ) async throws -> (data: Data, baseSVGsDigest: Data?) {
         await acquireGate()
         defer { releaseGate() }
 
@@ -375,7 +423,14 @@ actor WoodblockJSEngine {
             uniqueKeysWithValues: fileOverrides.map { (ProjectFileService.canonicalURL($0.key), $0.value) }
         )
 
-        return try await withCheckedThrowingContinuation { continuation in
+        if let streamDirectory {
+            try FileManager.default.createDirectory(at: streamDirectory, withIntermediateDirectories: true)
+        }
+        let svgHasherBox: OSAllocatedUnfairLock<SHA256>? = streamDirectory != nil
+            ? OSAllocatedUnfairLock(initialState: SHA256())
+            : nil
+
+        let resultData: Data = try await withCheckedThrowingContinuation { continuation in
             let resumed = OSAllocatedUnfairLock(initialState: false)
             let resumeOnce: @Sendable (Result<Data, Error>) -> Void = { result in
                 let shouldResume = resumed.withLock { alreadyResumed -> Bool in
@@ -393,77 +448,83 @@ actor WoodblockJSEngine {
             }
 
             let readFileBlock: @convention(block) (String) -> [String: Any] = { relPath in
-                guard let root = normalizedRoot else {
-                    return [
-                        "ok": false,
-                        "error": "Included file \"\(relPath)\" could not be loaded without a project folder."
-                    ]
-                }
-                let candidate = root.appendingPathComponent(relPath).resolvingSymlinksInPath().standardizedFileURL
-                let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
-                guard candidate.path.hasPrefix(rootPrefix) || candidate.path == root.path else {
-                    return [
-                        "ok": false,
-                        "error": "Included file \"\(relPath)\" escapes the project folder."
-                    ]
-                }
-                let canonicalCandidate = ProjectFileService.canonicalURL(candidate)
-                if let overrideContent = canonicalOverrides[canonicalCandidate] {
-                    return ["ok": true, "content": overrideContent]
-                }
-                do {
-                    let content = try String(contentsOf: candidate, encoding: .utf8)
-                    return ["ok": true, "content": content]
-                } catch {
-                    return [
-                        "ok": false,
-                        "error": "Included file \"\(relPath)\" was not found."
-                    ]
+                autoreleasepool {
+                    guard let root = normalizedRoot else {
+                        return [
+                            "ok": false,
+                            "error": "Included file \"\(relPath)\" could not be loaded without a project folder."
+                        ]
+                    }
+                    let candidate = root.appendingPathComponent(relPath).resolvingSymlinksInPath().standardizedFileURL
+                    let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+                    guard candidate.path.hasPrefix(rootPrefix) || candidate.path == root.path else {
+                        return [
+                            "ok": false,
+                            "error": "Included file \"\(relPath)\" escapes the project folder."
+                        ]
+                    }
+                    let canonicalCandidate = ProjectFileService.canonicalURL(candidate)
+                    if let overrideContent = canonicalOverrides[canonicalCandidate] {
+                        return ["ok": true, "content": overrideContent]
+                    }
+                    do {
+                        let content = try String(contentsOf: candidate, encoding: .utf8)
+                        return ["ok": true, "content": content]
+                    } catch {
+                        return [
+                            "ok": false,
+                            "error": "Included file \"\(relPath)\" was not found."
+                        ]
+                    }
                 }
             }
 
             let computeBoundsBlock: @convention(block) (String, String) -> String = { queriesJSON, fontDefsJSON in
-                func encodeErrorJSON(_ message: String) -> String {
-                    let payload: [String: Any] = [
-                        "fonts": NSNull(),
-                        "warnings": [],
-                        "error": message
-                    ]
-                    if let data = try? JSONSerialization.data(withJSONObject: payload),
-                       let str = String(data: data, encoding: .utf8) {
-                        return str
+                autoreleasepool {
+                    func encodeErrorJSON(_ message: String) -> String {
+                        let payload: [String: Any] = [
+                            "fonts": NSNull(),
+                            "warnings": [],
+                            "error": message
+                        ]
+                        if let data = try? JSONSerialization.data(withJSONObject: payload),
+                           let str = String(data: data, encoding: .utf8) {
+                            return str
+                        }
+                        return "{\"fonts\":null,\"warnings\":[]}"
                     }
-                    return "{\"fonts\":null,\"warnings\":[]}"
-                }
 
-                guard let qData = queriesJSON.data(using: .utf8),
-                      let queries = try? JSONDecoder().decode([FontBoundsQuery].self, from: qData) else {
-                    return encodeErrorJSON("Invalid font bounds query payload.")
-                }
-                var fontDefs: [String: FontDefinitionInput]?
-                if let fData = fontDefsJSON.data(using: .utf8),
-                   fontDefsJSON != "null" {
-                    fontDefs = try? JSONDecoder().decode([String: FontDefinitionInput].self, from: fData)
-                }
-                do {
-                    let bounds = try NativeFontBoundsService.shared.computeBounds(
-                        queries: queries,
-                        fontDefinitions: fontDefs,
-                        projectRoot: normalizedRoot,
-                        engineRoot: resolvedEngineRoot
-                    )
-                    let encoded = try JSONEncoder().encode(bounds)
-                    return String(data: encoded, encoding: .utf8) ?? encodeErrorJSON("Failed to encode font bounds response.")
-                } catch {
-                    return encodeErrorJSON(error.localizedDescription)
+                    guard let qData = queriesJSON.data(using: .utf8),
+                          let queries = try? JSONDecoder().decode([FontBoundsQuery].self, from: qData) else {
+                        return encodeErrorJSON("Invalid font bounds query payload.")
+                    }
+                    var fontDefs: [String: FontDefinitionInput]?
+                    if let fData = fontDefsJSON.data(using: .utf8),
+                       fontDefsJSON != "null" {
+                        fontDefs = try? JSONDecoder().decode([String: FontDefinitionInput].self, from: fData)
+                    }
+                    do {
+                        let bounds = try NativeFontBoundsService.shared.computeBounds(
+                            queries: queries,
+                            fontDefinitions: fontDefs,
+                            projectRoot: normalizedRoot,
+                            engineRoot: resolvedEngineRoot
+                        )
+                        let encoded = try JSONEncoder().encode(bounds)
+                        return String(data: encoded, encoding: .utf8) ?? encodeErrorJSON("Failed to encode font bounds response.")
+                    } catch {
+                        return encodeErrorJSON(error.localizedDescription)
+                    }
                 }
             }
 
             let onSuccessBlock: @convention(block) (String) -> Void = { jsonString in
-                if let data = jsonString.data(using: .utf8) {
-                    resumeOnce(.success(data))
-                } else {
-                    resumeOnce(.failure(WoodblockJSEngineError.invalidResult))
+                autoreleasepool {
+                    if let data = jsonString.data(using: .utf8) {
+                        resumeOnce(.success(data))
+                    } else {
+                        resumeOnce(.failure(WoodblockJSEngineError.invalidResult))
+                    }
                 }
             }
 
@@ -471,20 +532,53 @@ actor WoodblockJSEngine {
                 resumeOnce(.failure(WoodblockJSEngineError.jsException(errorMessage)))
             }
 
-            guard let host = JSValue(newObjectIn: ctx),
-                  let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
-                  let fn = engineObj.objectForKeyedSubscript(method),
-                  !fn.isUndefined,
-                  let onSuccessVal = JSValue(object: onSuccessBlock as Any, in: ctx),
-                  let onErrorVal = JSValue(object: onErrorBlock as Any, in: ctx) else {
-                resumeOnce(.failure(WoodblockJSEngineError.contextInitializationFailed("Missing WoodblockEngine.\(method)")))
-                return
+            autoreleasepool {
+                guard let host = JSValue(newObjectIn: ctx),
+                      let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
+                      let fn = engineObj.objectForKeyedSubscript(method),
+                      !fn.isUndefined,
+                      let onSuccessVal = JSValue(object: onSuccessBlock as Any, in: ctx),
+                      let onErrorVal = JSValue(object: onErrorBlock as Any, in: ctx) else {
+                    resumeOnce(.failure(WoodblockJSEngineError.contextInitializationFailed("Missing WoodblockEngine.\(method)")))
+                    return
+                }
+
+                host.setObject(readFileBlock as Any, forKeyedSubscript: "readFile" as NSString)
+                host.setObject(computeBoundsBlock as Any, forKeyedSubscript: "computeBounds" as NSString)
+
+                if let streamDirectory, let svgHasherBox {
+                    let writeAssetBlock: @convention(block) (String, String) -> Bool = { filename, content in
+                        autoreleasepool {
+                            guard !filename.isEmpty,
+                                  !filename.contains("/"),
+                                  !filename.contains("\\"),
+                                  filename != ".",
+                                  filename != ".." else {
+                                return false
+                            }
+                            let data = Data(content.utf8)
+                            if filename.hasPrefix("page-"), filename.hasSuffix(".svg") {
+                                svgHasherBox.withLock { hasher in
+                                    hasher.update(data: data)
+                                    hasher.update(data: Data([0]))
+                                }
+                            }
+                            do {
+                                try data.write(to: streamDirectory.appendingPathComponent(filename), options: [])
+                                return true
+                            } catch {
+                                return false
+                            }
+                        }
+                    }
+                    host.setObject(writeAssetBlock as Any, forKeyedSubscript: "writeRenderAsset" as NSString)
+                }
+
+                _ = fn.call(withArguments: [payloadJSON, host, onSuccessVal, onErrorVal])
             }
-
-            host.setObject(readFileBlock as Any, forKeyedSubscript: "readFile" as NSString)
-            host.setObject(computeBoundsBlock as Any, forKeyedSubscript: "computeBounds" as NSString)
-
-            _ = fn.call(withArguments: [payloadJSON, host, onSuccessVal, onErrorVal])
         }
+        let digest = svgHasherBox?.withLock { Data($0.finalize()) }
+        scheduleDeferredGC()
+        return (resultData, digest)
     }
 }

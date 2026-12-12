@@ -2,6 +2,22 @@ import AppKit
 import CoreText
 import Foundation
 
+struct PreviewPageMetric: Identifiable, Hashable, Sendable {
+    let index: Int
+    let width: Double
+    let height: Double
+    let hasDebugOverlay: Bool
+
+    var id: Int { index }
+
+    init(index: Int, width: Double, height: Double, hasDebugOverlay: Bool = false) {
+        self.index = index
+        self.width = width
+        self.height = height
+        self.hasDebugOverlay = hasDebugOverlay
+    }
+}
+
 struct PreviewPageSVG: Identifiable, Hashable, Sendable {
     let index: Int
     let width: Double
@@ -10,6 +26,15 @@ struct PreviewPageSVG: Identifiable, Hashable, Sendable {
     let debugOverlaySvg: String
 
     var id: Int { index }
+
+    var metric: PreviewPageMetric {
+        PreviewPageMetric(
+            index: index,
+            width: width,
+            height: height,
+            hasDebugOverlay: !debugOverlaySvg.isEmpty
+        )
+    }
 
     init(index: Int, width: Double, height: Double, svg: String, debugOverlaySvg: String = "") {
         self.index = index
@@ -69,29 +94,234 @@ struct PreviewHighlightRequest: Equatable, Sendable {
 
 struct PreviewRenderOutput: Sendable {
     let pages: [PreviewPageSVG]
+    let pageMetrics: [PreviewPageMetric]
     let fontFaceCSS: String
     let renderDurationMs: Double
     let inspectorItems: [GlyphInspectorItem]
     let problems: [CtexProblem]
-    let syncGeometry: [PreviewSyncGeometryItem]
-    let selectionModel: [PreviewSelectionEntry]
+    let syncGeometryJSON: Data
+    let selectionModelJSON: Data
+    let streamedDirectory: URL?
+    let baseSVGsDigest: Data?
+
+    static let emptyJSONArray = Data("[]".utf8)
+
+    /// Decodes `syncGeometryJSON` (or streamed `sync.json`) on demand (used by tests; production serves raw JSON to `WKWebView`).
+    var syncGeometry: [PreviewSyncGeometryItem] {
+        let data: Data
+        if let dir = streamedDirectory,
+           let fileData = try? Data(contentsOf: dir.appendingPathComponent("sync.json")) {
+            data = fileData
+        } else {
+            data = syncGeometryJSON
+        }
+        return (try? JSONDecoder().decode([PreviewSyncGeometryItem].self, from: data)) ?? []
+    }
+
+    /// Decodes `selectionModelJSON` (or streamed `selection.json`) on demand (used by tests; production serves raw JSON to `WKWebView`).
+    var selectionModel: [PreviewSelectionEntry] {
+        let data: Data
+        if let dir = streamedDirectory,
+           let fileData = try? Data(contentsOf: dir.appendingPathComponent("selection.json")) {
+            data = fileData
+        } else {
+            data = selectionModelJSON
+        }
+        return (try? JSONDecoder().decode([PreviewSelectionEntry].self, from: data)) ?? []
+    }
 
     init(
         pages: [PreviewPageSVG] = [],
+        pageMetrics: [PreviewPageMetric]? = nil,
         fontFaceCSS: String = "",
         renderDurationMs: Double = 0,
         inspectorItems: [GlyphInspectorItem] = [],
         problems: [CtexProblem] = [],
-        syncGeometry: [PreviewSyncGeometryItem] = [],
-        selectionModel: [PreviewSelectionEntry] = []
+        syncGeometryJSON: Data = PreviewRenderOutput.emptyJSONArray,
+        selectionModelJSON: Data = PreviewRenderOutput.emptyJSONArray,
+        streamedDirectory: URL? = nil,
+        baseSVGsDigest: Data? = nil
     ) {
         self.pages = pages
+        self.pageMetrics = pageMetrics ?? pages.map(\.metric)
         self.fontFaceCSS = fontFaceCSS
         self.renderDurationMs = renderDurationMs
         self.inspectorItems = inspectorItems
         self.problems = problems
-        self.syncGeometry = syncGeometry
-        self.selectionModel = selectionModel
+        self.syncGeometryJSON = syncGeometryJSON
+        self.selectionModelJSON = selectionModelJSON
+        self.streamedDirectory = streamedDirectory
+        self.baseSVGsDigest = baseSVGsDigest
+    }
+}
+
+/// Scans top-level JSON object keys on raw UTF-8 bytes so large arrays like
+/// `syncGeometry` and `selectionModel` can pass straight to `WKWebView`
+/// without decoding tens of thousands of temporary Swift structs.
+enum RawJSONExtractor {
+    static func extractValue(forKey targetKey: String, in data: Data) -> Data? {
+        let keyBytes = Array(targetKey.utf8)
+        return data.withUnsafeBytes { rawBuffer -> Data? in
+            guard let base = rawBuffer.bindMemory(to: UInt8.self).baseAddress else { return nil }
+            let count = rawBuffer.count
+            var i = 0
+
+            func skipWhitespace() {
+                while i < count {
+                    switch base[i] {
+                    case 0x20, 0x09, 0x0A, 0x0D:
+                        i += 1
+                    default:
+                        return
+                    }
+                }
+            }
+
+            func scanString() -> (start: Int, end: Int)? {
+                guard i < count, base[i] == 0x22 else { return nil } // "
+                i += 1
+                let contentStart = i
+                while i < count {
+                    let b = base[i]
+                    if b == 0x5C { // \
+                        i += 2
+                        continue
+                    }
+                    if b == 0x22 { // "
+                        let contentEnd = i
+                        i += 1
+                        return (contentStart, contentEnd)
+                    }
+                    i += 1
+                }
+                return nil
+            }
+
+            func scanValue() -> (start: Int, end: Int)? {
+                skipWhitespace()
+                guard i < count else { return nil }
+                let start = i
+                let first = base[i]
+                if first == 0x7B || first == 0x5B { // { or [
+                    var depth = 0
+                    while i < count {
+                        let b = base[i]
+                        if b == 0x22 { // "
+                            guard scanString() != nil else { return nil }
+                            continue
+                        }
+                        if b == 0x7B || b == 0x5B {
+                            depth += 1
+                        } else if b == 0x7D || b == 0x5D {
+                            depth -= 1
+                            if depth == 0 {
+                                i += 1
+                                return (start, i)
+                            }
+                        }
+                        i += 1
+                    }
+                    return nil
+                } else if first == 0x22 { // "
+                    guard scanString() != nil else { return nil }
+                    return (start, i)
+                } else {
+                    while i < count {
+                        let b = base[i]
+                        if b == 0x2C || b == 0x7D || b == 0x5D || b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D {
+                            break
+                        }
+                        i += 1
+                    }
+                    return i > start ? (start, i) : nil
+                }
+            }
+
+            skipWhitespace()
+            guard i < count, base[i] == 0x7B else { return nil } // {
+            i += 1
+
+            while i < count {
+                skipWhitespace()
+                if i < count, base[i] == 0x7D { // }
+                    return nil
+                }
+                guard let keyRange = scanString() else { return nil }
+                let keyLen = keyRange.end - keyRange.start
+                var isMatch = (keyLen == keyBytes.count)
+                if isMatch {
+                    for offset in 0..<keyLen where base[keyRange.start + offset] != keyBytes[offset] {
+                        isMatch = false
+                        break
+                    }
+                }
+
+                skipWhitespace()
+                guard i < count, base[i] == 0x3A else { return nil } // :
+                i += 1
+
+                guard let valueRange = scanValue() else { return nil }
+                if isMatch {
+                    let len = valueRange.end - valueRange.start
+                    // Treat JSON `null` as absent
+                    if len == 4,
+                       base[valueRange.start] == 0x6E,     // n
+                       base[valueRange.start + 1] == 0x75, // u
+                       base[valueRange.start + 2] == 0x6C, // l
+                       base[valueRange.start + 3] == 0x6C  // l
+                    {
+                        return nil
+                    }
+                    return Data(bytes: base.advanced(by: valueRange.start), count: len)
+                }
+
+                skipWhitespace()
+                guard i < count else { return nil }
+                if base[i] == 0x2C { // ,
+                    i += 1
+                } else if base[i] == 0x7D { // }
+                    return nil
+                } else {
+                    return nil
+                }
+            }
+            return nil
+        }
+    }
+
+    /// Escapes `</` as `<\/` so embedded JSON cannot prematurely close a `<script>` tag.
+    /// Zero-copy fast path when no `</` sequence is present.
+    static func escapeForInlineScript(_ jsonData: Data) -> Data {
+        let needsEscape = jsonData.withUnsafeBytes { rawBuffer -> Bool in
+            guard let base = rawBuffer.bindMemory(to: UInt8.self).baseAddress else { return false }
+            let count = rawBuffer.count
+            guard count >= 2 else { return false }
+            for idx in 0..<(count - 1) where base[idx] == 0x3C && base[idx + 1] == 0x2F {
+                return true
+            }
+            return false
+        }
+        guard needsEscape else { return jsonData }
+
+        var out = Data()
+        out.reserveCapacity(jsonData.count + 16)
+        jsonData.withUnsafeBytes { rawBuffer in
+            guard let base = rawBuffer.bindMemory(to: UInt8.self).baseAddress else { return }
+            let count = rawBuffer.count
+            var idx = 0
+            while idx < count {
+                if idx + 1 < count, base[idx] == 0x3C, base[idx + 1] == 0x2F {
+                    out.append(0x3C) // <
+                    out.append(0x5C) // \
+                    out.append(0x2F) // /
+                    idx += 2
+                } else {
+                    out.append(base[idx])
+                    idx += 1
+                }
+            }
+        }
+        return out
     }
 }
 
@@ -117,9 +347,34 @@ protocol PreviewRenderService: Sendable {
         debugOptions: PreviewDebugOptions,
         fileOverrides: [URL: String]
     ) async throws -> PreviewRenderOutput
+
+    func render(
+        ctexSource: String,
+        activeFileURL: URL?,
+        projectRoot: URL?,
+        debugOptions: PreviewDebugOptions,
+        fileOverrides: [URL: String],
+        streamDirectory: URL?
+    ) async throws -> PreviewRenderOutput
 }
 
 extension PreviewRenderService {
+    func render(
+        ctexSource: String,
+        activeFileURL: URL?,
+        projectRoot: URL?,
+        debugOptions: PreviewDebugOptions,
+        fileOverrides: [URL: String],
+        streamDirectory: URL?
+    ) async throws -> PreviewRenderOutput {
+        try await render(
+            ctexSource: ctexSource,
+            activeFileURL: activeFileURL,
+            projectRoot: projectRoot,
+            debugOptions: debugOptions,
+            fileOverrides: fileOverrides
+        )
+    }
     func render(
         ctexSource: String,
         activeFileURL: URL?,
@@ -181,6 +436,13 @@ struct NodePreviewRenderService: PreviewRenderService {
             let debugOverlaySvg: String?
         }
 
+        struct RawPageMetric: Decodable {
+            let index: Int
+            let width: Double
+            let height: Double
+            let hasDebugOverlay: Bool?
+        }
+
         struct RawFontMapping: Decodable {
             let alias: String
             let browserFamily: String
@@ -201,11 +463,11 @@ struct NodePreviewRenderService: PreviewRenderService {
             let charIndex: Int?
         }
 
+        let streamed: Bool?
         let pages: [RawPage]?
+        let pageMetrics: [RawPageMetric]?
         let fonts: [RawFontMapping]?
         let inspectorItems: [RawInspectorItem]?
-        let syncGeometry: [PreviewSyncGeometryItem]?
-        let selectionModel: [PreviewSelectionEntry]?
         let error: String?
     }
 
@@ -215,6 +477,24 @@ struct NodePreviewRenderService: PreviewRenderService {
         projectRoot: URL?,
         debugOptions: PreviewDebugOptions = PreviewDebugOptions(),
         fileOverrides: [URL: String] = [:]
+    ) async throws -> PreviewRenderOutput {
+        try await render(
+            ctexSource: ctexSource,
+            activeFileURL: activeFileURL,
+            projectRoot: projectRoot,
+            debugOptions: debugOptions,
+            fileOverrides: fileOverrides,
+            streamDirectory: nil
+        )
+    }
+
+    func render(
+        ctexSource: String,
+        activeFileURL: URL?,
+        projectRoot: URL?,
+        debugOptions: PreviewDebugOptions = PreviewDebugOptions(),
+        fileOverrides: [URL: String] = [:],
+        streamDirectory: URL?
     ) async throws -> PreviewRenderOutput {
         let startTime = CFAbsoluteTimeGetCurrent()
 
@@ -256,7 +536,54 @@ struct NodePreviewRenderService: PreviewRenderService {
             debugOptions: debugOptions.enabled ? debugOptions : nil
         )
 
-        let (decoded, _) = try await runJSRender(
+        if let streamDirectory {
+            let (decoded, baseSVGsDigest) = try await runJSRenderStreamed(
+                projectRoot: projectRoot,
+                engineRoot: engineRoot,
+                payload: payload,
+                fileOverrides: fileOverrides,
+                outputDirectory: streamDirectory
+            )
+            if let errorMessage = decoded.error, !errorMessage.isEmpty {
+                throw PreviewRenderError.renderFailed(errorMessage)
+            }
+            let metrics = (decoded.pageMetrics ?? []).map { raw in
+                PreviewPageMetric(
+                    index: raw.index,
+                    width: raw.width,
+                    height: raw.height,
+                    hasDebugOverlay: raw.hasDebugOverlay ?? false
+                )
+            }
+            let fontFaceCSS = buildFontFaceCSS(from: decoded.fonts ?? [])
+            let inspectorItems = (decoded.inspectorItems ?? []).map { raw in
+                GlyphInspectorItem(
+                    kind: raw.kind == "substitution" ? .substitution : .missing,
+                    character: raw.character,
+                    displayCharacter: raw.displayCharacter,
+                    codePoint: raw.codePoint,
+                    targetCodePoint: raw.targetCodePoint,
+                    font: raw.font,
+                    pageIndex: raw.pageIndex,
+                    pageLabel: raw.pageLabel,
+                    file: raw.file,
+                    line: raw.line,
+                    charIndex: raw.charIndex
+                )
+            }
+            let durationMs = (CFAbsoluteTimeGetCurrent() - startTime) * 1000.0
+            return PreviewRenderOutput(
+                pages: [],
+                pageMetrics: metrics,
+                fontFaceCSS: fontFaceCSS,
+                renderDurationMs: durationMs,
+                inspectorItems: inspectorItems,
+                streamedDirectory: streamDirectory,
+                baseSVGsDigest: baseSVGsDigest
+            )
+        }
+
+        let (decoded, _, syncGeometryJSON, selectionModelJSON) = try await runJSRender(
             projectRoot: projectRoot,
             engineRoot: engineRoot,
             payload: payload,
@@ -300,8 +627,8 @@ struct NodePreviewRenderService: PreviewRenderService {
             fontFaceCSS: fontFaceCSS,
             renderDurationMs: durationMs,
             inspectorItems: inspectorItems,
-            syncGeometry: decoded.syncGeometry ?? [],
-            selectionModel: decoded.selectionModel ?? []
+            syncGeometryJSON: syncGeometryJSON,
+            selectionModelJSON: selectionModelJSON
         )
     }
 
@@ -492,7 +819,7 @@ struct NodePreviewRenderService: PreviewRenderService {
             debugOptions: nil
         )
 
-        let (decoded, rawSceneData) = try await runJSRender(
+        let (decoded, rawSceneData, _, _) = try await runJSRender(
             projectRoot: projectRoot,
             engineRoot: engineRoot,
             payload: payload,
@@ -539,12 +866,46 @@ struct NodePreviewRenderService: PreviewRenderService {
         return resolved
     }
 
+    private func runJSRenderStreamed(
+        projectRoot: URL?,
+        engineRoot: URL?,
+        payload: RenderInputPayload,
+        fileOverrides: [URL: String] = [:],
+        outputDirectory: URL
+    ) async throws -> (RenderOutputPayload, Data) {
+        let inputData = try JSONEncoder().encode(payload)
+        guard let payloadJSON = String(data: inputData, encoding: .utf8) else {
+            throw PreviewRenderError.renderFailed("Failed to encode render payload.")
+        }
+
+        let (outputData, baseSVGsDigest): (Data, Data)
+        do {
+            (outputData, baseSVGsDigest) = try await WoodblockJSEngine.shared.renderStreamed(
+                payloadJSON: payloadJSON,
+                projectRoot: projectRoot,
+                engineRoot: engineRoot,
+                fileOverrides: fileOverrides,
+                outputDirectory: outputDirectory
+            )
+        } catch {
+            throw PreviewRenderError.renderFailed(error.localizedDescription)
+        }
+
+        do {
+            let decoded = try JSONDecoder().decode(RenderOutputPayload.self, from: outputData)
+            return (decoded, baseSVGsDigest)
+        } catch {
+            let raw = String(data: outputData, encoding: .utf8)?.prefix(300) ?? ""
+            throw PreviewRenderError.renderFailed("Invalid preview output: \(raw)")
+        }
+    }
+
     private func runJSRender(
         projectRoot: URL?,
         engineRoot: URL?,
         payload: RenderInputPayload,
         fileOverrides: [URL: String] = [:]
-    ) async throws -> (RenderOutputPayload, Data?) {
+    ) async throws -> (RenderOutputPayload, Data?, Data, Data) {
         let inputData = try JSONEncoder().encode(payload)
         guard let payloadJSON = String(data: inputData, encoding: .utf8) else {
             throw PreviewRenderError.renderFailed("Failed to encode render payload.")
@@ -565,13 +926,21 @@ struct NodePreviewRenderService: PreviewRenderService {
         do {
             let decoded = try JSONDecoder().decode(RenderOutputPayload.self, from: outputData)
             var sceneData: Data?
-            if payload.sceneOnly == true,
-               let rawObj = try? JSONSerialization.jsonObject(with: outputData) as? [String: Any],
-               let sceneObj = rawObj["scene"],
-               JSONSerialization.isValidJSONObject(sceneObj) {
-                sceneData = try? JSONSerialization.data(withJSONObject: sceneObj)
+            var syncGeometryJSON = PreviewRenderOutput.emptyJSONArray
+            var selectionModelJSON = PreviewRenderOutput.emptyJSONArray
+            if payload.sceneOnly == true {
+                if let rawObj = try? JSONSerialization.jsonObject(with: outputData) as? [String: Any],
+                   let sceneObj = rawObj["scene"],
+                   JSONSerialization.isValidJSONObject(sceneObj) {
+                    sceneData = try? JSONSerialization.data(withJSONObject: sceneObj)
+                }
+            } else {
+                syncGeometryJSON = RawJSONExtractor.extractValue(forKey: "syncGeometry", in: outputData)
+                    ?? PreviewRenderOutput.emptyJSONArray
+                selectionModelJSON = RawJSONExtractor.extractValue(forKey: "selectionModel", in: outputData)
+                    ?? PreviewRenderOutput.emptyJSONArray
             }
-            return (decoded, sceneData)
+            return (decoded, sceneData, syncGeometryJSON, selectionModelJSON)
         } catch {
             let raw = String(data: outputData, encoding: .utf8)?.prefix(300) ?? ""
             throw PreviewRenderError.renderFailed("Invalid preview output: \(raw)")
