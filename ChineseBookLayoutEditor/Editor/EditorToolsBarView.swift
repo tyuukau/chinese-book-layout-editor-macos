@@ -298,6 +298,7 @@ final class EditorToolsBarView: NSView, NSPopoverDelegate {
         guard sender.window != nil else { return }
 
         let contentController = makePopoverContentController(for: kind)
+        popover.contentSize = kind == .font ? FontSetupPickerPopoverView.popoverSize : .zero
         popover.contentViewController = contentController
         activePopoverKind = kind
         popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
@@ -313,6 +314,7 @@ final class EditorToolsBarView: NSView, NSPopoverDelegate {
     func popoverDidClose(_ notification: Notification) {
         activePopoverKind = nil
         popover.contentViewController = nil
+        popover.contentSize = .zero
     }
 
     private func makePopoverContentController(for kind: EditorPopoverKind) -> NSViewController {
@@ -406,14 +408,23 @@ final class EditorToolsBarView: NSView, NSPopoverDelegate {
                         self?.onSelectFont(font)
                     },
                     onDismiss: { [weak self] in self?.closePopover() }
-                )
+                ),
+                fixedSize: FontSetupPickerPopoverView.popoverSize
             )
         }
     }
 
-    private func makeHostingController<Content: View>(_ rootView: Content) -> NSHostingController<Content> {
+    private func makeHostingController<Content: View>(
+        _ rootView: Content,
+        fixedSize: NSSize? = nil
+    ) -> NSHostingController<Content> {
         let controller = NSHostingController(rootView: rootView)
-        controller.sizingOptions = .preferredContentSize
+        if let fixedSize {
+            controller.sizingOptions = []
+            controller.preferredContentSize = fixedSize
+        } else {
+            controller.sizingOptions = .preferredContentSize
+        }
         return controller
     }
 }

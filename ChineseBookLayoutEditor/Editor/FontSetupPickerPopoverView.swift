@@ -3,6 +3,7 @@ import SwiftUI
 
 struct FontSetupPickerPopoverView: View {
     static let defaultSampleText = "永和九年歲在癸丑暮春之初"
+    static let popoverSize = NSSize(width: 340, height: 480)
     private static let maxRenderedFonts = 500
 
     let configuredFontsProvider: @MainActor @Sendable () async -> [String: String]
@@ -115,9 +116,10 @@ struct FontSetupPickerPopoverView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(specimenAttributedString)
                     .lineLimit(2)
-                    .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: 56, maxHeight: 56, alignment: .leading)
+                    .clipped()
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 6)
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .fill(Color.primary.opacity(0.04))
@@ -127,8 +129,8 @@ struct FontSetupPickerPopoverView: View {
                             .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
                     )
 
-                if let activeFont {
-                    HStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    if let activeFont {
                         Text(activeFont.postscriptName)
                             .font(.system(size: 10, design: .monospaced))
                             .foregroundStyle(.secondary)
@@ -143,6 +145,7 @@ struct FontSetupPickerPopoverView: View {
                         }
                     }
                 }
+                .frame(height: 14)
             }
 
             Divider()
@@ -156,12 +159,12 @@ struct FontSetupPickerPopoverView: View {
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
-                .frame(maxWidth: .infinity, minHeight: 180)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if filteredFonts.isEmpty {
                 Text("No matching CJK fonts found.")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 120)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
@@ -171,11 +174,11 @@ struct FontSetupPickerPopoverView: View {
                     }
                     .padding(.vertical, 2)
                 }
-                .frame(height: 240)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .padding(12)
-        .frame(width: 340)
+        .frame(width: Self.popoverSize.width, height: Self.popoverSize.height)
         .task {
             isSearchFocused = true
             async let loadedFonts = Task.detached(priority: .userInitiated) {
@@ -305,8 +308,12 @@ struct FontSetupPickerPopoverView: View {
         .buttonStyle(.plain)
         .onHover { hovering in
             if hovering {
-                hoveredID = font.id
-                updateActiveFont(font)
+                if hoveredID != font.id {
+                    hoveredID = font.id
+                }
+                if activeFont?.id != font.id {
+                    updateActiveFont(font)
+                }
             } else if hoveredID == font.id {
                 hoveredID = nil
             }
