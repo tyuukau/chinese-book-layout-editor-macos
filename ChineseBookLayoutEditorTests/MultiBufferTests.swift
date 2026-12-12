@@ -353,4 +353,42 @@ final class MultiBufferTests: XCTestCase {
         let unifiedToolbar = try XCTUnwrap(window.toolbar)
         XCTAssertFalse(unifiedToolbar.items.contains { $0.itemIdentifier.rawValue == "editorTabs" })
     }
+
+    func testToolbarStyleRoundTripKeepsEditorScrollInsetsInSync() async throws {
+        let previousStyle = AppSettings.shared.windowToolbarStyle
+        defer { AppSettings.shared.windowToolbarStyle = previousStyle }
+
+        let longText = (1...120).map { "Line \($0) of The Way of Archery." }.joined(separator: "\n")
+        let f1 = try writeFile("the_way_of_archery.ctex", content: longText)
+        let f2 = try writeFile("notes.ctex", content: "Notes")
+
+        AppSettings.shared.windowToolbarStyle = .unified
+        let doc = CtexDocument()
+        let wc = DocumentWindowController(document: doc)
+        let window = try XCTUnwrap(wc.window)
+        window.setFrame(NSRect(x: 100, y: 100, width: 1200, height: 760), display: true)
+        wc.showWindow(nil)
+
+        doc.state.setProjectRoot(tempDir)
+        try doc.switchToProjectFile(at: f1)
+        try doc.switchToProjectFile(at: f2)
+        try doc.switchToProjectFile(at: f1)
+
+        let splitVC = try XCTUnwrap(window.contentViewController as? MainSplitViewController)
+        let editorVC = splitVC.textEditorViewController.editorTextViewController
+        let scrollView = try XCTUnwrap(editorVC.scrollView)
+
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(scrollView.contentInsets.top, editorVC.view.safeAreaInsets.top, accuracy: 0.5)
+
+        AppSettings.shared.windowToolbarStyle = .unifiedCompact
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(window.toolbarStyle, .unifiedCompact)
+        XCTAssertEqual(scrollView.contentInsets.top, editorVC.view.safeAreaInsets.top, accuracy: 0.5)
+
+        AppSettings.shared.windowToolbarStyle = .unified
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(window.toolbarStyle, .unified)
+        XCTAssertEqual(scrollView.contentInsets.top, editorVC.view.safeAreaInsets.top, accuracy: 0.5)
+    }
 }

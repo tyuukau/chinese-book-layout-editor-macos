@@ -39,7 +39,11 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         )
         window.minSize = NSSize(width: 780, height: 480)
         window.title = document.displayName
-        window.titlebarAppearsTransparent = true
+        if #available(macOS 26.0, *) {
+            window.titlebarAppearsTransparent = false
+        } else {
+            window.titlebarAppearsTransparent = true
+        }
         window.toolbarStyle = AppSettings.shared.windowToolbarStyle.nsToolbarStyle
         window.center()
 
@@ -243,7 +247,9 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
     private func applyToolbarStyle() {
         let style = AppSettings.shared.windowToolbarStyle
         let targetStyle = style.nsToolbarStyle
+        let didSwapToolbar: Bool
         if let window, window.toolbarStyle != targetStyle {
+            didSwapToolbar = true
             let wasVisible = window.toolbar?.isVisible ?? true
             let hideTitleForCompactTabs = style == .unifiedCompact && !ctexDocument.state.openBuffers.isEmpty
             window.titleVisibility = hideTitleForCompactTabs ? .hidden : .visible
@@ -251,13 +257,55 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
             let toolbar = makeToolbar()
             toolbar.isVisible = wasVisible
             window.toolbar = toolbar
+            splitViewController.textEditorViewController.updateHeaderVisibility()
             window.contentView?.needsLayout = true
             splitViewController.previewViewController.view.needsLayout = true
             splitViewController.textEditorViewController.editorTextViewController.view.needsLayout = true
             window.contentView?.layoutSubtreeIfNeeded()
             window.layoutIfNeeded()
+        } else {
+            didSwapToolbar = false
+            splitViewController.textEditorViewController.updateHeaderVisibility()
         }
         updateWindowTitle()
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if didSwapToolbar {
+                self.reattachTopAlignedAccessoriesIfNeeded()
+            }
+            self.updateCompactTabsWidth()
+            self.refreshTitlebarAndScrollPocket()
+        }
+    }
+
+    private func reattachTopAlignedAccessoriesIfNeeded() {
+        guard #available(macOS 26.0, *) else { return }
+        // Re-attach top-aligned accessories after AppKit finishes installing the new
+        // NSToolbarView so NSScrollPocket re-binds to the new titlebar immediately.
+        for item in [splitViewController.textItem, splitViewController.previewItem] {
+            let accessories = item.topAlignedAccessoryViewControllers
+            guard !accessories.isEmpty else { continue }
+            for index in accessories.indices.reversed() {
+                item.removeTopAlignedAccessoryViewController(at: index)
+            }
+            for accessory in accessories {
+                item.addTopAlignedAccessoryViewController(accessory)
+            }
+        }
+    }
+
+    private func refreshTitlebarAndScrollPocket() {
+        if let window {
+            window.contentView?.superview?.needsLayout = true
+            window.contentView?.superview?.layoutSubtreeIfNeeded()
+            window.contentView?.superview?.needsDisplay = true
+            window.displayIfNeeded()
+        }
+        if let scrollView = splitViewController.textEditorViewController.editorTextViewController.scrollView {
+            scrollView.tile()
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+            scrollView.needsDisplay = true
+        }
     }
 
     // MARK: - Actions

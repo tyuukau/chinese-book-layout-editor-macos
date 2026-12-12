@@ -150,7 +150,8 @@ final class TextEditorViewController: NSViewController {
             heightConstraint
         ])
         accessory.preferredContentSize = NSSize(width: 0, height: initialHeight)
-        self.updateTopAccessoryHeight = { [weak accessory] height in
+        self.updateTopAccessoryHeight = { [weak accessory, weak container] height in
+            container?.frame.size.height = height
             accessory?.preferredContentSize = NSSize(width: 0, height: height)
         }
         accessory.view = container
@@ -265,25 +266,30 @@ final class TextEditorViewController: NSViewController {
         return container
     }
 
+    func updateHeaderVisibility() {
+        let hasTabs = showsTabBarInHeader
+        tabBarView?.isHidden = !hasTabs
+        tabBarHeightConstraint?.constant = hasTabs ? EditorTabBarView.height : 0
+        fallbackTopDivider?.isHidden = hasTabs
+
+        let nextHeight = currentHeaderHeight
+        headerHeightConstraint?.constant = nextHeight
+        updateTopAccessoryHeight?(nextHeight)
+        if #unavailable(macOS 26.0) {
+            headerBottomConstraint?.constant = nextHeight
+            editorTextViewController.topBarHeight = nextHeight
+        }
+    }
+
     private func observeTabBarVisibility() {
         withObservationTracking {
             _ = document.state.openBuffers.isEmpty
-            _ = AppSettings.shared.windowToolbarStyle
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                let hasTabs = self.showsTabBarInHeader
-                self.tabBarView?.isHidden = !hasTabs
-                self.tabBarHeightConstraint?.constant = hasTabs ? EditorTabBarView.height : 0
-                self.fallbackTopDivider?.isHidden = hasTabs
-
-                let nextHeight = self.currentHeaderHeight
-                self.headerHeightConstraint?.constant = nextHeight
-                self.updateTopAccessoryHeight?(nextHeight)
-                if #unavailable(macOS 26.0) {
-                    self.headerBottomConstraint?.constant = nextHeight
-                    self.editorTextViewController.topBarHeight = nextHeight
-                }
+                self.updateHeaderVisibility()
+                self.view.window?.contentView?.needsLayout = true
+                self.view.window?.layoutIfNeeded()
                 self.observeTabBarVisibility()
             }
         }

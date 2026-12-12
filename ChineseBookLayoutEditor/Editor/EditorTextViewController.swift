@@ -63,8 +63,12 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
         scrollView.hasVerticalScroller = true
         scrollView.borderType = .noBorder
         scrollView.drawsBackground = true
-        scrollView.automaticallyAdjustsContentInsets = false
-        scrollView.contentInsets = NSEdgeInsets(top: topBarHeight, left: 0, bottom: 0, right: 0)
+        if #available(macOS 26.0, *) {
+            scrollView.automaticallyAdjustsContentInsets = true
+        } else {
+            scrollView.automaticallyAdjustsContentInsets = false
+            scrollView.contentInsets = NSEdgeInsets(top: topBarHeight, left: 0, bottom: 0, right: 0)
+        }
         scrollView.contentView.postsBoundsChangedNotifications = true
         scrollView.documentView = textView
 
@@ -122,6 +126,9 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
     }
 
     private func updateScrollViewTopInset() {
+        if #available(macOS 26.0, *) {
+            return
+        }
         let topInset = view.safeAreaInsets.top + topBarHeight
         if abs(scrollView.contentInsets.top - topInset) > 0.5 {
             scrollView.contentInsets = NSEdgeInsets(top: topInset, left: 0, bottom: 0, right: 0)
