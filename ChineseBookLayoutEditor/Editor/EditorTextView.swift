@@ -39,6 +39,7 @@ final class EditorTextView: NSTextView {
     var onToggleFoldAtLine: ((Int) -> Void)?
     var onWillMutateText: ((NSRange, String?) -> Void)?
     var onSelectMatchRange: ((NSRange) -> Void)?
+    var onEffectiveAppearanceChanged: (() -> Void)?
     var foldingState: CodeFoldingState?
 
     lazy var textFinder: TextFinder = {
@@ -190,6 +191,11 @@ final class EditorTextView: NSTextView {
         if highlightsCurrentLines {
             setNeedsDisplay(visibleRect, avoidAdditionalLayout: true)
         }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        onEffectiveAppearanceChanged?()
     }
 
     // MARK: - Theme & Typography

@@ -104,6 +104,7 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
             config.userContentController = contentController
 
             let webView = ZoomablePreviewWebView(frame: .zero, configuration: config)
+            webView.setValue(false, forKey: "drawsBackground")
             webView.applyResolvedUnderPageBackgroundColor()
             webView.allowsMagnification = false
             webView.navigationDelegate = self
@@ -452,7 +453,7 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
             html {
               margin: 0;
               padding: 0;
-              background: Canvas;
+              background: transparent;
               -webkit-font-smoothing: antialiased;
             }
             body {

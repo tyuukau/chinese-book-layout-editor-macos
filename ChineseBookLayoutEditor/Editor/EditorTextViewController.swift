@@ -7,7 +7,6 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
     private(set) var textView: EditorTextView!
     private(set) var scrollView: NSScrollView!
     private var lineNumberView: LineNumberView?
-    private var appearanceObservation: NSKeyValueObservation?
     var scrollBoundsObserver: NSObjectProtocol?
 
     let completionController = CtexCompletionPopoverController()
@@ -93,6 +92,9 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
         textView.onSelectMatchRange = { [weak self] range in
             self?.unfoldEnclosingFolds(at: range.location)
         }
+        textView.onEffectiveAppearanceChanged = { [weak self] in
+            self?.applyAppearanceAndTheme()
+        }
     }
 
     override func viewDidLoad() {
@@ -104,7 +106,7 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
         lineNumberView?.updateThickness()
         updateCursorPosition()
         observeAppSettings()
-        observeSystemAppearance()
+        observeThemeSettings()
         observeActiveFileSwitch()
     }
 
@@ -232,26 +234,28 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
             _ = settings.editorTabWidth
             _ = settings.showsLineNumbers
             _ = settings.highlightsCurrentLine
-            _ = settings.appearanceMode
-            _ = settings.themeName
-            _ = settings.pinsThemeAppearance
-            _ = ThemeManager.shared.revision
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.document.state.editorFontSize = AppSettings.shared.editorFontSize
                 self.document.state.isLineWrapEnabled = AppSettings.shared.editorLineWrap
-                self.applyAppearanceAndTheme()
                 self.applyEditorSettings()
                 self.observeAppSettings()
             }
         }
     }
 
-    private func observeSystemAppearance() {
-        appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+    private func observeThemeSettings() {
+        withObservationTracking {
+            let settings = AppSettings.shared
+            _ = settings.themeName
+            _ = settings.pinsThemeAppearance
+            _ = ThemeManager.shared.revision
+        } onChange: { [weak self] in
             Task { @MainActor [weak self] in
-                self?.applyAppearanceAndTheme()
+                guard let self else { return }
+                self.applyAppearanceAndTheme()
+                self.observeThemeSettings()
             }
         }
     }
@@ -259,10 +263,12 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
     // MARK: - Settings & Theme
 
     func applyAppearanceAndTheme() {
-        let isDark = (view.window?.effectiveAppearance ?? NSApp.effectiveAppearance)
-            .bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let appearance = textView?.effectiveAppearance ?? view.window?.effectiveAppearance ?? NSApp.effectiveAppearance
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let themeName = ThemeManager.shared.resolvedThemeName(inDarkMode: isDark)
         let theme = ThemeManager.shared.theme(named: themeName)
+
+        guard textView.theme != theme else { return }
 
         textView.theme = theme
         lineNumberView?.theme = theme

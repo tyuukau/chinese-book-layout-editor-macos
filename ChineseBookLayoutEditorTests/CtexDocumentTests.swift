@@ -1869,4 +1869,52 @@ final class CtexDocumentTests: XCTestCase {
         XCTAssertTrue(windowController.validateMenuItem(debugItem))
         XCTAssertEqual(debugItem.title, "Hide Debug Overlays")
     }
+
+    func testWindowAppearanceChangeUpdatesEditorAndPreviewSynchronously() throws {
+        let settings = AppSettings.shared
+        let savedAppearanceMode = settings.appearanceMode
+        let savedThemeName = settings.themeName
+        let savedPinsThemeAppearance = settings.pinsThemeAppearance
+        let savedAppAppearance = NSApp.appearance
+        defer {
+            settings.appearanceMode = savedAppearanceMode
+            settings.themeName = savedThemeName
+            settings.pinsThemeAppearance = savedPinsThemeAppearance
+            NSApp.appearance = savedAppAppearance
+        }
+
+        settings.appearanceMode = .system
+        settings.themeName = "Classic"
+        settings.pinsThemeAppearance = false
+
+        let document = CtexDocument()
+        let windowController = DocumentWindowController(document: document)
+        let window = try XCTUnwrap(windowController.window)
+        let splitVC = try XCTUnwrap(window.contentViewController as? MainSplitViewController)
+        let editorTextView = splitVC.textEditorViewController.textView
+        let previewVC = splitVC.previewViewController
+        let previewWebView = try XCTUnwrap(previewVC.webView)
+
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.layoutIfNeeded()
+
+        // Synchronous check (no RunLoop spin): Editor and Preview must already reflect Dark Mode
+        XCTAssertTrue(editorTextView.theme?.isDarkTheme == true, "Editor theme should switch to dark synchronously")
+        let darkUnderPage = try XCTUnwrap(previewWebView.underPageBackgroundColor?.usingColorSpace(.sRGB))
+        let darkCanvasCG = try XCTUnwrap(previewVC.view.layer?.backgroundColor)
+        let darkCanvas = try XCTUnwrap(NSColor(cgColor: darkCanvasCG)?.usingColorSpace(.sRGB))
+        XCTAssertLessThan(darkUnderPage.brightnessComponent, 0.35, "Preview underPageBackgroundColor should be dark")
+        XCTAssertLessThan(darkCanvas.brightnessComponent, 0.35, "Preview container background should be dark")
+
+        window.appearance = NSAppearance(named: .aqua)
+        window.layoutIfNeeded()
+
+        // Synchronous check (no RunLoop spin): Editor and Preview must already reflect Light Mode
+        XCTAssertTrue(editorTextView.theme?.isDarkTheme == false, "Editor theme should switch to light synchronously")
+        let lightUnderPage = try XCTUnwrap(previewWebView.underPageBackgroundColor?.usingColorSpace(.sRGB))
+        let lightCanvasCG = try XCTUnwrap(previewVC.view.layer?.backgroundColor)
+        let lightCanvas = try XCTUnwrap(NSColor(cgColor: lightCanvasCG)?.usingColorSpace(.sRGB))
+        XCTAssertGreaterThan(lightUnderPage.brightnessComponent, 0.85, "Preview underPageBackgroundColor should be light")
+        XCTAssertGreaterThan(lightCanvas.brightnessComponent, 0.85, "Preview container background should be light")
+    }
 }

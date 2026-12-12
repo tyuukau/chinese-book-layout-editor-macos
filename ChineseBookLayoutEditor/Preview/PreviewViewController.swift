@@ -48,8 +48,7 @@ final class PreviewViewController: NSViewController {
     }
 
     override func loadView() {
-        let container = NSView()
-        container.wantsLayer = true
+        let container = PreviewCanvasContainerView()
 
         // 1. Direct AppKit WKWebView (full-bleed behind titlebar + accessory toolbar)
         let coordinator = PreviewWebViewCoordinator(
@@ -388,6 +387,45 @@ final class PreviewViewController: NSViewController {
                 guard !Task.isCancelled, self.renderGeneration == generation else { return }
                 self.document.state.previewErrorMessage = error.localizedDescription
             }
+        }
+    }
+}
+
+/// AppKit-backed canvas container behind the transparent `WKWebView` so the Preview surround
+/// switches Light/Dark synchronously in Frame 0 alongside Sidebar and Editor without waiting
+/// on an out-of-process `WebContent` repaint.
+@MainActor
+private final class PreviewCanvasContainerView: NSView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        applyResolvedBackgroundColor()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        applyResolvedBackgroundColor()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyResolvedBackgroundColor()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyResolvedBackgroundColor()
+    }
+
+    private func applyResolvedBackgroundColor() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
         }
     }
 }
