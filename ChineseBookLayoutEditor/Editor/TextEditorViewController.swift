@@ -100,7 +100,7 @@ final class TextEditorViewController: NSViewController {
             let initialHeight = currentHeaderHeight
             editorTextViewController.topBarHeight = initialHeight
 
-            let barView = makeHeaderContainerView(parent: editorTextViewController)
+            let barView = makeHeaderContainerView()
             blurBar.addSubview(barView)
             let heightConstraint = barView.heightAnchor.constraint(equalToConstant: initialHeight)
             self.headerHeightConstraint = heightConstraint
@@ -138,7 +138,7 @@ final class TextEditorViewController: NSViewController {
 
         let initialHeight = currentHeaderHeight
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 480, height: initialHeight))
-        let barView = makeHeaderContainerView(parent: accessory)
+        let barView = makeHeaderContainerView()
         container.addSubview(barView)
         let heightConstraint = container.heightAnchor.constraint(equalToConstant: initialHeight)
         self.headerHeightConstraint = heightConstraint
@@ -197,18 +197,14 @@ final class TextEditorViewController: NSViewController {
         )
     }
 
-    private func makeHeaderContainerView(parent: NSViewController) -> NSView {
+    private func makeHeaderContainerView() -> NSView {
         let tabActions = makeTabBarActions()
 
         let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
 
         let hasTabs = showsTabBarInHeader
-        let tabBarController = NSHostingController(rootView: EditorTabBarView(state: document.state, actions: tabActions))
-        tabBarController.sizingOptions = []
-        tabBarController.safeAreaRegions = []
-        parent.addChild(tabBarController)
-        let tabView = tabBarController.view
+        let tabView = EditorTabBarView(state: document.state, actions: tabActions, style: .standard)
         tabView.translatesAutoresizingMaskIntoConstraints = false
         tabView.isHidden = !hasTabs
         container.addSubview(tabView)

@@ -1,6 +1,4 @@
 import AppKit
-import SwiftUI
-import UniformTypeIdentifiers
 
 struct EditorTabBarActions {
     var onActivate: (UUID) -> Void = { _ in }
@@ -19,506 +17,860 @@ enum EditorTabBarStyle: Equatable {
     case compactToolbar
 }
 
-struct EditorTabBarView: View {
+@MainActor
+final class EditorTabBarView: NSView {
     static let height: CGFloat = 28
     static let compactHeight: CGFloat = 26
-    fileprivate static let inactiveHoverFill = Color.primary.opacity(0.05)
-    fileprivate static let tabSeparatorColor = Color(nsColor: .separatorColor).opacity(0.6)
-    private nonisolated static let scrollSpaceName = "editorTabScroll"
+
+    fileprivate static let dragPasteboardType = NSPasteboard.PasteboardType("com.tyuukau.cble.editorTabID")
 
     let state: CtexDocumentState
-    var actions: EditorTabBarActions = EditorTabBarActions()
-    var style: EditorTabBarStyle = .standard
+    let actions: EditorTabBarActions
+    let style: EditorTabBarStyle
 
-    @State private var draggingBufferID: UUID?
-    @State private var tabRanges: [UUID: ClosedRange<CGFloat>] = [:]
-    @State private var compactTabsContentWidth: CGFloat = 0
+    /// Explicit width used when hosted inside an `NSToolbarItem` (`.compactToolbar`).
+    var targetWidth: CGFloat?
+
+    private let scrollView = TabStripScrollView()
+    private let documentView = FlippedTabDocumentView()
+    private let tabStack = NSStackView()
+    private var trailingActionsContainer: NSView?
+    private var trailingSeparator: NSView?
+    private var tabActionsButton: NSButton?
+    private var bottomDividerOverlay: TabBarBottomDividerView?
+
+    private var tabViews: [EditorTabItemView] = []
+    private var activeTabView: EditorTabItemView?
+    private var lastActiveBufferID: UUID?
+    private var boundsObserver: (any NSObjectProtocol)?
+    private var menuHandlers: [Int: () -> Void] = [:]
 
     private var barHeight: CGFloat {
         style == .compactToolbar ? Self.compactHeight : Self.height
     }
 
-    var body: some View {
+    init(
+        state: CtexDocumentState,
+        actions: EditorTabBarActions = EditorTabBarActions(),
+        style: EditorTabBarStyle = .standard
+    ) {
+        self.state = state
+        self.actions = actions
+        self.style = style
+        super.init(frame: NSRect(x: 0, y: 0, width: 320, height: style == .compactToolbar ? Self.compactHeight : Self.height))
+        setupViews()
+        rebuildTabs()
+        observeState()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    isolated deinit {
+        if let boundsObserver {
+            NotificationCenter.default.removeObserver(boundsObserver)
+        }
+    }
+
+    override var mouseDownCanMoveWindow: Bool {
+        style == .compactToolbar
+    }
+
+    override var intrinsicContentSize: NSSize {
+        if let targetWidth {
+            return NSSize(width: targetWidth, height: barHeight)
+        }
+        return NSSize(width: NSView.noIntrinsicMetric, height: barHeight)
+    }
+
+    override func layout() {
+        super.layout()
+        updateDocumentWidth()
+        updateBottomDividerCutout()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        trailingSeparator?.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.6).cgColor
+        bottomDividerOverlay?.needsDisplay = true
+    }
+
+    // MARK: - Setup
+
+    private func setupViews() {
+        wantsLayer = true
+
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+        scrollView.hasHorizontalScroller = false
+        scrollView.hasVerticalScroller = false
+        scrollView.automaticallyAdjustsContentInsets = false
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        scrollView.allowsMouseDownToMoveWindow = (style == .compactToolbar)
+
+        documentView.translatesAutoresizingMaskIntoConstraints = true
+        documentView.allowsMouseDownToMoveWindow = (style == .compactToolbar)
+
+        tabStack.orientation = .horizontal
+        tabStack.alignment = .centerY
+        tabStack.spacing = style == .compactToolbar ? 2 : 0
+        tabStack.translatesAutoresizingMaskIntoConstraints = false
+        documentView.addSubview(tabStack)
+        NSLayoutConstraint.activate([
+            tabStack.leadingAnchor.constraint(equalTo: documentView.leadingAnchor),
+            tabStack.topAnchor.constraint(equalTo: documentView.topAnchor),
+            tabStack.bottomAnchor.constraint(equalTo: documentView.bottomAnchor)
+        ])
+
+        scrollView.documentView = documentView
+        addSubview(scrollView)
+
+        if style == .standard {
+            let trailingContainer = NSView()
+            trailingContainer.translatesAutoresizingMaskIntoConstraints = false
+
+            let sep = NSView()
+            sep.wantsLayer = true
+            sep.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.6).cgColor
+            sep.translatesAutoresizingMaskIntoConstraints = false
+            trailingContainer.addSubview(sep)
+            self.trailingSeparator = sep
+
+            let image = NSImage(systemSymbolName: "ellipsis.circle", accessibilityDescription: "Tab Actions")
+            let button = NSButton(image: image ?? NSImage(), target: self, action: #selector(showTabActionsMenu(_:)))
+            button.bezelStyle = .accessoryBar
+            button.isBordered = true
+            button.showsBorderOnlyWhileMouseInside = true
+            button.imagePosition = .imageOnly
+            button.controlSize = .small
+            button.toolTip = "Tab Actions"
+            button.translatesAutoresizingMaskIntoConstraints = false
+            trailingContainer.addSubview(button)
+            self.tabActionsButton = button
+
+            NSLayoutConstraint.activate([
+                sep.leadingAnchor.constraint(equalTo: trailingContainer.leadingAnchor),
+                sep.centerYAnchor.constraint(equalTo: trailingContainer.centerYAnchor),
+                sep.widthAnchor.constraint(equalToConstant: 1),
+                sep.heightAnchor.constraint(equalToConstant: 14),
+
+                button.leadingAnchor.constraint(equalTo: sep.trailingAnchor, constant: 4),
+                button.trailingAnchor.constraint(equalTo: trailingContainer.trailingAnchor, constant: -4),
+                button.centerYAnchor.constraint(equalTo: trailingContainer.centerYAnchor),
+                trailingContainer.heightAnchor.constraint(equalToConstant: barHeight)
+            ])
+
+            addSubview(trailingContainer)
+            self.trailingActionsContainer = trailingContainer
+
+            let dividerOverlay = TabBarBottomDividerView()
+            dividerOverlay.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(dividerOverlay)
+            self.bottomDividerOverlay = dividerOverlay
+
+            NSLayoutConstraint.activate([
+                scrollView.topAnchor.constraint(equalTo: topAnchor),
+                scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
+                scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
+                scrollView.trailingAnchor.constraint(equalTo: trailingContainer.leadingAnchor),
+
+                trailingContainer.topAnchor.constraint(equalTo: topAnchor),
+                trailingContainer.bottomAnchor.constraint(equalTo: bottomAnchor),
+                trailingContainer.trailingAnchor.constraint(equalTo: trailingAnchor),
+
+                dividerOverlay.leadingAnchor.constraint(equalTo: leadingAnchor),
+                dividerOverlay.trailingAnchor.constraint(equalTo: trailingAnchor),
+                dividerOverlay.bottomAnchor.constraint(equalTo: bottomAnchor),
+                dividerOverlay.heightAnchor.constraint(equalToConstant: 1)
+            ])
+
+            boundsObserver = NotificationCenter.default.addObserver(
+                forName: NSView.boundsDidChangeNotification,
+                object: scrollView.contentView,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.updateBottomDividerCutout()
+                }
+            }
+        } else {
+            NSLayoutConstraint.activate([
+                scrollView.topAnchor.constraint(equalTo: topAnchor),
+                scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
+                scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
+                scrollView.trailingAnchor.constraint(equalTo: trailingAnchor)
+            ])
+        }
+    }
+
+    // MARK: - State Observation & Rebuild
+
+    private func observeState() {
+        withObservationTracking {
+            _ = state.openBuffers
+            _ = state.activeBufferID
+            _ = state.projectRootURL
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.rebuildTabs()
+                self.observeState()
+            }
+        }
+    }
+
+    private func rebuildTabs() {
         let buffers = state.openBuffers
         if style == .compactToolbar && buffers.isEmpty {
-            Color.clear
-                .frame(height: barHeight)
-                .frame(maxWidth: .infinity)
-        } else {
-            tabBarContent(buffers: buffers)
+            scrollView.isHidden = true
+            for view in tabViews {
+                tabStack.removeArrangedSubview(view)
+                view.removeFromSuperview()
+            }
+            tabViews.removeAll()
+            activeTabView = nil
+            lastActiveBufferID = nil
+            return
         }
-    }
 
-    private func tabBarContent(buffers: [EditorBuffer]) -> some View {
+        scrollView.isHidden = false
         let titles = EditorBuffer.displayTitles(for: buffers, projectRoot: state.projectRootURL)
         let hasCleanBuffers = buffers.contains { !$0.isDirty }
-        let activeRange = state.activeBufferID.flatMap { tabRanges[$0] }
+        let hasAnyDirtyBuffers = state.hasDirtyBuffers
 
-        if style == .compactToolbar {
-            return AnyView(compactTabBarContent(buffers: buffers, titles: titles, hasCleanBuffers: hasCleanBuffers))
+        for view in tabViews {
+            tabStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
         }
+        tabViews.removeAll()
+        activeTabView = nil
 
-        return AnyView(HStack(spacing: 0) {
-            GeometryReader { geo in
-                let totalW = geo.size.width
-                let leftW: CGFloat = activeRange.map { min(max(0, $0.lowerBound), totalW) } ?? totalW
-                let rightStart: CGFloat = activeRange.map { min(max(0, $0.upperBound), totalW) } ?? totalW
-                let rightW: CGFloat = max(0, totalW - rightStart)
-
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: style == .compactToolbar ? 2 : 0) {
-                            ForEach(Array(buffers.enumerated()), id: \.element.id) { index, buffer in
-                                let isActive = buffer.id == state.activeBufferID
-                                let isNextTabActive = index + 1 < buffers.count
-                                    && buffers[index + 1].id == state.activeBufferID
-                                EditorTabItemView(
-                                    buffer: buffer,
-                                    title: titles[buffer.id] ?? buffer.fileName,
-                                    tooltip: EditorBuffer.relativePath(for: buffer.url, projectRoot: state.projectRootURL),
-                                    isActive: isActive,
-                                    hasLeadingSeparator: isActive && index > 0,
-                                    isNextTabActive: isNextTabActive,
-                                    isLastTab: index == buffers.count - 1,
-                                    canCloseOthers: buffers.count > 1,
-                                    hasCleanBuffers: hasCleanBuffers,
-                                    hasAnyDirtyBuffers: state.hasDirtyBuffers,
-                                    style: style,
-                                    actions: actions
-                                )
-                                .id(buffer.id)
-                                .onGeometryChange(for: CGRect.self) { proxy in
-                                    proxy.frame(in: .named(Self.scrollSpaceName))
-                                } action: { frame in
-                                    guard style == .standard else { return }
-                                    let range = frame.minX...frame.maxX
-                                    if tabRanges[buffer.id] != range {
-                                        tabRanges[buffer.id] = range
-                                    }
-                                }
-                                .onDrag {
-                                    draggingBufferID = buffer.id
-                                    return NSItemProvider(object: buffer.id.uuidString as NSString)
-                                }
-                                .onDrop(
-                                    of: [UTType.text],
-                                    delegate: EditorTabDropDelegate(
-                                        targetID: buffer.id,
-                                        draggingBufferID: $draggingBufferID,
-                                        onReorder: actions.onReorder
-                                    )
-                                )
-                            }
-
-                            Color.clear
-                                .frame(maxWidth: .infinity, minHeight: barHeight, maxHeight: barHeight)
-                        }
-                        .frame(minWidth: totalW, alignment: .leading)
-                    }
-                    .coordinateSpace(name: Self.scrollSpaceName)
-                    .frame(maxWidth: .infinity, minHeight: barHeight, maxHeight: barHeight)
-                    .overlay(alignment: .bottom) {
-                        if style == .standard {
-                            HStack(spacing: 0) {
-                                if leftW > 0 {
-                                    VStack(spacing: 0) { Divider() }
-                                        .frame(width: leftW)
-                                }
-                                Spacer(minLength: 0)
-                                if rightW > 0 {
-                                    VStack(spacing: 0) { Divider() }
-                                        .frame(width: rightW)
-                                }
-                            }
-                            .allowsHitTesting(false)
-                        }
-                    }
-                    .onChange(of: state.activeBufferID) { _, newID in
-                        guard let newID else { return }
-                        withAnimation(.easeOut(duration: 0.15)) {
-                            proxy.scrollTo(newID)
-                        }
-                    }
-                    .onChange(of: buffers.map(\.id)) { _, ids in
-                        let valid = Set(ids)
-                        tabRanges = tabRanges.filter { valid.contains($0.key) }
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: barHeight, maxHeight: barHeight)
-
-            HStack(spacing: 0) {
-                Rectangle()
-                    .fill(Self.tabSeparatorColor)
-                    .frame(width: 1, height: 14)
-
-                TabActionsMenuButton(
-                    hasDirtyBuffers: state.hasDirtyBuffers,
-                    activeBufferID: state.activeBufferID,
-                    bufferCount: buffers.count,
-                    hasCleanBuffers: hasCleanBuffers,
-                    actions: actions
-                )
-            }
-            .frame(height: barHeight)
-            .overlay(alignment: .bottom) {
-                if style == .standard {
-                    VStack(spacing: 0) { Divider() }
-                }
-            }
-        }
-        .frame(height: barHeight)
-        .frame(maxWidth: .infinity)
-        .background(.clear))
-    }
-
-    private func compactTabBarContent(
-        buffers: [EditorBuffer],
-        titles: [UUID: String],
-        hasCleanBuffers: Bool
-    ) -> some View {
-        GeometryReader { geo in
-            let maxScrollWidth = max(0, geo.size.width)
-            let scrollWidth = compactTabsContentWidth > 0
-                ? min(compactTabsContentWidth, maxScrollWidth)
-                : maxScrollWidth
-
-            HStack(spacing: 0) {
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 2) {
-                            ForEach(Array(buffers.enumerated()), id: \.element.id) { index, buffer in
-                                let isActive = buffer.id == state.activeBufferID
-                                let isNextTabActive = index + 1 < buffers.count
-                                    && buffers[index + 1].id == state.activeBufferID
-                                EditorTabItemView(
-                                    buffer: buffer,
-                                    title: titles[buffer.id] ?? buffer.fileName,
-                                    tooltip: EditorBuffer.relativePath(for: buffer.url, projectRoot: state.projectRootURL),
-                                    isActive: isActive,
-                                    hasLeadingSeparator: false,
-                                    isNextTabActive: isNextTabActive,
-                                    isLastTab: index == buffers.count - 1,
-                                    canCloseOthers: buffers.count > 1,
-                                    hasCleanBuffers: hasCleanBuffers,
-                                    hasAnyDirtyBuffers: state.hasDirtyBuffers,
-                                    style: .compactToolbar,
-                                    actions: actions
-                                )
-                                .id(buffer.id)
-                                .onDrag {
-                                    draggingBufferID = buffer.id
-                                    return NSItemProvider(object: buffer.id.uuidString as NSString)
-                                }
-                                .onDrop(
-                                    of: [UTType.text],
-                                    delegate: EditorTabDropDelegate(
-                                        targetID: buffer.id,
-                                        draggingBufferID: $draggingBufferID,
-                                        onReorder: actions.onReorder
-                                    )
-                                )
-                            }
-                        }
-                        .fixedSize(horizontal: true, vertical: false)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { newWidth in
-                            if abs(compactTabsContentWidth - newWidth) > 0.5 {
-                                compactTabsContentWidth = newWidth
-                            }
-                        }
-                    }
-                    .frame(width: scrollWidth, height: barHeight, alignment: .leading)
-                    .onChange(of: state.activeBufferID) { _, newID in
-                        guard let newID else { return }
-                        withAnimation(.easeOut(duration: 0.15)) {
-                            proxy.scrollTo(newID)
-                        }
-                    }
-                }
-
-                Spacer(minLength: 0)
-            }
-            .frame(width: geo.size.width, height: barHeight, alignment: .leading)
-        }
-        .frame(height: barHeight)
-        .frame(maxWidth: .infinity)
-        .background(.clear)
-    }
-}
-
-private struct TabActionsMenuButton: View {
-    let hasDirtyBuffers: Bool
-    let activeBufferID: UUID?
-    let bufferCount: Int
-    let hasCleanBuffers: Bool
-    let actions: EditorTabBarActions
-
-    @State private var presenter = TabActionsMenuPresenter()
-
-    var body: some View {
-        Button {
-            presenter.showMenu(
-                hasDirtyBuffers: hasDirtyBuffers,
-                activeBufferID: activeBufferID,
-                bufferCount: bufferCount,
+        for (index, buffer) in buffers.enumerated() {
+            let isActive = buffer.id == state.activeBufferID
+            let isNextTabActive = index + 1 < buffers.count && buffers[index + 1].id == state.activeBufferID
+            let itemView = EditorTabItemView(
+                buffer: buffer,
+                title: titles[buffer.id] ?? buffer.fileName,
+                tooltip: EditorBuffer.relativePath(for: buffer.url, projectRoot: state.projectRootURL),
+                isActive: isActive,
+                hasLeadingSeparator: isActive && index > 0,
+                isNextTabActive: isNextTabActive,
+                isLastTab: index == buffers.count - 1,
+                canCloseOthers: buffers.count > 1,
                 hasCleanBuffers: hasCleanBuffers,
+                hasAnyDirtyBuffers: hasAnyDirtyBuffers,
+                style: style,
                 actions: actions
             )
-        } label: {
-            Image(systemName: "ellipsis.circle")
-        }
-        .buttonStyle(.accessoryBar)
-        .controlSize(.small)
-        .padding(.horizontal, 4)
-        .help("Tab Actions")
-        .background(
-            TabMenuAnchorView { view in
-                presenter.anchorView = view
+            tabStack.addArrangedSubview(itemView)
+            tabViews.append(itemView)
+            if isActive {
+                activeTabView = itemView
             }
-        )
+        }
+
+        tabStack.layoutSubtreeIfNeeded()
+        updateDocumentWidth()
+
+        let activeChanged = state.activeBufferID != lastActiveBufferID
+        lastActiveBufferID = state.activeBufferID
+        if activeChanged, let activeTabView {
+            scrollTabIntoView(activeTabView)
+        }
+        updateBottomDividerCutout()
     }
-}
 
-@MainActor
-private final class TabActionsMenuPresenter: NSObject {
-    weak var anchorView: NSView?
-    private var handlers: [Int: () -> Void] = [:]
+    private func updateDocumentWidth() {
+        let contentWidth = tabStack.fittingSize.width
+        let minWidth = scrollView.bounds.width
+        let width = style == .compactToolbar ? contentWidth : max(minWidth, contentWidth)
+        let targetFrame = NSRect(x: 0, y: 0, width: width, height: barHeight)
+        if abs(documentView.frame.width - targetFrame.width) > 0.5 || abs(documentView.frame.height - targetFrame.height) > 0.5 {
+            documentView.frame = targetFrame
+        }
+    }
 
-    func showMenu(
-        hasDirtyBuffers: Bool,
-        activeBufferID: UUID?,
-        bufferCount: Int,
-        hasCleanBuffers: Bool,
-        actions: EditorTabBarActions
-    ) {
-        guard let anchor = anchorView else { return }
+    private func scrollTabIntoView(_ tabView: NSView) {
+        let visible = scrollView.documentVisibleRect
+        let tabFrame = tabView.frame
+        if tabFrame.minX < visible.minX {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.15
+                scrollView.contentView.animator().setBoundsOrigin(NSPoint(x: tabFrame.minX, y: 0))
+            }
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+        } else if tabFrame.maxX > visible.maxX {
+            let nextX = max(0, tabFrame.maxX - visible.width)
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.15
+                scrollView.contentView.animator().setBoundsOrigin(NSPoint(x: nextX, y: 0))
+            }
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+        }
+    }
 
-        handlers.removeAll()
+    private func updateBottomDividerCutout() {
+        guard style == .standard, let bottomDividerOverlay else { return }
+        guard let activeTabView else {
+            bottomDividerOverlay.cutoutRange = nil
+            return
+        }
+        let rectInBar = activeTabView.convert(activeTabView.bounds, to: self)
+        let scrollRectInBar = scrollView.frame
+        let clampedMin = max(scrollRectInBar.minX, min(rectInBar.minX, scrollRectInBar.maxX))
+        let clampedMax = max(scrollRectInBar.minX, min(rectInBar.maxX, scrollRectInBar.maxX))
+        if clampedMax > clampedMin {
+            bottomDividerOverlay.cutoutRange = clampedMin...clampedMax
+        } else {
+            bottomDividerOverlay.cutoutRange = nil
+        }
+    }
+
+    // MARK: - Tab Actions Menu (.standard)
+
+    @objc private func showTabActionsMenu(_ sender: NSButton) {
+        menuHandlers.removeAll()
         let menu = NSMenu()
         menu.autoenablesItems = false
         var nextTag = 1
 
         func addItem(title: String, isEnabled: Bool, handler: @escaping () -> Void) {
-            let item = NSMenuItem(title: title, action: #selector(handleMenuItem(_:)), keyEquivalent: "")
+            let item = NSMenuItem(title: title, action: #selector(handleTabActionsMenuItem(_:)), keyEquivalent: "")
             item.target = self
             item.tag = nextTag
             item.isEnabled = isEnabled
-            handlers[nextTag] = handler
+            menuHandlers[nextTag] = handler
             nextTag += 1
             menu.addItem(item)
         }
 
-        addItem(title: "Save All", isEnabled: hasDirtyBuffers) {
+        let buffers = state.openBuffers
+        let hasCleanBuffers = buffers.contains { !$0.isDirty }
+
+        addItem(title: "Save All", isEnabled: state.hasDirtyBuffers) { [actions] in
             actions.onSaveAll()
         }
         menu.addItem(.separator())
-        if let activeID = activeBufferID {
-            addItem(title: "Close Others", isEnabled: bufferCount > 1) {
+        if let activeID = state.activeBufferID {
+            addItem(title: "Close Others", isEnabled: buffers.count > 1) { [actions] in
                 actions.onCloseOthers(activeID)
             }
         }
-        addItem(title: "Close Saved", isEnabled: hasCleanBuffers) {
+        addItem(title: "Close Saved", isEnabled: hasCleanBuffers) { [actions] in
             actions.onCloseSaved()
         }
-        addItem(title: "Close All", isEnabled: bufferCount > 0) {
+        addItem(title: "Close All", isEnabled: !buffers.isEmpty) { [actions] in
             actions.onCloseAll()
         }
 
-        let origin = NSPoint(x: 0, y: anchor.isFlipped ? anchor.bounds.maxY + 2 : -2)
-        menu.popUp(positioning: nil, at: origin, in: anchor)
+        let origin = NSPoint(x: 0, y: sender.isFlipped ? sender.bounds.maxY + 2 : -2)
+        menu.popUp(positioning: nil, at: origin, in: sender)
     }
 
-    @objc private func handleMenuItem(_ sender: NSMenuItem) {
-        handlers[sender.tag]?()
-    }
-}
-
-private struct TabMenuAnchorView: NSViewRepresentable {
-    let onResolve: (NSView) -> Void
-
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView(frame: .zero)
-        onResolve(view)
-        return view
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        onResolve(nsView)
+    @objc private func handleTabActionsMenuItem(_ sender: NSMenuItem) {
+        menuHandlers[sender.tag]?()
     }
 }
 
-private struct EditorTabDropDelegate: DropDelegate {
-    let targetID: UUID
-    @Binding var draggingBufferID: UUID?
-    let onReorder: (UUID, UUID) -> Void
+// MARK: - Supporting Views
 
-    func dropEntered(info: DropInfo) {
-        guard let draggingID = draggingBufferID, draggingID != targetID else { return }
-        withAnimation(.easeInOut(duration: 0.15)) {
-            onReorder(draggingID, targetID)
+@MainActor
+private final class TabStripScrollView: NSScrollView {
+    var allowsMouseDownToMoveWindow = false
+
+    override var mouseDownCanMoveWindow: Bool {
+        allowsMouseDownToMoveWindow
+    }
+}
+
+@MainActor
+private final class FlippedTabDocumentView: NSView {
+    var allowsMouseDownToMoveWindow = false
+
+    override var isFlipped: Bool { true }
+
+    override var mouseDownCanMoveWindow: Bool {
+        allowsMouseDownToMoveWindow
+    }
+}
+
+@MainActor
+private final class TabBarBottomDividerView: NSView {
+    var cutoutRange: ClosedRange<CGFloat>? {
+        didSet {
+            if oldValue != cutoutRange {
+                needsDisplay = true
+            }
         }
     }
 
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: .move)
-    }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    func performDrop(info: DropInfo) -> Bool {
-        draggingBufferID = nil
-        return true
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.separatorColor.setFill()
+        let full = bounds
+        guard let cutout = cutoutRange else {
+            full.fill()
+            return
+        }
+        if cutout.lowerBound > full.minX {
+            NSRect(x: full.minX, y: full.minY, width: cutout.lowerBound - full.minX, height: full.height).fill()
+        }
+        if cutout.upperBound < full.maxX {
+            NSRect(x: cutout.upperBound, y: full.minY, width: full.maxX - cutout.upperBound, height: full.height).fill()
+        }
     }
 }
 
-private struct EditorTabItemView: View {
-    let buffer: EditorBuffer
-    let title: String
-    let tooltip: String
-    let isActive: Bool
-    let hasLeadingSeparator: Bool
-    let isNextTabActive: Bool
-    let isLastTab: Bool
-    let canCloseOthers: Bool
-    let hasCleanBuffers: Bool
-    let hasAnyDirtyBuffers: Bool
-    let style: EditorTabBarStyle
-    let actions: EditorTabBarActions
+// MARK: - EditorTabItemView
 
-    @State private var isHovered = false
-    @State private var isCloseHovered = false
+@MainActor
+private final class EditorTabItemView: NSView, NSDraggingSource {
+    private let buffer: EditorBuffer
+    private let isActive: Bool
+    private let hasLeadingSeparator: Bool
+    private let isNextTabActive: Bool
+    private let isLastTab: Bool
+    private let canCloseOthers: Bool
+    private let hasCleanBuffers: Bool
+    private let hasAnyDirtyBuffers: Bool
+    private let style: EditorTabBarStyle
+    private let actions: EditorTabBarActions
+
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let dirtyDot = NSView()
+    private let closeButton = TabCloseButton()
+    private var topSeparator: NSView?
+    private var leadingSeparator: NSView?
+    private var trailingSeparator: NSView?
+    private var legacyBlurView: NSVisualEffectView?
+
+    private var isHovered = false {
+        didSet { updateHoverAppearance() }
+    }
+    private var tabTrackingArea: NSTrackingArea?
+    private var mouseDownPoint: NSPoint?
+    private var didStartDrag = false
+    private var contextMenuHandlers: [Int: () -> Void] = [:]
 
     private var itemHeight: CGFloat {
         style == .compactToolbar ? EditorTabBarView.compactHeight : EditorTabBarView.height
     }
 
-    var body: some View {
-        HStack(spacing: 5) {
-            Text(title)
-                .font(.system(size: 11.5, weight: isActive ? .medium : .regular))
-                .foregroundStyle(isActive ? .primary : .secondary)
-                .lineLimit(1)
+    init(
+        buffer: EditorBuffer,
+        title: String,
+        tooltip: String,
+        isActive: Bool,
+        hasLeadingSeparator: Bool,
+        isNextTabActive: Bool,
+        isLastTab: Bool,
+        canCloseOthers: Bool,
+        hasCleanBuffers: Bool,
+        hasAnyDirtyBuffers: Bool,
+        style: EditorTabBarStyle,
+        actions: EditorTabBarActions
+    ) {
+        self.buffer = buffer
+        self.isActive = isActive
+        self.hasLeadingSeparator = hasLeadingSeparator
+        self.isNextTabActive = isNextTabActive
+        self.isLastTab = isLastTab
+        self.canCloseOthers = canCloseOthers
+        self.hasCleanBuffers = hasCleanBuffers
+        self.hasAnyDirtyBuffers = hasAnyDirtyBuffers
+        self.style = style
+        self.actions = actions
+        super.init(frame: .zero)
+        self.toolTip = tooltip
+        setupViews(title: title)
+        registerForDraggedTypes([EditorTabBarView.dragPasteboardType])
+    }
 
-            if buffer.isDirty {
-                Circle()
-                    .fill(Color.accentColor)
-                    .frame(width: 6, height: 6)
-                    .help("Unsaved changes")
-            }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
 
-            Button {
-                actions.onClose(buffer.id)
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(isCloseHovered ? .primary : .secondary)
-                    .frame(width: 15, height: 15)
-                    .background(
-                        RoundedRectangle(cornerRadius: 3, style: .continuous)
-                            .fill(isCloseHovered ? Color.primary.opacity(0.12) : .clear)
-                    )
-            }
-            .buttonStyle(.plain)
-            .opacity(isActive || isHovered ? 1 : 0)
-            .onHover { isCloseHovered = $0 }
-            .help("Close Tab")
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tabTrackingArea {
+            removeTrackingArea(tabTrackingArea)
         }
-        .padding(.leading, style == .compactToolbar ? 8 : 10)
-        .padding(.trailing, style == .compactToolbar ? 5 : 6)
-        .frame(height: itemHeight)
-        .background {
-            if style == .compactToolbar {
-                if isActive {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Color.primary.opacity(0.09))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .stroke(Color.primary.opacity(0.12), lineWidth: 0.5)
-                        )
-                } else if isHovered {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(EditorTabBarView.inactiveHoverFill)
-                }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        tabTrackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+    }
+
+    // MARK: - Setup & Styling
+
+    private func setupViews(title: String) {
+        wantsLayer = true
+        translatesAutoresizingMaskIntoConstraints = false
+
+        if style == .standard && isActive {
+            if #unavailable(macOS 26.0) {
+                let blur = NSVisualEffectView()
+                blur.material = .headerView
+                blur.blendingMode = .withinWindow
+                blur.state = .followsWindowActiveState
+                blur.translatesAutoresizingMaskIntoConstraints = false
+                addSubview(blur)
+                NSLayoutConstraint.activate([
+                    blur.topAnchor.constraint(equalTo: topAnchor),
+                    blur.bottomAnchor.constraint(equalTo: bottomAnchor),
+                    blur.leadingAnchor.constraint(equalTo: leadingAnchor),
+                    blur.trailingAnchor.constraint(equalTo: trailingAnchor)
+                ])
+                legacyBlurView = blur
+            }
+        }
+
+        titleLabel.stringValue = title
+        titleLabel.font = .systemFont(ofSize: 11.5, weight: isActive ? .medium : .regular)
+        titleLabel.textColor = isActive ? .labelColor : .secondaryLabelColor
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.maximumNumberOfLines = 1
+        titleLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        dirtyDot.wantsLayer = true
+        dirtyDot.layer?.cornerRadius = 3
+        dirtyDot.toolTip = "Unsaved changes"
+        dirtyDot.isHidden = !buffer.isDirty
+        dirtyDot.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            dirtyDot.widthAnchor.constraint(equalToConstant: 6),
+            dirtyDot.heightAnchor.constraint(equalToConstant: 6)
+        ])
+
+        closeButton.target = self
+        closeButton.action = #selector(handleCloseClicked(_:))
+        closeButton.toolTip = "Close Tab"
+        closeButton.alphaValue = isActive ? 1 : 0
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            closeButton.widthAnchor.constraint(equalToConstant: 15),
+            closeButton.heightAnchor.constraint(equalToConstant: 15)
+        ])
+
+        let contentStack = NSStackView(views: [titleLabel, dirtyDot, closeButton])
+        contentStack.orientation = .horizontal
+        contentStack.alignment = .centerY
+        contentStack.spacing = 5
+        contentStack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(contentStack)
+
+        let leadingPad: CGFloat = style == .compactToolbar ? 8 : 10
+        let trailingPad: CGFloat = style == .compactToolbar ? 5 : 6
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: itemHeight),
+            contentStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: leadingPad),
+            contentStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -trailingPad),
+            contentStack.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
+
+        if style == .standard && isActive {
+            let top = makeSeparatorLine()
+            addSubview(top)
+            NSLayoutConstraint.activate([
+                top.topAnchor.constraint(equalTo: topAnchor),
+                top.leadingAnchor.constraint(equalTo: leadingAnchor),
+                top.trailingAnchor.constraint(equalTo: trailingAnchor),
+                top.heightAnchor.constraint(equalToConstant: 1)
+            ])
+            topSeparator = top
+        }
+
+        if style == .standard && hasLeadingSeparator {
+            let leading = makeSeparatorLine()
+            addSubview(leading)
+            NSLayoutConstraint.activate([
+                leading.topAnchor.constraint(equalTo: topAnchor),
+                leading.bottomAnchor.constraint(equalTo: bottomAnchor),
+                leading.leadingAnchor.constraint(equalTo: leadingAnchor),
+                leading.widthAnchor.constraint(equalToConstant: 1)
+            ])
+            leadingSeparator = leading
+        }
+
+        if style == .compactToolbar {
+            if !isActive && !isNextTabActive && !isLastTab {
+                let trailing = makeSeparatorLine()
+                addSubview(trailing)
+                NSLayoutConstraint.activate([
+                    trailing.trailingAnchor.constraint(equalTo: trailingAnchor),
+                    trailing.centerYAnchor.constraint(equalTo: centerYAnchor),
+                    trailing.widthAnchor.constraint(equalToConstant: 1),
+                    trailing.heightAnchor.constraint(equalToConstant: 14)
+                ])
+                trailingSeparator = trailing
+            }
+        } else if isActive {
+            let trailing = makeSeparatorLine()
+            addSubview(trailing)
+            NSLayoutConstraint.activate([
+                trailing.topAnchor.constraint(equalTo: topAnchor),
+                trailing.bottomAnchor.constraint(equalTo: bottomAnchor),
+                trailing.trailingAnchor.constraint(equalTo: trailingAnchor),
+                trailing.widthAnchor.constraint(equalToConstant: 1)
+            ])
+            trailingSeparator = trailing
+        } else if !isNextTabActive {
+            let trailing = makeSeparatorLine()
+            addSubview(trailing)
+            NSLayoutConstraint.activate([
+                trailing.trailingAnchor.constraint(equalTo: trailingAnchor),
+                trailing.centerYAnchor.constraint(equalTo: centerYAnchor),
+                trailing.widthAnchor.constraint(equalToConstant: 1),
+                trailing.heightAnchor.constraint(equalToConstant: 20)
+            ])
+            trailingSeparator = trailing
+        }
+
+        applyColors()
+    }
+
+    private func makeSeparatorLine() -> NSView {
+        let view = NSView()
+        view.wantsLayer = true
+        view.translatesAutoresizingMaskIntoConstraints = false
+        return view
+    }
+
+    private func updateHoverAppearance() {
+        closeButton.alphaValue = (isActive || isHovered) ? 1 : 0
+        applyColors()
+    }
+
+    private func applyColors() {
+        dirtyDot.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
+
+        let sepColor = NSColor.separatorColor.withAlphaComponent(0.6).cgColor
+        topSeparator?.layer?.backgroundColor = sepColor
+        leadingSeparator?.layer?.backgroundColor = sepColor
+        trailingSeparator?.layer?.backgroundColor = sepColor
+
+        guard let layer else { return }
+        if style == .compactToolbar {
+            layer.cornerRadius = 6
+            layer.cornerCurve = .continuous
+            if isActive {
+                layer.backgroundColor = NSColor.labelColor.withAlphaComponent(0.09).cgColor
+                layer.borderColor = NSColor.labelColor.withAlphaComponent(0.12).cgColor
+                layer.borderWidth = 0.5
+            } else if isHovered {
+                layer.backgroundColor = NSColor.labelColor.withAlphaComponent(0.05).cgColor
+                layer.borderColor = nil
+                layer.borderWidth = 0
             } else {
-                if isActive {
-                    if #unavailable(macOS 26.0) {
-                        ToolbarBlurBackground()
-                    }
-                } else if isHovered {
-                    EditorTabBarView.inactiveHoverFill
-                }
+                layer.backgroundColor = nil
+                layer.borderColor = nil
+                layer.borderWidth = 0
+            }
+        } else {
+            layer.cornerRadius = 0
+            layer.borderWidth = 0
+            if !isActive && isHovered {
+                layer.backgroundColor = NSColor.labelColor.withAlphaComponent(0.05).cgColor
+            } else {
+                layer.backgroundColor = nil
             }
         }
-        .overlay(alignment: .top) {
-            if style == .standard && isActive {
-                Rectangle()
-                    .fill(EditorTabBarView.tabSeparatorColor)
-                    .frame(height: 1)
-            }
+    }
+
+    // MARK: - Interaction & Drag Reorder
+
+    @objc private func handleCloseClicked(_ sender: Any?) {
+        actions.onClose(buffer.id)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let location = convert(event.locationInWindow, from: nil)
+        if closeButton.frame.contains(location) {
+            super.mouseDown(with: event)
+            return
         }
-        .overlay(alignment: .leading) {
-            if style == .standard && hasLeadingSeparator {
-                Rectangle()
-                    .fill(EditorTabBarView.tabSeparatorColor)
-                    .frame(width: 1)
-            }
+        mouseDownPoint = location
+        didStartDrag = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let start = mouseDownPoint, !didStartDrag else { return }
+        let current = convert(event.locationInWindow, from: nil)
+        if hypot(current.x - start.x, current.y - start.y) < 4 {
+            return
         }
-        .overlay(alignment: .trailing) {
-            if style == .compactToolbar {
-                if !isActive && !isNextTabActive && !isLastTab {
-                    Rectangle()
-                        .fill(EditorTabBarView.tabSeparatorColor)
-                        .frame(width: 1, height: 14)
-                }
-            } else if isActive {
-                Rectangle()
-                    .fill(EditorTabBarView.tabSeparatorColor)
-                    .frame(width: 1)
-            } else if !isNextTabActive {
-                Rectangle()
-                    .fill(EditorTabBarView.tabSeparatorColor)
-                    .frame(width: 1, height: 20)
-            }
+        didStartDrag = true
+        let pasteboardItem = NSPasteboardItem()
+        pasteboardItem.setString(buffer.id.uuidString, forType: EditorTabBarView.dragPasteboardType)
+        let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
+        draggingItem.setDraggingFrame(bounds, contents: snapshotImage())
+        beginDraggingSession(with: [draggingItem], event: event, source: self)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        defer {
+            mouseDownPoint = nil
+            didStartDrag = false
         }
-        .contentShape(Rectangle())
-        .onTapGesture {
+        guard !didStartDrag else { return }
+        let location = convert(event.locationInWindow, from: nil)
+        if bounds.contains(location) && !closeButton.frame.contains(location) {
             actions.onActivate(buffer.id)
         }
-        .onHover { isHovered = $0 }
-        .help(tooltip)
-        .contextMenu {
-            Button("Close") {
-                actions.onClose(buffer.id)
-            }
-            Button("Close Others") {
-                actions.onCloseOthers(buffer.id)
-            }
-            .disabled(!canCloseOthers)
+    }
 
-            Button("Close Saved") {
-                actions.onCloseSaved()
-            }
-            .disabled(!hasCleanBuffers)
+    private func snapshotImage() -> NSImage {
+        let image = NSImage(size: bounds.size)
+        guard let rep = bitmapImageRepForCachingDisplay(in: bounds) else { return image }
+        cacheDisplay(in: bounds, to: rep)
+        image.addRepresentation(rep)
+        return image
+    }
 
-            Button("Close All") {
-                actions.onCloseAll()
-            }
+    func draggingSession(
+        _ session: NSDraggingSession,
+        sourceOperationMaskFor context: NSDraggingContext
+    ) -> NSDragOperation {
+        context == .withinApplication ? .move : []
+    }
 
-            Divider()
-
-            Button("Save") {
-                actions.onSave(buffer.id)
-            }
-            .disabled(!buffer.isDirty)
-
-            Button("Save All") {
-                actions.onSaveAll()
-            }
-            .disabled(!hasAnyDirtyBuffers)
-
-            Divider()
-
-            Button("Reveal in Finder") {
-                actions.onRevealInFinder(buffer.url)
-            }
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard let rawID = sender.draggingPasteboard.string(forType: EditorTabBarView.dragPasteboardType),
+              let draggingID = UUID(uuidString: rawID),
+              draggingID != buffer.id else {
+            return []
         }
+        actions.onReorder(draggingID, buffer.id)
+        return .move
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        sender.draggingPasteboard.string(forType: EditorTabBarView.dragPasteboardType) != nil ? .move : []
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        true
+    }
+
+    // MARK: - Context Menu
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        contextMenuHandlers.removeAll()
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        var nextTag = 1
+
+        func addItem(title: String, isEnabled: Bool = true, handler: @escaping () -> Void) {
+            let item = NSMenuItem(title: title, action: #selector(handleContextMenuItem(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = nextTag
+            item.isEnabled = isEnabled
+            contextMenuHandlers[nextTag] = handler
+            nextTag += 1
+            menu.addItem(item)
+        }
+
+        let id = buffer.id
+        let url = buffer.url
+        addItem(title: "Close") { [actions] in actions.onClose(id) }
+        addItem(title: "Close Others", isEnabled: canCloseOthers) { [actions] in actions.onCloseOthers(id) }
+        addItem(title: "Close Saved", isEnabled: hasCleanBuffers) { [actions] in actions.onCloseSaved() }
+        addItem(title: "Close All") { [actions] in actions.onCloseAll() }
+        menu.addItem(.separator())
+        addItem(title: "Save", isEnabled: buffer.isDirty) { [actions] in actions.onSave(id) }
+        addItem(title: "Save All", isEnabled: hasAnyDirtyBuffers) { [actions] in actions.onSaveAll() }
+        menu.addItem(.separator())
+        addItem(title: "Reveal in Finder") { [actions] in actions.onRevealInFinder(url) }
+
+        return menu
+    }
+
+    @objc private func handleContextMenuItem(_ sender: NSMenuItem) {
+        contextMenuHandlers[sender.tag]?()
+    }
+}
+
+// MARK: - TabCloseButton
+
+@MainActor
+private final class TabCloseButton: NSButton {
+    private var hoverTrackingArea: NSTrackingArea?
+    private var isHovered = false {
+        didSet { updateAppearance() }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        isBordered = false
+        bezelStyle = .regularSquare
+        imagePosition = .imageOnly
+        let config = NSImage.SymbolConfiguration(pointSize: 8.5, weight: .semibold)
+        image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close Tab")?.withSymbolConfiguration(config)
+        layer?.cornerRadius = 3
+        layer?.cornerCurve = .continuous
+        updateAppearance()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea {
+            removeTrackingArea(hoverTrackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateAppearance()
+    }
+
+    private func updateAppearance() {
+        contentTintColor = isHovered ? .labelColor : .secondaryLabelColor
+        layer?.backgroundColor = isHovered ? NSColor.labelColor.withAlphaComponent(0.12).cgColor : nil
     }
 }

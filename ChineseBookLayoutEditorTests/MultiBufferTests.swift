@@ -336,7 +336,7 @@ final class MultiBufferTests: XCTestCase {
         XCTAssertEqual(window.titleVisibility, .hidden)
         XCTAssertFalse(textVC.showsTabBarInHeader)
         let tabsItem = try XCTUnwrap(compactToolbar.items.first { $0.itemIdentifier.rawValue == "editorTabs" })
-        let tabsView = try XCTUnwrap(tabsItem.view)
+        let tabsView = try XCTUnwrap(tabsItem.view as? EditorTabBarView)
         window.layoutIfNeeded()
         XCTAssertFalse(tabsView.isHidden)
         XCTAssertGreaterThanOrEqual(tabsView.fittingSize.width, 80)
@@ -441,5 +441,52 @@ final class MultiBufferTests: XCTestCase {
                 XCTAssertFalse(hasFallbackPocket, "Titlebar background should not carry a detached fallback NSScrollPocket after uncollapsing Preview")
             }
         }
+    }
+
+    func testCompactToolbarDoesNotOverflowWhenPreviewCollapsed() async throws {
+        let previousStyle = AppSettings.shared.windowToolbarStyle
+        defer { AppSettings.shared.windowToolbarStyle = previousStyle }
+
+        let f1 = try writeFile("main.ctex", content: "\\section{一}\n正文")
+        let f2 = try writeFile("ch1.ctex", content: "\\section{二}\n續文")
+
+        AppSettings.shared.windowToolbarStyle = .unifiedCompact
+        let doc = CtexDocument()
+        let wc = DocumentWindowController(document: doc)
+        let window = try XCTUnwrap(wc.window)
+        window.setFrame(NSRect(x: 100, y: 100, width: 1200, height: 760), display: true)
+        wc.showWindow(nil)
+        window.makeKeyAndOrderFront(nil)
+
+        doc.state.setProjectRoot(tempDir)
+        try doc.switchToProjectFile(at: f1)
+        try doc.switchToProjectFile(at: f2)
+
+        let splitVC = try XCTUnwrap(window.contentViewController as? MainSplitViewController)
+        let toolbar = try XCTUnwrap(window.toolbar)
+        try? await Task.sleep(nanoseconds: 200_000_000)
+
+        let tabsItem = try XCTUnwrap(toolbar.items.first { $0.itemIdentifier.rawValue == "editorTabs" })
+        let tabsView = try XCTUnwrap(tabsItem.view as? EditorTabBarView)
+        let tabActionsItem = try XCTUnwrap(toolbar.items.first { $0.itemIdentifier.rawValue == "tabActions" })
+        XCTAssertEqual(tabActionsItem.visibilityPriority, .high)
+
+        // Collapse Preview — trailing toolbar items must stay visible (not pushed into >>).
+        splitVC.togglePreview(nil)
+        try? await Task.sleep(nanoseconds: 450_000_000)
+        XCTAssertTrue(splitVC.previewItem.isCollapsed)
+
+        let editorWidthCollapsed = splitVC.textEditorViewController.view.bounds.width
+        let targetWidthCollapsed = try XCTUnwrap(tabsView.targetWidth)
+        XCTAssertLessThan(
+            targetWidthCollapsed,
+            editorWidthCollapsed - 120,
+            "editorTabs should reserve space for trailing Preview toolbar items when Preview is collapsed"
+        )
+        let visibleIDs = Set((toolbar.visibleItems ?? []).map(\.itemIdentifier.rawValue))
+        XCTAssertTrue(visibleIDs.contains("tabActions"))
+        XCTAssertTrue(visibleIDs.contains("renderPreview"))
+        XCTAssertTrue(visibleIDs.contains("exportPDF"))
+        XCTAssertTrue(visibleIDs.contains("togglePreview"))
     }
 }

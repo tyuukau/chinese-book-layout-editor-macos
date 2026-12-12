@@ -1,16 +1,16 @@
 import AppKit
-import SwiftUI
 import UniformTypeIdentifiers
 
 @MainActor
 final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSMenuItemValidation {
     private let splitViewController: MainSplitViewController
     private let ctexDocument: CtexDocument
-    private weak var editorTabsHostingView: ToolbarTabHostingView?
+    private weak var editorTabsView: EditorTabBarView?
     private var editorTabsWidthConstraint: NSLayoutConstraint?
     private nonisolated(unsafe) var editorFrameObserver: (any NSObjectProtocol)?
     private nonisolated(unsafe) var windowResizeObserver: (any NSObjectProtocol)?
     private var sidebarCollapseObservation: NSKeyValueObservation?
+    private var previewCollapseObservation: NSKeyValueObservation?
 
     private static let compactToolbarSymbolConfiguration = NSImage.SymbolConfiguration(scale: .medium)
 
@@ -172,6 +172,11 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
                 self?.updateCompactTabsWidth()
             }
         }
+        previewCollapseObservation = splitViewController.previewItem.observe(\.isCollapsed, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor [weak self] in
+                self?.updateCompactTabsWidth()
+            }
+        }
     }
 
     private func computeCompactTabsWidth() -> CGFloat {
@@ -179,68 +184,96 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
               !ctexDocument.state.openBuffers.isEmpty else {
             return 0
         }
-        let editorWidth = splitViewController.textEditorViewController.view.bounds.width
-        let effectivePaneWidth = editorWidth > 0 ? editorWidth : splitViewController.textItem.minimumThickness
-        let sidebarCollapsedChrome: CGFloat = splitViewController.isSidebarCollapsed ? 116 : 0
-        let reservedForEditorActions = reservedWidthForEditorToolbarActions()
-        return max(80, floor(effectivePaneWidth - reservedForEditorActions - sidebarCollapsedChrome))
+        let editorView = splitViewController.textEditorViewController.view
+        let trailingPreviewChrome = trailingPreviewToolbarChromeWidth()
+        let availableSpan: CGFloat
+        if editorView.window != nil, editorView.bounds.width > 0 {
+            let editorFrameInWindow = editorView.convert(editorView.bounds, to: nil)
+            let effectiveLeadingX = max(editorFrameInWindow.minX, leadingToolbarChromeMaxX())
+            let windowWidth = window?.contentView?.bounds.width ?? editorFrameInWindow.maxX
+            let effectiveTrailingX = min(editorFrameInWindow.maxX, windowWidth - trailingPreviewChrome)
+            availableSpan = max(0, effectiveTrailingX - effectiveLeadingX)
+        } else {
+            let effectivePaneWidth = editorView.bounds.width > 0
+                ? editorView.bounds.width
+                : splitViewController.textItem.minimumThickness
+            let leadingChrome: CGFloat = splitViewController.isSidebarCollapsed ? leadingToolbarChromeMaxX() : 0
+            let trailingChrome: CGFloat = splitViewController.isPreviewCollapsed ? trailingPreviewChrome : 0
+            availableSpan = max(0, effectivePaneWidth - leadingChrome - trailingChrome)
+        }
+        let trailingActions = reservedWidthForCompactTabActions()
+        return max(80, floor(availableSpan - trailingActions))
     }
 
-    private func reservedWidthForEditorToolbarActions() -> CGFloat {
-        guard let toolbar = window?.toolbar else {
-            return 160
+    private func leadingToolbarChromeMaxX() -> CGFloat {
+        guard let zoomButton = window?.standardWindowButton(.zoomButton),
+              zoomButton.frame.maxX > 0 else {
+            return 116
         }
-        let items = toolbar.items
-        guard let startIdx = items.firstIndex(where: { $0.itemIdentifier == .sidebarTrackingSeparator }),
-              let endIdx = items.firstIndex(where: { $0.itemIdentifier == ToolbarItemID.previewTrackingSeparator }),
-              startIdx < endIdx else {
-            return 160
+        let toggleWidth = window?.toolbar?.items
+            .first(where: { $0.itemIdentifier == ToolbarItemID.toggleSidebar })?
+            .view?.fittingSize.width ?? 28
+        return ceil(zoomButton.frame.maxX + toggleWidth + 20)
+    }
+
+    private func reservedWidthForCompactTabActions() -> CGFloat {
+        let actionsWidth = window?.toolbar?.items
+            .first(where: { $0.itemIdentifier == ToolbarItemID.tabActions })?
+            .view?.fittingSize.width ?? 28
+        return max(24, actionsWidth) + 28
+    }
+
+    private func trailingPreviewToolbarChromeWidth() -> CGFloat {
+        guard let items = window?.toolbar?.items,
+              let previewIdx = items.firstIndex(where: { $0.itemIdentifier == ToolbarItemID.previewTrackingSeparator }),
+              previewIdx + 1 < items.count else {
+            return 0
         }
 
-        var actionCount = 0
-        var actionWidth: CGFloat = 0
-        for item in items[(startIdx + 1)..<endIdx] {
+        var itemCount = 0
+        var totalWidth: CGFloat = 0
+        for item in items[(previewIdx + 1)...] {
             let id = item.itemIdentifier
-            if id == ToolbarItemID.editorTabs || id == .flexibleSpace || id == .space {
+            if id == .flexibleSpace || id == .space {
                 continue
             }
-            actionCount += 1
+            itemCount += 1
             if let group = item as? NSToolbarItemGroup {
                 let subWidth = group.subitems.reduce(CGFloat(0)) { total, sub in
                     let w = sub.view?.fittingSize.width ?? 26
                     return total + max(24, w)
                 }
-                actionWidth += subWidth + CGFloat(max(0, group.subitems.count - 1)) * 4
+                totalWidth += subWidth + CGFloat(max(0, group.subitems.count - 1)) * 4
             } else if let view = item.view {
-                actionWidth += max(24, view.fittingSize.width)
+                totalWidth += max(24, view.fittingSize.width)
             } else {
-                actionWidth += 28
+                totalWidth += 28
             }
         }
-        if actionCount == 0 {
-            return 16
-        }
-        let spacingAndMargins = CGFloat(actionCount) * 12 + 16
-        return actionWidth + spacingAndMargins
+        guard itemCount > 0 else { return 0 }
+        return ceil(totalWidth + CGFloat(itemCount) * 14 + 16)
     }
 
     private func updateCompactTabsWidth() {
         let width = computeCompactTabsWidth()
         let shouldHide = width <= 0
         let layoutWidth = shouldHide ? 1 : width
-        guard let hostingView = editorTabsHostingView else { return }
-        hostingView.isHidden = shouldHide
-        let widthChanged = abs(hostingView.targetWidth - layoutWidth) > 0.5
+        guard let tabsView = editorTabsView else { return }
+        tabsView.isHidden = shouldHide
+        let widthChanged = abs((tabsView.targetWidth ?? 0) - layoutWidth) > 0.5
         if widthChanged {
-            hostingView.targetWidth = layoutWidth
+            tabsView.targetWidth = layoutWidth
             editorTabsWidthConstraint?.constant = layoutWidth
-            hostingView.invalidateIntrinsicContentSize()
-            var ancestor: NSView? = hostingView
-            for _ in 0..<4 {
-                ancestor?.needsLayout = true
-                ancestor = ancestor?.superview
+            tabsView.invalidateIntrinsicContentSize()
+            var ancestor: NSView? = tabsView
+            while let current = ancestor {
+                current.needsLayout = true
+                if NSStringFromClass(type(of: current)) == "NSTitlebarContainerView" {
+                    current.layoutSubtreeIfNeeded()
+                    break
+                }
+                ancestor = current.superview
             }
-            hostingView.superview?.superview?.layoutSubtreeIfNeeded()
         }
     }
 
@@ -733,7 +766,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
             return makeEditorTabsToolbarItem(identifier: itemIdentifier, willBeInsertedIntoToolbar: flag)
 
         case ToolbarItemID.tabActions:
-            return makeToolbarItem(
+            let item = makeToolbarItem(
                 identifier: itemIdentifier,
                 label: "Tab Actions",
                 paletteLabel: "Tab Actions",
@@ -741,6 +774,8 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
                 symbolName: "ellipsis",
                 action: #selector(showTabActionsMenu(_:))
             )
+            item.visibilityPriority = .high
+            return item
 
         case ToolbarItemID.saveDocument:
             return makeToolbarItem(
@@ -906,39 +941,26 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
 
         let initialWidth = computeCompactTabsWidth()
         let layoutWidth = initialWidth <= 0 ? 1 : initialWidth
-        let tabBarView = EditorTabBarView(
+        let tabsView = EditorTabBarView(
             state: ctexDocument.state,
             actions: splitViewController.textEditorViewController.makeTabBarActions(),
             style: .compactToolbar
         )
-        let hostingView = ToolbarTabHostingView(rootView: tabBarView)
-        hostingView.sizingOptions = []
-        hostingView.translatesAutoresizingMaskIntoConstraints = false
-        hostingView.targetWidth = layoutWidth
-        hostingView.frame = NSRect(x: 0, y: 0, width: layoutWidth, height: EditorTabBarView.compactHeight)
-        hostingView.isHidden = initialWidth <= 0
+        tabsView.translatesAutoresizingMaskIntoConstraints = false
+        tabsView.targetWidth = layoutWidth
+        tabsView.frame = NSRect(x: 0, y: 0, width: layoutWidth, height: EditorTabBarView.compactHeight)
+        tabsView.isHidden = initialWidth <= 0
 
-        let widthConstraint = hostingView.widthAnchor.constraint(equalToConstant: layoutWidth)
+        let widthConstraint = tabsView.widthAnchor.constraint(equalToConstant: layoutWidth)
         NSLayoutConstraint.activate([
-            hostingView.heightAnchor.constraint(equalToConstant: EditorTabBarView.compactHeight),
+            tabsView.heightAnchor.constraint(equalToConstant: EditorTabBarView.compactHeight),
             widthConstraint
         ])
 
-        self.editorTabsHostingView = hostingView
+        self.editorTabsView = tabsView
         self.editorTabsWidthConstraint = widthConstraint
 
-        item.view = hostingView
+        item.view = tabsView
         return item
-    }
-}
-
-@MainActor
-private final class ToolbarTabHostingView: NSHostingView<EditorTabBarView> {
-    var targetWidth: CGFloat = 0
-
-    override var mouseDownCanMoveWindow: Bool { true }
-
-    override var intrinsicContentSize: NSSize {
-        NSSize(width: targetWidth, height: EditorTabBarView.compactHeight)
     }
 }
