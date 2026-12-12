@@ -404,6 +404,10 @@ final class MultiBufferTests: XCTestCase {
         try doc.switchToProjectFile(at: f1)
 
         let splitVC = try XCTUnwrap(window.contentViewController as? MainSplitViewController)
+        XCTAssertTrue(
+            splitVC.previewViewController.view.subviews.contains { $0 === splitVC.previewViewController.webView },
+            "PreviewViewController should host ZoomablePreviewWebView directly as a subview without an NSHostingView wrapper"
+        )
         for _ in 0..<20 {
             if !doc.state.previewPages.isEmpty { break }
             try? await Task.sleep(nanoseconds: 100_000_000)

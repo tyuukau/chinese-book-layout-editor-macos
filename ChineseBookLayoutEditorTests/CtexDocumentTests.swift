@@ -342,7 +342,7 @@ final class CtexDocumentTests: XCTestCase {
         splitVC.loadView()
         splitVC.viewDidLoad()
 
-        let previewHost = NSHostingView(rootView: PreviewView(state: document.state))
+        let previewHost = NSHostingView(rootView: PreviewToolbarView(state: document.state))
         let previewMinNeeded = previewHost.fittingSize.width
         XCTAssertGreaterThanOrEqual(
             splitVC.previewItem.minimumThickness,
@@ -1121,7 +1121,7 @@ final class CtexDocumentTests: XCTestCase {
         """
         let service = NodePreviewRenderService()
         let output = try await service.render(ctexSource: sample, activeFileURL: nil, projectRoot: nil)
-        let html = PreviewWebView.Coordinator.buildHTML(
+        let html = PreviewWebViewCoordinator.buildHTML(
             pages: output.pages,
             syncGeometry: output.syncGeometry,
             selectionModel: output.selectionModel,

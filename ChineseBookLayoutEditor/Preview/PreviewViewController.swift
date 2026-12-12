@@ -11,7 +11,10 @@ final class PreviewViewController: NSViewController {
     private var lastObservedFileURL: URL?
     private var lastObservedPreviewAssetURL: URL?
     private var lastObservedDebugOptions: PreviewDebugOptions
-    private weak var canvasView: NSView?
+    private var webCoordinator: PreviewWebViewCoordinator?
+    private(set) var webView: ZoomablePreviewWebView!
+    private var placeholderView: NSView?
+    private var errorBannerView: NSView?
     var onGoToSource: (([PreviewSyncTarget]) -> Void)?
 
     init(
@@ -31,28 +34,76 @@ final class PreviewViewController: NSViewController {
         fatalError("init(coder:) has not been implemented")
     }
 
+    isolated deinit {
+        renderTask?.cancel()
+        webCoordinator?.teardown()
+    }
+
+    private var effectiveTopInset: CGFloat {
+        if #available(macOS 26.0, *) {
+            return view.safeAreaInsets.top
+        } else {
+            return view.safeAreaInsets.top + PreviewToolbarView.height
+        }
+    }
+
     override func loadView() {
         let container = NSView()
         container.wantsLayer = true
 
-        // 1. Full-bleed canvas (fills y = 0..height behind titlebar + floating toolbar)
-        let canvasController = NSHostingController(
-            rootView: PreviewCanvasView(
-                state: document.state,
-                onGoToSource: { [weak self] sources in
-                    self?.onGoToSource?(sources)
+        // 1. Direct AppKit WKWebView (full-bleed behind titlebar + accessory toolbar)
+        let coordinator = PreviewWebViewCoordinator(
+            onVisiblePageChanged: { [weak self] page in
+                guard let self else { return }
+                if self.document.state.currentPage != page {
+                    self.document.state.currentPage = page
                 }
-            )
+            },
+            onZoomChanged: { [weak self] newZoom in
+                guard let self else { return }
+                if abs(self.document.state.previewZoom - newZoom) > 0.0005 {
+                    self.document.state.previewZoom = newZoom
+                }
+            },
+            onGoToSource: { [weak self] sources in
+                self?.onGoToSource?(sources)
+            }
         )
-        canvasController.sizingOptions = []
-        canvasController.safeAreaRegions = []
-        addChild(canvasController)
-        canvasController.view.autoresizingMask = [.width, .height]
-        canvasController.view.frame = container.bounds
-        container.addSubview(canvasController.view)
-        self.canvasView = canvasController.view
+        let webView = coordinator.makeWebView()
+        webView.autoresizingMask = [.width, .height]
+        webView.frame = container.bounds
+        container.addSubview(webView)
+        self.webCoordinator = coordinator
+        self.webView = webView
 
-        // 2. Floating frosted toolbar overlay (macOS 15 fallback; macOS 26+ uses NSSplitViewItemAccessoryViewController)
+        // 2. Empty / loading / error placeholder (shown only when no pages are rendered)
+        let placeholderController = NSHostingController(
+            rootView: PreviewPlaceholderView(state: document.state)
+        )
+        placeholderController.sizingOptions = []
+        placeholderController.safeAreaRegions = []
+        addChild(placeholderController)
+        let placeholderView = placeholderController.view
+        placeholderView.autoresizingMask = [.width, .height]
+        placeholderView.frame = container.bounds
+        placeholderView.isHidden = !document.state.previewPages.isEmpty
+        container.addSubview(placeholderView)
+        self.placeholderView = placeholderView
+
+        // 3. Compact top warning banner (shown only when pages exist AND an error occurs)
+        let errorBannerController = NSHostingController(
+            rootView: PreviewErrorBannerView(state: document.state)
+        )
+        errorBannerController.sizingOptions = [.intrinsicContentSize]
+        errorBannerController.safeAreaRegions = []
+        addChild(errorBannerController)
+        let errorBannerView = errorBannerController.view
+        errorBannerView.translatesAutoresizingMaskIntoConstraints = false
+        errorBannerView.isHidden = document.state.previewErrorMessage == nil || document.state.previewPages.isEmpty
+        container.addSubview(errorBannerView)
+        self.errorBannerView = errorBannerView
+
+        // 4. Floating frosted toolbar overlay (macOS 15 fallback; macOS 26+ uses NSSplitViewItemAccessoryViewController)
         if #unavailable(macOS 26.0) {
             let toolbarController = NSHostingController(
                 rootView: PreviewToolbarView(state: document.state)
@@ -76,12 +127,22 @@ final class PreviewViewController: NSViewController {
                 barView.heightAnchor.constraint(equalToConstant: PreviewToolbarView.height)
             ])
 
-            container.addSubview(blurBar, positioned: .above, relativeTo: canvasController.view)
+            container.addSubview(blurBar, positioned: .above, relativeTo: placeholderView)
             NSLayoutConstraint.activate([
                 blurBar.topAnchor.constraint(equalTo: container.topAnchor),
                 blurBar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
                 blurBar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-                blurBar.bottomAnchor.constraint(equalTo: container.safeAreaLayoutGuide.topAnchor, constant: PreviewToolbarView.height)
+                blurBar.bottomAnchor.constraint(equalTo: container.safeAreaLayoutGuide.topAnchor, constant: PreviewToolbarView.height),
+
+                errorBannerView.topAnchor.constraint(equalTo: blurBar.bottomAnchor),
+                errorBannerView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                errorBannerView.trailingAnchor.constraint(equalTo: container.trailingAnchor)
+            ])
+        } else {
+            NSLayoutConstraint.activate([
+                errorBannerView.topAnchor.constraint(equalTo: container.safeAreaLayoutGuide.topAnchor),
+                errorBannerView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                errorBannerView.trailingAnchor.constraint(equalTo: container.trailingAnchor)
             ])
         }
 
@@ -121,7 +182,9 @@ final class PreviewViewController: NSViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        syncWebViewState()
         observeDocumentChanges()
+        observeWebViewState()
     }
 
     override func viewDidAppear() {
@@ -133,36 +196,97 @@ final class PreviewViewController: NSViewController {
 
     override func viewDidLayout() {
         super.viewDidLayout()
+        let width = view.bounds.width
+        if abs(document.state.previewViewportWidth - width) > 0.5 {
+            document.state.previewViewportWidth = width
+        }
         let topInset = view.safeAreaInsets.top
         if abs(document.state.previewTopSafeAreaInset - topInset) > 0.5 {
             document.state.previewTopSafeAreaInset = topInset
         }
+        webCoordinator?.applyTopInsetIfNeeded(Double(effectiveTopInset))
     }
 
     func rebindScrollPocketAfterUncollapse() {
-        guard #available(macOS 26.0, *), let canvasView else { return }
-        if canvasView.superview === view {
-            canvasView.removeFromSuperview()
-            canvasView.frame = view.bounds
-            view.addSubview(canvasView, positioned: .below, relativeTo: nil)
+        guard #available(macOS 26.0, *), let webView else { return }
+        if webView.superview === view {
+            webView.removeFromSuperview()
+            webView.frame = view.bounds
+            view.addSubview(webView, positioned: .below, relativeTo: nil)
         }
-        if let webView = findWebView(in: canvasView) {
-            let topInset = view.safeAreaInsets.top
-            webView.obscuredContentInsets = NSEdgeInsetsZero
-            webView.obscuredContentInsets = NSEdgeInsets(top: topInset, left: 0, bottom: 0, right: 0)
+        let topInset = view.safeAreaInsets.top
+        webView.obscuredContentInsets = NSEdgeInsetsZero
+        webView.obscuredContentInsets = NSEdgeInsets(top: topInset, left: 0, bottom: 0, right: 0)
+    }
+
+    private func syncWebViewState() {
+        let state = document.state
+        let hasPages = !state.previewPages.isEmpty
+        placeholderView?.isHidden = hasPages
+        errorBannerView?.isHidden = state.previewErrorMessage == nil || !hasPages
+
+        guard hasPages, let webCoordinator else { return }
+        let settings = AppSettings.shared
+        let sourceKey = (state.previewAssetURL ?? state.fileURL)?.standardizedFileURL.path ?? ""
+        let inset = Double(effectiveTopInset)
+
+        webCoordinator.loadIfNeeded(
+            pages: state.previewPages,
+            syncGeometry: state.previewSyncGeometry,
+            selectionModel: state.previewSelectionModel,
+            fontFaceCSS: state.previewFontFaceCSS,
+            highlightFillCSS: settings.resolvedPreviewHighlightFillCSS,
+            highlightOutlineCSS: settings.resolvedPreviewHighlightOutlineCSS,
+            zoom: state.previewZoom,
+            revision: state.previewRevision,
+            sourceKey: sourceKey,
+            topInset: inset
+        )
+        webCoordinator.applyZoomIfNeeded(state.previewZoom)
+        webCoordinator.applyTopInsetIfNeeded(inset)
+        webCoordinator.applyHighlightColorsIfNeeded(
+            fillCSS: settings.resolvedPreviewHighlightFillCSS,
+            outlineCSS: settings.resolvedPreviewHighlightOutlineCSS
+        )
+
+        if let targetPage = state.requestedScrollPage {
+            webCoordinator.scrollToPage(targetPage)
+            DispatchQueue.main.async { [weak self] in
+                if self?.document.state.requestedScrollPage == targetPage {
+                    self?.document.state.requestedScrollPage = nil
+                }
+            }
+        }
+
+        if let request = state.pendingPreviewHighlight {
+            webCoordinator.applyHighlight(request)
+            DispatchQueue.main.async { [weak self] in
+                if self?.document.state.pendingPreviewHighlight?.id == request.id {
+                    self?.document.state.pendingPreviewHighlight = nil
+                }
+            }
         }
     }
 
-    private func findWebView(in root: NSView) -> WKWebView? {
-        if let webView = root as? WKWebView {
-            return webView
-        }
-        for subview in root.subviews {
-            if let match = findWebView(in: subview) {
-                return match
+    private func observeWebViewState() {
+        let state = document.state
+        let settings = AppSettings.shared
+        withObservationTracking {
+            _ = state.previewPages.count
+            _ = state.previewRevision
+            _ = state.previewZoom
+            _ = state.previewErrorMessage
+            _ = state.requestedScrollPage
+            _ = state.pendingPreviewHighlight?.id
+            _ = settings.resolvedPreviewHighlightFillCSS
+            _ = settings.resolvedPreviewHighlightOutlineCSS
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.syncWebViewState()
+                self.observeWebViewState()
             }
         }
-        return nil
     }
 
     private func observeDocumentChanges() {

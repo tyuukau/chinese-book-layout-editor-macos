@@ -1,14 +1,10 @@
 import SwiftUI
 
-struct PreviewCanvasView: View {
+struct PreviewPlaceholderView: View {
     @Bindable var state: CtexDocumentState
-    @Bindable private var settings = AppSettings.shared
-    var onGoToSource: ([PreviewSyncTarget]) -> Void = { _ in }
 
     private var effectiveTopInset: CGFloat {
         if #available(macOS 26.0, *) {
-            // NSSplitViewItemAccessoryViewController already expands safeAreaInsets.top
-            // to include PreviewToolbarView.height.
             return state.previewTopSafeAreaInset
         } else {
             return state.previewTopSafeAreaInset + PreviewToolbarView.height
@@ -16,113 +12,62 @@ struct PreviewCanvasView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .top) {
-            if state.previewPages.isEmpty {
-                emptyOrErrorState
-                    .padding(.top, effectiveTopInset)
-            } else {
-                PreviewWebView(
-                    pages: state.previewPages,
-                    syncGeometry: state.previewSyncGeometry,
-                    selectionModel: state.previewSelectionModel,
-                    fontFaceCSS: state.previewFontFaceCSS,
-                    highlightFillCSS: settings.resolvedPreviewHighlightFillCSS,
-                    highlightOutlineCSS: settings.resolvedPreviewHighlightOutlineCSS,
-                    zoom: state.previewZoom,
-                    revision: state.previewRevision,
-                    sourceKey: (state.previewAssetURL ?? state.fileURL)?.standardizedFileURL.path ?? "",
-                    topInset: Double(effectiveTopInset),
-                    requestedScrollPage: state.requestedScrollPage,
-                    highlightRequest: state.pendingPreviewHighlight,
-                    onVisiblePageChanged: { page in
-                        if state.currentPage != page {
-                            state.currentPage = page
-                        }
-                    },
-                    onZoomChanged: { newZoom in
-                        if abs(state.previewZoom - newZoom) > 0.0005 {
-                            state.previewZoom = newZoom
-                        }
-                    },
-                    onHandledScrollRequest: { handledPage in
-                        if state.requestedScrollPage == handledPage {
-                            state.requestedScrollPage = nil
-                        }
-                    },
-                    onHandledHighlightRequest: { handledID in
-                        if state.pendingPreviewHighlight?.id == handledID {
-                            state.pendingPreviewHighlight = nil
-                        }
-                    },
-                    onGoToSource: onGoToSource
-                )
-                .background(Color(nsColor: .textBackgroundColor))
-            }
-
-            if let errorMessage = state.previewErrorMessage, !state.previewPages.isEmpty {
-                HStack(spacing: 4) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                    Text(errorMessage)
+        Group {
+            if state.isRenderingPreview {
+                VStack(spacing: 10) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Rendering Preview…")
                         .font(.caption)
-                        .lineLimit(2)
-                    Spacer()
+                        .foregroundStyle(.secondary)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(.regularMaterial)
-                .overlay(alignment: .bottom) { Divider() }
-                .padding(.top, effectiveTopInset)
+            } else if let errorMessage = state.previewErrorMessage {
+                ContentUnavailableView(
+                    "Preview Unavailable",
+                    systemImage: "exclamationmark.triangle",
+                    description: Text(errorMessage)
+                )
+            } else if let fileURL = state.previewAssetURL ?? state.fileURL,
+                      fileURL.pathExtension.lowercased() != "ctex",
+                      fileURL.pathExtension.lowercased() != "svg",
+                      !CtexDocumentState.rasterImageExtensions.contains(fileURL.pathExtension.lowercased()) {
+                ContentUnavailableView(
+                    "No Preview",
+                    systemImage: "doc.plaintext",
+                    description: Text("Preview is not available for \(fileURL.lastPathComponent).")
+                )
+            } else {
+                ContentUnavailableView(
+                    "CTEX Layout Preview",
+                    systemImage: "book.pages",
+                    description: Text("Click Refresh or edit your document to render pages.")
+                )
             }
         }
+        .padding(.top, effectiveTopInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .textBackgroundColor))
         .ignoresSafeArea(edges: .top)
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.width
-        } action: { newWidth in
-            state.previewViewportWidth = newWidth
-        }
     }
+}
 
-    @ViewBuilder
-    private var emptyOrErrorState: some View {
-        if state.isRenderingPreview {
-            VStack(spacing: 10) {
-                ProgressView()
-                    .controlSize(.small)
-                Text("Rendering Preview…")
+struct PreviewErrorBannerView: View {
+    @Bindable var state: CtexDocumentState
+
+    var body: some View {
+        if let errorMessage = state.previewErrorMessage, !state.previewPages.isEmpty {
+            HStack(spacing: 4) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                Text(errorMessage)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                Spacer()
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .textBackgroundColor))
-        } else if let errorMessage = state.previewErrorMessage {
-            ContentUnavailableView(
-                "Preview Unavailable",
-                systemImage: "exclamationmark.triangle",
-                description: Text(errorMessage)
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .textBackgroundColor))
-        } else if let fileURL = state.previewAssetURL ?? state.fileURL,
-                  fileURL.pathExtension.lowercased() != "ctex",
-                  fileURL.pathExtension.lowercased() != "svg",
-                  !CtexDocumentState.rasterImageExtensions.contains(fileURL.pathExtension.lowercased()) {
-            ContentUnavailableView(
-                "No Preview",
-                systemImage: "doc.plaintext",
-                description: Text("Preview is not available for \(fileURL.lastPathComponent).")
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .textBackgroundColor))
-        } else {
-            ContentUnavailableView(
-                "CTEX Layout Preview",
-                systemImage: "book.pages",
-                description: Text("Click Refresh or edit your document to render pages.")
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .textBackgroundColor))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(.regularMaterial)
+            .overlay(alignment: .bottom) { Divider() }
         }
     }
 }
@@ -317,17 +262,5 @@ struct PreviewToolbarView: View {
             pageInputText = "\(state.currentPage)"
         }
         isPageFieldFocused = false
-    }
-}
-
-struct PreviewView: View {
-    @Bindable var state: CtexDocumentState
-
-    var body: some View {
-        ZStack(alignment: .top) {
-            PreviewCanvasView(state: state)
-            PreviewToolbarView(state: state)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

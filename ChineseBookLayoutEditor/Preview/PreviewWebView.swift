@@ -1,8 +1,7 @@
 import AppKit
-import SwiftUI
 import WebKit
 
-private final class ZoomablePreviewWebView: WKWebView {
+final class ZoomablePreviewWebView: WKWebView {
     var onZoomDelta: ((Double) -> Void)?
     var onContextMenuGoToSource: (() -> Void)?
 
@@ -49,111 +48,8 @@ private final class ZoomablePreviewWebView: WKWebView {
     }
 }
 
-struct PreviewWebView: NSViewRepresentable {
-    let pages: [PreviewPageSVG]
-    let syncGeometry: [PreviewSyncGeometryItem]
-    let selectionModel: [PreviewSelectionEntry]
-    let fontFaceCSS: String
-    let highlightFillCSS: String
-    let highlightOutlineCSS: String
-    let zoom: Double
-    let revision: Int
-    let sourceKey: String
-    let topInset: Double
-    let requestedScrollPage: Int?
-    let highlightRequest: PreviewHighlightRequest?
-    let onVisiblePageChanged: (Int) -> Void
-    let onZoomChanged: (Double) -> Void
-    let onHandledScrollRequest: (Int) -> Void
-    let onHandledHighlightRequest: (UUID) -> Void
-    let onGoToSource: ([PreviewSyncTarget]) -> Void
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(
-            onVisiblePageChanged: onVisiblePageChanged,
-            onZoomChanged: onZoomChanged,
-            onGoToSource: onGoToSource
-        )
-    }
-
-    func makeNSView(context: Context) -> WKWebView {
-        let contentController = WKUserContentController()
-        contentController.add(context.coordinator, name: Coordinator.pageMessageName)
-        contentController.add(context.coordinator, name: Coordinator.goToSourceMessageName)
-
-        let config = WKWebViewConfiguration()
-        config.userContentController = contentController
-
-        let webView = ZoomablePreviewWebView(frame: .zero, configuration: config)
-        webView.underPageBackgroundColor = .textBackgroundColor
-        webView.allowsMagnification = false
-        webView.navigationDelegate = context.coordinator
-        webView.onZoomDelta = { [weak coordinator = context.coordinator] factor in
-            coordinator?.handleInteractiveZoom(factor: factor)
-        }
-        webView.onContextMenuGoToSource = { [weak webView] in
-            webView?.evaluateJavaScript("window.__triggerGoToSourceFromContextMenu && window.__triggerGoToSourceFromContextMenu();")
-        }
-
-        context.coordinator.webView = webView
-        context.coordinator.applyObscuredInsets(topInset, on: webView)
-        context.coordinator.loadIfNeeded(
-            pages: pages,
-            syncGeometry: syncGeometry,
-            selectionModel: selectionModel,
-            fontFaceCSS: fontFaceCSS,
-            highlightFillCSS: highlightFillCSS,
-            highlightOutlineCSS: highlightOutlineCSS,
-            zoom: zoom,
-            revision: revision,
-            sourceKey: sourceKey,
-            topInset: topInset
-        )
-        return webView
-    }
-
-    func updateNSView(_ webView: WKWebView, context: Context) {
-        context.coordinator.onVisiblePageChanged = onVisiblePageChanged
-        context.coordinator.onZoomChanged = onZoomChanged
-        context.coordinator.onGoToSource = onGoToSource
-        context.coordinator.loadIfNeeded(
-            pages: pages,
-            syncGeometry: syncGeometry,
-            selectionModel: selectionModel,
-            fontFaceCSS: fontFaceCSS,
-            highlightFillCSS: highlightFillCSS,
-            highlightOutlineCSS: highlightOutlineCSS,
-            zoom: zoom,
-            revision: revision,
-            sourceKey: sourceKey,
-            topInset: topInset
-        )
-        context.coordinator.applyZoomIfNeeded(zoom)
-        context.coordinator.applyTopInsetIfNeeded(topInset)
-        context.coordinator.applyHighlightColorsIfNeeded(fillCSS: highlightFillCSS, outlineCSS: highlightOutlineCSS)
-
-        if let targetPage = requestedScrollPage {
-            context.coordinator.scrollToPage(targetPage)
-            DispatchQueue.main.async {
-                onHandledScrollRequest(targetPage)
-            }
-        }
-
-        if let request = highlightRequest {
-            context.coordinator.applyHighlight(request)
-            DispatchQueue.main.async {
-                onHandledHighlightRequest(request.id)
-            }
-        }
-    }
-
-    static func dismantleNSView(_ nsView: WKWebView, coordinator: Coordinator) {
-        nsView.configuration.userContentController.removeScriptMessageHandler(forName: Coordinator.pageMessageName)
-        nsView.configuration.userContentController.removeScriptMessageHandler(forName: Coordinator.goToSourceMessageName)
-    }
-
-    @MainActor
-    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+@MainActor
+final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         static let pageMessageName = "previewPageChanged"
         static let goToSourceMessageName = "previewGoToSource"
 
@@ -184,6 +80,37 @@ struct PreviewWebView: NSViewRepresentable {
             self.onVisiblePageChanged = onVisiblePageChanged
             self.onZoomChanged = onZoomChanged
             self.onGoToSource = onGoToSource
+        }
+
+        func makeWebView() -> ZoomablePreviewWebView {
+            let contentController = WKUserContentController()
+            contentController.add(self, name: Self.pageMessageName)
+            contentController.add(self, name: Self.goToSourceMessageName)
+
+            let config = WKWebViewConfiguration()
+            config.userContentController = contentController
+
+            let webView = ZoomablePreviewWebView(frame: .zero, configuration: config)
+            webView.underPageBackgroundColor = .textBackgroundColor
+            webView.allowsMagnification = false
+            webView.navigationDelegate = self
+            webView.onZoomDelta = { [weak self] factor in
+                self?.handleInteractiveZoom(factor: factor)
+            }
+            webView.onContextMenuGoToSource = { [weak webView] in
+                webView?.evaluateJavaScript("window.__triggerGoToSourceFromContextMenu && window.__triggerGoToSourceFromContextMenu();")
+            }
+
+            self.webView = webView
+            return webView
+        }
+
+        func teardown() {
+            guard let webView else { return }
+            webView.navigationDelegate = nil
+            webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.pageMessageName)
+            webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.goToSourceMessageName)
+            self.webView = nil
         }
 
         func handleInteractiveZoom(factor: Double) {
@@ -1340,5 +1267,4 @@ struct PreviewWebView: NSViewRepresentable {
             </html>
             """
         }
-    }
 }
