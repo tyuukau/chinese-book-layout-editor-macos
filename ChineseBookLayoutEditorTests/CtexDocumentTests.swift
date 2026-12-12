@@ -645,9 +645,11 @@ final class CtexDocumentTests: XCTestCase {
         // Verify visible text ink in the full scrollView (guards against NSRulerView overdraw on macOS 27 SDK)
         let scrollRep = try XCTUnwrap(scrollView.bitmapImageRepForCachingDisplay(in: scrollView.bounds))
         scrollView.cacheDisplay(in: scrollView.bounds, to: scrollRep)
+        let scrollScale = max(1, Int(round(CGFloat(scrollRep.pixelsHigh) / max(1, scrollView.bounds.height))))
+        let scrollTopInsetPx = Int(scrollView.contentInsets.top) * scrollScale
         var foundInk = false
-        for y in stride(from: 36, to: min(scrollRep.pixelsHigh, 80), by: 1) {
-            for x in stride(from: 44, to: min(scrollRep.pixelsWide, 220), by: 1) {
+        for y in stride(from: max(0, scrollTopInsetPx), to: min(scrollRep.pixelsHigh, scrollTopInsetPx + 80 * scrollScale), by: 1) {
+            for x in stride(from: 44 * scrollScale, to: min(scrollRep.pixelsWide, 220 * scrollScale), by: 1) {
                 if let px = scrollRep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) {
                     let diff = abs(px.redComponent - bg.redComponent)
                         + abs(px.greenComponent - bg.greenComponent)
@@ -666,8 +668,10 @@ final class CtexDocumentTests: XCTestCase {
         let ruler = try XCTUnwrap(scrollView.verticalRulerView)
         let rulerRep = try XCTUnwrap(ruler.bitmapImageRepForCachingDisplay(in: ruler.bounds))
         ruler.cacheDisplay(in: ruler.bounds, to: rulerRep)
+        let rulerScale = max(1, Int(round(CGFloat(rulerRep.pixelsHigh) / max(1, ruler.bounds.height))))
+        let rulerTopInsetPx = Int(scrollView.contentInsets.top) * rulerScale
         var foundLineNumberInk = false
-        for y in stride(from: 2, to: min(rulerRep.pixelsHigh, 48), by: 1) {
+        for y in stride(from: max(2, rulerTopInsetPx), to: min(rulerRep.pixelsHigh, rulerTopInsetPx + 60 * rulerScale), by: 1) {
             for x in stride(from: 2, to: max(3, rulerRep.pixelsWide - 2), by: 1) {
                 if let px = rulerRep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) {
                     let diff = abs(px.redComponent - bg.redComponent)
@@ -1900,21 +1904,31 @@ final class CtexDocumentTests: XCTestCase {
 
         // Synchronous check (no RunLoop spin): Editor and Preview must already reflect Dark Mode
         XCTAssertTrue(editorTextView.theme?.isDarkTheme == true, "Editor theme should switch to dark synchronously")
-        let darkUnderPage = try XCTUnwrap(previewWebView.underPageBackgroundColor?.usingColorSpace(.sRGB))
-        let darkCanvasCG = try XCTUnwrap(previewVC.view.layer?.backgroundColor)
-        let darkCanvas = try XCTUnwrap(NSColor(cgColor: darkCanvasCG)?.usingColorSpace(.sRGB))
-        XCTAssertLessThan(darkUnderPage.brightnessComponent, 0.35, "Preview underPageBackgroundColor should be dark")
-        XCTAssertLessThan(darkCanvas.brightnessComponent, 0.35, "Preview container background should be dark")
+        if #available(macOS 26.0, *) {
+            XCTAssertEqual(previewWebView.underPageBackgroundColor?.alphaComponent ?? -1, 0, accuracy: 0.01)
+            XCTAssertNil(previewVC.view.layer?.backgroundColor)
+        } else {
+            let darkUnderPage = try XCTUnwrap(previewWebView.underPageBackgroundColor?.usingColorSpace(.sRGB))
+            let darkCanvasCG = try XCTUnwrap(previewVC.view.layer?.backgroundColor)
+            let darkCanvas = try XCTUnwrap(NSColor(cgColor: darkCanvasCG)?.usingColorSpace(.sRGB))
+            XCTAssertLessThan(darkUnderPage.brightnessComponent, 0.35, "Preview underPageBackgroundColor should be dark")
+            XCTAssertLessThan(darkCanvas.brightnessComponent, 0.35, "Preview container background should be dark")
+        }
 
         window.appearance = NSAppearance(named: .aqua)
         window.layoutIfNeeded()
 
         // Synchronous check (no RunLoop spin): Editor and Preview must already reflect Light Mode
         XCTAssertTrue(editorTextView.theme?.isDarkTheme == false, "Editor theme should switch to light synchronously")
-        let lightUnderPage = try XCTUnwrap(previewWebView.underPageBackgroundColor?.usingColorSpace(.sRGB))
-        let lightCanvasCG = try XCTUnwrap(previewVC.view.layer?.backgroundColor)
-        let lightCanvas = try XCTUnwrap(NSColor(cgColor: lightCanvasCG)?.usingColorSpace(.sRGB))
-        XCTAssertGreaterThan(lightUnderPage.brightnessComponent, 0.85, "Preview underPageBackgroundColor should be light")
-        XCTAssertGreaterThan(lightCanvas.brightnessComponent, 0.85, "Preview container background should be light")
+        if #available(macOS 26.0, *) {
+            XCTAssertEqual(previewWebView.underPageBackgroundColor?.alphaComponent ?? -1, 0, accuracy: 0.01)
+            XCTAssertNil(previewVC.view.layer?.backgroundColor)
+        } else {
+            let lightUnderPage = try XCTUnwrap(previewWebView.underPageBackgroundColor?.usingColorSpace(.sRGB))
+            let lightCanvasCG = try XCTUnwrap(previewVC.view.layer?.backgroundColor)
+            let lightCanvas = try XCTUnwrap(NSColor(cgColor: lightCanvasCG)?.usingColorSpace(.sRGB))
+            XCTAssertGreaterThan(lightUnderPage.brightnessComponent, 0.85, "Preview underPageBackgroundColor should be light")
+            XCTAssertGreaterThan(lightCanvas.brightnessComponent, 0.85, "Preview container background should be light")
+        }
     }
 }

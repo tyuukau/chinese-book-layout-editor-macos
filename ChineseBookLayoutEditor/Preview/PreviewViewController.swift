@@ -48,7 +48,14 @@ final class PreviewViewController: NSViewController {
     }
 
     override func loadView() {
-        let container = PreviewCanvasContainerView()
+        let container: NSView
+        if #available(macOS 26.0, *) {
+            let transparent = NSView()
+            transparent.wantsLayer = true
+            container = transparent
+        } else {
+            container = PreviewCanvasContainerView()
+        }
 
         // 1. Direct AppKit WKWebView (full-bleed behind titlebar + accessory toolbar)
         let coordinator = PreviewWebViewCoordinator(
@@ -153,7 +160,7 @@ final class PreviewViewController: NSViewController {
         let accessory = NSSplitViewItemAccessoryViewController()
         accessory.automaticallyAppliesContentInsets = false
         if #available(macOS 26.1, *) {
-            accessory.preferredScrollEdgeEffectStyle = .hard
+            accessory.preferredScrollEdgeEffectStyle = .soft
         }
 
         let toolbarController = NSHostingController(

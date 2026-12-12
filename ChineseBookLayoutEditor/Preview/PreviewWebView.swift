@@ -39,6 +39,10 @@ final class ZoomablePreviewWebView: WKWebView {
     }
 
     func applyResolvedUnderPageBackgroundColor() {
+        if #available(macOS 26.0, *) {
+            underPageBackgroundColor = .clear
+            return
+        }
         var resolved: NSColor = .textBackgroundColor
         effectiveAppearance.performAsCurrentDrawingAppearance {
             resolved = NSColor.textBackgroundColor.usingColorSpace(.sRGB) ?? .textBackgroundColor
