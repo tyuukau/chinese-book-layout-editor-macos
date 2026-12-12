@@ -66,21 +66,6 @@ final class EditorToolsBarView: NSView, NSPopoverDelegate {
     private func setupView(scrollable: Bool) {
         translatesAutoresizingMaskIntoConstraints = false
 
-        if #unavailable(macOS 26.0) {
-            let blurView = NSVisualEffectView()
-            blurView.material = .headerView
-            blurView.blendingMode = .withinWindow
-            blurView.state = .followsWindowActiveState
-            blurView.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(blurView)
-            NSLayoutConstraint.activate([
-                blurView.topAnchor.constraint(equalTo: topAnchor),
-                blurView.bottomAnchor.constraint(equalTo: bottomAnchor),
-                blurView.leadingAnchor.constraint(equalTo: leadingAnchor),
-                blurView.trailingAnchor.constraint(equalTo: trailingAnchor)
-            ])
-        }
-
         let contentStack = makeToolbarStack()
 
         if scrollable {
