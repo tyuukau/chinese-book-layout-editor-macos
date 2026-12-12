@@ -82,6 +82,32 @@ final class CtexDocumentTests: XCTestCase {
         XCTAssertTrue(document.state.problems.isEmpty)
     }
 
+    func testOutlineAndSyntaxHighlightingOnlyRunForCtexFiles() {
+        let source = "\\title{測試}\n\\juan{卷一}\n\\section{第一節}\n% comment\n正文"
+
+        // Untitled (nil URL) and .ctex files get outline + syntax highlighting.
+        let doc = CtexDocument()
+        let layoutManager = NSLayoutManager()
+        doc.textStorage.addLayoutManager(layoutManager)
+        doc.textStorage.replaceCharacters(in: NSRange(location: 0, length: doc.textStorage.length), with: source)
+        doc.state.updateText(source)
+        doc.syntaxController.highlightAll()
+        XCTAssertEqual(doc.state.outlineItems.count, 3)
+        XCTAssertNotNil(layoutManager.temporaryAttribute(.syntaxType, atCharacterIndex: 0, effectiveRange: nil))
+
+        // Switching to a non-.ctex file clears both outline and syntax highlighting.
+        doc.state.fileURL = URL(fileURLWithPath: "/tmp/notes.txt")
+        doc.syntaxController.highlightAll()
+        XCTAssertTrue(doc.state.outlineItems.isEmpty)
+        XCTAssertNil(layoutManager.temporaryAttribute(.syntaxType, atCharacterIndex: 0, effectiveRange: nil))
+
+        // Switching back to a .ctex file restores both.
+        doc.state.fileURL = URL(fileURLWithPath: "/tmp/main.ctex")
+        doc.syntaxController.highlightAll()
+        XCTAssertEqual(doc.state.outlineItems.count, 3)
+        XCTAssertNotNil(layoutManager.temporaryAttribute(.syntaxType, atCharacterIndex: 0, effectiveRange: nil))
+    }
+
     func testProblemsEngineDiagnosticsAndGrouping() async throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)

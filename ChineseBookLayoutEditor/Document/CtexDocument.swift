@@ -76,7 +76,13 @@ struct BufferViewState: Equatable, Sendable {
 @MainActor
 final class CtexDocumentState {
     var text: String
-    var fileURL: URL?
+    var fileURL: URL? {
+        didSet {
+            if oldValue != fileURL {
+                recomputeOutline()
+            }
+        }
+    }
     var projectRootURL: URL?
     var openBuffers: [EditorBuffer] = []
     var activeBufferID: UUID?
@@ -568,6 +574,10 @@ final class CtexDocumentState {
     }
 
     private func recomputeOutline() {
+        guard isActiveFileCtex else {
+            outlineItems = []
+            return
+        }
         outlineItems = CtexOutlineParser.extractOutline(from: text)
     }
 
@@ -606,7 +616,10 @@ final class CtexDocumentState {
 final class CtexDocument: NSDocument {
     @MainActor let state = CtexDocumentState()
     @MainActor let textStorage = NSTextStorage()
-    @MainActor lazy var syntaxController = SyntaxController(textStorage: textStorage)
+    @MainActor lazy var syntaxController = SyntaxController(
+        textStorage: textStorage,
+        isEnabledProvider: { [weak self] in self?.state.isActiveFileCtex ?? true }
+    )
 
     override init() {
         super.init()
@@ -1101,6 +1114,7 @@ final class CtexDocument: NSDocument {
            let rewritten = ProjectFileService.rewrittenURL(activeURL, movingFrom: oldURL, to: newURL) {
             fileURL = rewritten
             state.fileURL = rewritten
+            syntaxController.highlightAll()
         }
         if let assetURL = state.previewAssetURL,
            let rewrittenAsset = ProjectFileService.rewrittenURL(assetURL, movingFrom: oldURL, to: newURL) {

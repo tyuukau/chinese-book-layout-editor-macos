@@ -5,6 +5,7 @@ import Foundation
 final class SyntaxController {
     private let textStorage: NSTextStorage
     private let parser: RegexHighlightParser
+    private let isEnabledProvider: () -> Bool
     private var parseTask: Task<Void, Never>?
 
     var theme: Theme? {
@@ -16,10 +17,16 @@ final class SyntaxController {
         }
     }
 
-    init(textStorage: NSTextStorage, parser: RegexHighlightParser = CtexSyntax.parser, theme: Theme? = nil) {
+    init(
+        textStorage: NSTextStorage,
+        parser: RegexHighlightParser = CtexSyntax.parser,
+        theme: Theme? = nil,
+        isEnabledProvider: @escaping () -> Bool = { true }
+    ) {
         self.textStorage = textStorage
         self.parser = parser
         self.theme = theme
+        self.isEnabledProvider = isEnabledProvider
     }
 
     deinit {
@@ -32,6 +39,11 @@ final class SyntaxController {
         let fullRange = NSRange(location: 0, length: (content as NSString).length)
         guard fullRange.length > 0 else { return }
 
+        guard isEnabledProvider() else {
+            textStorage.apply(highlights: [], theme: theme, in: fullRange)
+            return
+        }
+
         let highlights = parser.parseHighlights(in: content, range: fullRange)
         textStorage.apply(highlights: highlights, theme: theme, in: fullRange)
     }
@@ -40,7 +52,7 @@ final class SyntaxController {
         parseTask?.cancel()
         let content = textStorage.string
         let fullRange = NSRange(location: 0, length: (content as NSString).length)
-        guard fullRange.length > 0 else {
+        guard fullRange.length > 0, isEnabledProvider() else {
             textStorage.apply(highlights: [], theme: theme, in: fullRange)
             return
         }
