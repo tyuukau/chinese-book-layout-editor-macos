@@ -261,17 +261,13 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         tabsView.isHidden = shouldHide
         let widthChanged = abs((tabsView.targetWidth ?? 0) - layoutWidth) > 0.5
         if widthChanged {
-            tabsView.targetWidth = layoutWidth
-            editorTabsWidthConstraint?.constant = layoutWidth
-            tabsView.invalidateIntrinsicContentSize()
-            var ancestor: NSView? = tabsView
-            while let current = ancestor {
-                current.needsLayout = true
-                if NSStringFromClass(type(of: current)) == "NSTitlebarContainerView" {
-                    current.layoutSubtreeIfNeeded()
-                    break
-                }
-                ancestor = current.superview
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                context.allowsImplicitAnimation = false
+                tabsView.targetWidth = layoutWidth
+                editorTabsWidthConstraint?.constant = layoutWidth
+                tabsView.invalidateIntrinsicContentSize()
+                tabsView.needsLayout = true
             }
         }
     }
@@ -944,6 +940,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         tabsView.isHidden = initialWidth <= 0
 
         let widthConstraint = tabsView.widthAnchor.constraint(equalToConstant: layoutWidth)
+        widthConstraint.priority = .defaultHigh
         NSLayoutConstraint.activate([
             tabsView.heightAnchor.constraint(equalToConstant: EditorTabBarView.compactHeight),
             widthConstraint

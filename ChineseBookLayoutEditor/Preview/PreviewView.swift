@@ -46,7 +46,11 @@ struct PreviewPlaceholderView: View {
         }
         .padding(.top, effectiveTopInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .textBackgroundColor))
+        .background {
+            if #unavailable(macOS 26.0) {
+                Color(nsColor: .textBackgroundColor)
+            }
+        }
         .ignoresSafeArea(edges: .top)
     }
 }
