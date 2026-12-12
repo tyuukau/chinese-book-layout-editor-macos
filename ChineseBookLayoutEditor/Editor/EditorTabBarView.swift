@@ -24,7 +24,7 @@ struct EditorTabBarView: View {
     static let compactHeight: CGFloat = 26
     fileprivate static let inactiveHoverFill = Color.primary.opacity(0.05)
     fileprivate static let tabSeparatorColor = Color(nsColor: .separatorColor).opacity(0.6)
-    private static let scrollSpaceName = "editorTabScroll"
+    private nonisolated static let scrollSpaceName = "editorTabScroll"
 
     let state: CtexDocumentState
     var actions: EditorTabBarActions = EditorTabBarActions()
