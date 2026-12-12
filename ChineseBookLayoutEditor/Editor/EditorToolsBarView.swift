@@ -138,11 +138,12 @@ final class EditorToolsBarView: NSView, NSPopoverDelegate {
     }
 
     private func makeToolbarStack() -> NSStackView {
-        // Group 1: Structure, Columns, Scopes (3)
+        // Group 1: Structure, Columns, Scopes, Flow (4)
         let group1 = makeGroupStack([
             makePopoverButton(kind: .structure, systemImage: "number", toolTip: "Insert structure command"),
             makePopoverButton(kind: .columns, systemImage: "rectangle.split.2x1", toolTip: "Column commands (\\dcol / \\lcol / \\rcol)"),
-            makePopoverButton(kind: .scopes, systemImage: "curlybraces", toolTip: "Insert scope or layout command")
+            makePopoverButton(kind: .scopes, systemImage: "curlybraces", toolTip: "Insert scope or layout command"),
+            makePopoverButton(kind: .flow, systemImage: "arrow.up.to.line", toolTip: "Honorific elevation & flow breaks")
         ])
 
         // Group 2: Small & Annotation Marks (2)
@@ -155,9 +156,8 @@ final class EditorToolsBarView: NSView, NSPopoverDelegate {
             makePopoverButton(kind: .annotation, systemImage: "circle.inset.filled", toolTip: "Insert annotation mark (\\m[...])")
         ])
 
-        // Group 3: Flow, Comment, Image, Font (4)
+        // Group 3: Comment, Image, Font (3)
         let group3 = makeGroupStack([
-            makePopoverButton(kind: .flow, systemImage: "arrow.up.to.line", toolTip: "Honorific elevation & flow breaks"),
             makeActionButton(
                 systemImage: "percent",
                 toolTip: "Toggle comment (⌘/)",
