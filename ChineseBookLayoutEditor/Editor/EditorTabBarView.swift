@@ -21,6 +21,8 @@ enum EditorTabBarStyle: Equatable {
 final class EditorTabBarView: NSView {
     static let height: CGFloat = 28
     static let compactHeight: CGFloat = 26
+    private static let leadingFadeWidth: CGFloat = 16
+    private static let trailingFadeWidth: CGFloat = 28
 
     fileprivate static let dragPasteboardType = NSPasteboard.PasteboardType("com.tyuukau.cble.editorTabID")
     fileprivate static var dividerColor: NSColor {
@@ -37,6 +39,12 @@ final class EditorTabBarView: NSView {
     private let scrollView = TabStripScrollView()
     private let documentView = FlippedTabDocumentView()
     private let tabStack = NSStackView()
+    private let scrollFadeMaskLayer: CAGradientLayer = {
+        let layer = CAGradientLayer()
+        layer.startPoint = CGPoint(x: 0, y: 0.5)
+        layer.endPoint = CGPoint(x: 1, y: 0.5)
+        return layer
+    }()
     private var trailingActionsContainer: NSView?
     private var trailingSeparator: NSView?
     private var tabActionsButton: NSButton?
@@ -44,9 +52,28 @@ final class EditorTabBarView: NSView {
 
     private var tabViews: [EditorTabItemView] = []
     private var activeTabView: EditorTabItemView?
+    private weak var hoveredTabView: EditorTabItemView?
     private var lastActiveBufferID: UUID?
+    private var hoverTrackingArea: NSTrackingArea?
     private var boundsObserver: (any NSObjectProtocol)?
+    private var endLiveScrollObserver: (any NSObjectProtocol)?
+    private var windowResignKeyObserver: (any NSObjectProtocol)?
     private var menuHandlers: [Int: () -> Void] = [:]
+
+    var tabScrollView: NSScrollView { scrollView }
+    private(set) var hasLeadingOverflowFade = false
+    private(set) var hasTrailingOverflowFade = false
+    var hoveredTabBufferIDs: [UUID] { tabViews.filter(\.isHovered).map(\.bufferID) }
+    var activeTabUsesGlassEffect: Bool { activeTabView?.usesGlassEffect ?? false }
+    var activeTabGlassFrameInBar: NSRect? {
+        guard let activeTabView, let glassView = activeTabView.activeGlassView, !glassView.isHidden else {
+            return nil
+        }
+        return glassView.convert(glassView.bounds, to: self)
+    }
+    var inactiveTabUsesGlassEffectCount: Int {
+        tabViews.filter { !$0.isActiveTab && $0.usesGlassEffect }.count
+    }
 
     private var barHeight: CGFloat {
         style == .compactToolbar ? Self.compactHeight : Self.height
@@ -75,6 +102,60 @@ final class EditorTabBarView: NSView {
         if let boundsObserver {
             NotificationCenter.default.removeObserver(boundsObserver)
         }
+        if let endLiveScrollObserver {
+            NotificationCenter.default.removeObserver(endLiveScrollObserver)
+        }
+        if let windowResignKeyObserver {
+            NotificationCenter.default.removeObserver(windowResignKeyObserver)
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let windowResignKeyObserver {
+            NotificationCenter.default.removeObserver(windowResignKeyObserver)
+            self.windowResignKeyObserver = nil
+        }
+        guard let window else {
+            clearHoverState()
+            return
+        }
+        windowResignKeyObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.clearHoverState()
+            }
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea {
+            removeTrackingArea(hoverTrackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        updateHoverForCurrentPointerLocation()
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        updateHoverForCurrentPointerLocation()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        clearHoverState()
     }
 
     override var mouseDownCanMoveWindow: Bool {
@@ -92,6 +173,8 @@ final class EditorTabBarView: NSView {
         super.layout()
         updateDocumentWidth()
         updateBottomDividerCutout()
+        updateCompactActiveGlassClipping()
+        updateScrollFadeMask()
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -106,8 +189,16 @@ final class EditorTabBarView: NSView {
 
     private func setupViews() {
         wantsLayer = true
+        clipsToBounds = true
+        layer?.masksToBounds = true
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.wantsLayer = true
+        scrollView.clipsToBounds = true
+        scrollView.layer?.masksToBounds = true
+        scrollView.contentView.wantsLayer = true
+        scrollView.contentView.clipsToBounds = true
+        scrollView.contentView.layer?.masksToBounds = true
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
         scrollView.hasHorizontalScroller = false
@@ -191,16 +282,6 @@ final class EditorTabBarView: NSView {
                 dividerOverlay.bottomAnchor.constraint(equalTo: bottomAnchor),
                 dividerOverlay.heightAnchor.constraint(equalToConstant: 1)
             ])
-
-            boundsObserver = NotificationCenter.default.addObserver(
-                forName: NSView.boundsDidChangeNotification,
-                object: scrollView.contentView,
-                queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.updateBottomDividerCutout()
-                }
-            }
         } else {
             NSLayoutConstraint.activate([
                 scrollView.topAnchor.constraint(equalTo: topAnchor),
@@ -208,6 +289,30 @@ final class EditorTabBarView: NSView {
                 scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
                 scrollView.trailingAnchor.constraint(equalTo: trailingAnchor)
             ])
+        }
+
+        boundsObserver = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification,
+            object: scrollView.contentView,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.updateBottomDividerCutout()
+                self?.updateCompactActiveGlassClipping()
+                self?.updateScrollFadeMask()
+                self?.updateHoverForCurrentPointerLocation()
+            }
+        }
+
+        endLiveScrollObserver = NotificationCenter.default.addObserver(
+            forName: NSScrollView.didEndLiveScrollNotification,
+            object: scrollView,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.updateScrollFadeMask()
+                self?.updateHoverForCurrentPointerLocation()
+            }
         }
     }
 
@@ -252,6 +357,7 @@ final class EditorTabBarView: NSView {
         }
         tabViews.removeAll()
         activeTabView = nil
+        hoveredTabView = nil
 
         for (index, buffer) in buffers.enumerated() {
             let isActive = buffer.id == state.activeBufferID
@@ -286,6 +392,127 @@ final class EditorTabBarView: NSView {
             scrollTabIntoView(activeTabView)
         }
         updateBottomDividerCutout()
+        updateCompactActiveGlassClipping()
+        updateScrollFadeMask()
+        updateHoverForCurrentPointerLocation()
+    }
+
+    private func updateScrollFadeMask() {
+        let width = scrollView.bounds.width
+        guard !scrollView.isHidden, width > 1 else {
+            hasLeadingOverflowFade = false
+            hasTrailingOverflowFade = false
+            if scrollView.layer?.mask != nil {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                scrollView.layer?.mask = nil
+                CATransaction.commit()
+            }
+            return
+        }
+
+        let docWidth = documentView.frame.width
+        let visible = scrollView.documentVisibleRect
+        let leadingOverflow = max(0, visible.minX)
+        let trailingOverflow = max(0, docWidth - visible.maxX)
+
+        let leadingFade: CGFloat = leadingOverflow > 1
+            ? min(Self.leadingFadeWidth, leadingOverflow, width * 0.25)
+            : 0
+        let trailingFade: CGFloat = trailingOverflow > 1
+            ? min(Self.trailingFadeWidth, trailingOverflow, width * 0.25)
+            : 0
+
+        hasLeadingOverflowFade = leadingFade > 0
+        hasTrailingOverflowFade = trailingFade > 0
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        guard leadingFade > 0 || trailingFade > 0 else {
+            scrollView.layer?.mask = nil
+            return
+        }
+
+        let opaque = NSColor.black.cgColor
+        let clear = NSColor.clear.cgColor
+        let leftStop = NSNumber(value: Double(leadingFade / width))
+        let rightStop = NSNumber(value: Double(1.0 - (trailingFade / width)))
+
+        scrollFadeMaskLayer.frame = scrollView.bounds
+        scrollFadeMaskLayer.colors = [
+            leadingFade > 0 ? clear : opaque,
+            opaque,
+            opaque,
+            trailingFade > 0 ? clear : opaque
+        ]
+        scrollFadeMaskLayer.locations = [0.0, leftStop, rightStop, 1.0]
+        if scrollView.layer?.mask !== scrollFadeMaskLayer {
+            scrollView.layer?.mask = scrollFadeMaskLayer
+        }
+    }
+
+    private func updateCompactActiveGlassClipping() {
+        guard style == .compactToolbar, let activeTabView else { return }
+        let tabRectInBar = activeTabView.convert(activeTabView.bounds, to: self)
+        let visibleInBar = tabRectInBar.intersection(scrollView.frame)
+        if visibleInBar.isNull || visibleInBar.width < 4 {
+            activeTabView.setGlassVisibleBounds(nil)
+        } else {
+            let visibleInTab = convert(visibleInBar, to: activeTabView)
+            activeTabView.setGlassVisibleBounds(visibleInTab)
+        }
+    }
+
+    // MARK: - Centralized Hover Tracking
+
+    private func updateHoverForCurrentPointerLocation() {
+        guard let window, window.isKeyWindow, !scrollView.isHidden else {
+            clearHoverState()
+            return
+        }
+        let pointInWindow = window.mouseLocationOutsideOfEventStream
+        let pointInBar = convert(pointInWindow, from: nil)
+        reconcileHover(forPointInBar: pointInBar)
+    }
+
+    func reconcileHover(forPointInBar pointInBar: NSPoint?) {
+        let activeScrollBounds = window != nil
+            ? scrollView.frame.intersection(visibleRect)
+            : scrollView.frame
+        guard !scrollView.isHidden,
+              let pointInBar,
+              activeScrollBounds.contains(pointInBar) else {
+            clearHoverState()
+            return
+        }
+
+        let pointInStack = tabStack.convert(pointInBar, from: self)
+        let matchedTab = tabViews.first { $0.frame.contains(pointInStack) }
+
+        if hoveredTabView !== matchedTab {
+            hoveredTabView?.setHovered(false)
+            hoveredTabView = matchedTab
+            matchedTab?.setHovered(true)
+        }
+
+        for tab in tabViews where tab !== matchedTab && tab.isHovered {
+            tab.setHovered(false)
+        }
+
+        if let matchedTab {
+            let pointInTab = matchedTab.convert(pointInBar, from: self)
+            matchedTab.updateCloseButtonHover(forPointInTab: pointInTab)
+        }
+    }
+
+    private func clearHoverState() {
+        hoveredTabView?.setHovered(false)
+        hoveredTabView = nil
+        for tab in tabViews where tab.isHovered {
+            tab.setHovered(false)
+        }
     }
 
     private func updateDocumentWidth() {
@@ -464,11 +691,16 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
     private var leadingSeparator: NSView?
     private var trailingSeparator: NSView?
     private var legacyBlurView: NSVisualEffectView?
+    private var glassView: NSView?
+    private var glassLeadingConstraint: NSLayoutConstraint?
+    private var glassTrailingConstraint: NSLayoutConstraint?
+    private var glassContentLeadingConstraint: NSLayoutConstraint?
 
-    private var isHovered = false {
-        didSet { updateHoverAppearance() }
-    }
-    private var tabTrackingArea: NSTrackingArea?
+    var bufferID: UUID { buffer.id }
+    var isActiveTab: Bool { isActive }
+    var usesGlassEffect: Bool { glassView != nil }
+    var activeGlassView: NSView? { glassView }
+    private(set) var isHovered = false
     private var mouseDownPoint: NSPoint?
     private var didStartDrag = false
     private var contextMenuHandlers: [Int: () -> Void] = [:]
@@ -514,27 +746,18 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
 
     override var mouseDownCanMoveWindow: Bool { false }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tabTrackingArea {
-            removeTrackingArea(tabTrackingArea)
+    func setHovered(_ hovered: Bool) {
+        guard isHovered != hovered else { return }
+        isHovered = hovered
+        if !hovered {
+            closeButton.setHovered(false)
         }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        tabTrackingArea = area
+        updateHoverAppearance()
     }
 
-    override func mouseEntered(with event: NSEvent) {
-        isHovered = true
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
+    func updateCloseButtonHover(forPointInTab pointInTab: NSPoint) {
+        let closeRect = closeButton.convert(closeButton.bounds, to: self)
+        closeButton.setHovered(closeRect.contains(pointInTab))
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -600,16 +823,58 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
         contentStack.alignment = .centerY
         contentStack.spacing = 5
         contentStack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(contentStack)
 
-        let leadingPad: CGFloat = style == .compactToolbar ? 8 : 10
-        let trailingPad: CGFloat = style == .compactToolbar ? 5 : 6
-        NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: itemHeight),
-            contentStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: leadingPad),
-            contentStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -trailingPad),
-            contentStack.centerYAnchor.constraint(equalTo: centerYAnchor)
-        ])
+        if style == .compactToolbar && isActive, #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView()
+            glass.style = .regular
+            glass.cornerRadius = itemHeight / 2
+            glass.translatesAutoresizingMaskIntoConstraints = false
+
+            let contentContainer = NSView()
+            contentContainer.wantsLayer = true
+            contentContainer.clipsToBounds = true
+            contentContainer.layer?.masksToBounds = true
+            contentContainer.translatesAutoresizingMaskIntoConstraints = false
+            contentContainer.addSubview(contentStack)
+
+            let contentLeading = contentStack.leadingAnchor.constraint(
+                equalTo: contentContainer.leadingAnchor,
+                constant: 10
+            )
+            NSLayoutConstraint.activate([
+                contentLeading,
+                contentStack.centerYAnchor.constraint(equalTo: contentContainer.centerYAnchor),
+                contentContainer.heightAnchor.constraint(equalToConstant: itemHeight)
+            ])
+            glass.contentView = contentContainer
+            addSubview(glass)
+
+            let glassLeading = glass.leadingAnchor.constraint(equalTo: leadingAnchor)
+            let glassTrailing = glass.trailingAnchor.constraint(equalTo: trailingAnchor)
+            NSLayoutConstraint.activate([
+                heightAnchor.constraint(equalToConstant: itemHeight),
+                widthAnchor.constraint(equalTo: contentStack.widthAnchor, constant: 17),
+                glass.topAnchor.constraint(equalTo: topAnchor),
+                glass.bottomAnchor.constraint(equalTo: bottomAnchor),
+                glassLeading,
+                glassTrailing
+            ])
+            glassView = glass
+            glassLeadingConstraint = glassLeading
+            glassTrailingConstraint = glassTrailing
+            glassContentLeadingConstraint = contentLeading
+        } else {
+            addSubview(contentStack)
+
+            let leadingPad: CGFloat = style == .compactToolbar ? 8 : 10
+            let trailingPad: CGFloat = style == .compactToolbar ? 5 : 6
+            NSLayoutConstraint.activate([
+                heightAnchor.constraint(equalToConstant: itemHeight),
+                contentStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: leadingPad),
+                contentStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -trailingPad),
+                contentStack.centerYAnchor.constraint(equalTo: centerYAnchor)
+            ])
+        }
 
         if style == .standard && isActive {
             let top = makeSeparatorLine()
@@ -684,6 +949,40 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
         applyColors()
     }
 
+    func setGlassVisibleBounds(_ visibleInTab: NSRect?) {
+        guard let glassView else { return }
+        guard let visibleInTab, visibleInTab.width >= 4 else {
+            glassView.isHidden = true
+            glassView.alphaValue = 0
+            return
+        }
+        glassView.isHidden = false
+        let leftClip = max(0, visibleInTab.minX)
+        let rightClip = max(0, bounds.width - visibleInTab.maxX)
+        if glassLeadingConstraint?.constant != leftClip {
+            glassLeadingConstraint?.constant = leftClip
+        }
+        if glassTrailingConstraint?.constant != -rightClip {
+            glassTrailingConstraint?.constant = -rightClip
+        }
+        let targetContentLeading = 10 - leftClip
+        if glassContentLeadingConstraint?.constant != targetContentLeading {
+            glassContentLeadingConstraint?.constant = targetContentLeading
+        }
+        let fadeZone: CGFloat = 24
+        if leftClip > 0 || rightClip > 0 {
+            glassView.alphaValue = min(1, max(0, visibleInTab.width / fadeZone))
+        } else {
+            glassView.alphaValue = 1
+        }
+        if #available(macOS 26.0, *), let glass = glassView as? NSGlassEffectView {
+            let targetRadius = min(itemHeight / 2, visibleInTab.width / 2)
+            if abs(glass.cornerRadius - targetRadius) > 0.25 {
+                glass.cornerRadius = targetRadius
+            }
+        }
+    }
+
     private func applyColors() {
         dirtyDot.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
 
@@ -694,12 +993,22 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
 
         guard let layer else { return }
         if style == .compactToolbar {
-            layer.cornerRadius = 6
+            if #available(macOS 26.0, *) {
+                layer.cornerRadius = itemHeight / 2
+            } else {
+                layer.cornerRadius = 6
+            }
             layer.cornerCurve = .continuous
             if isActive {
-                layer.backgroundColor = NSColor.labelColor.withAlphaComponent(0.09).cgColor
-                layer.borderColor = NSColor.labelColor.withAlphaComponent(0.12).cgColor
-                layer.borderWidth = 0.5
+                if glassView != nil {
+                    layer.backgroundColor = nil
+                    layer.borderColor = nil
+                    layer.borderWidth = 0
+                } else {
+                    layer.backgroundColor = NSColor.labelColor.withAlphaComponent(0.09).cgColor
+                    layer.borderColor = NSColor.labelColor.withAlphaComponent(0.12).cgColor
+                    layer.borderWidth = 0.5
+                }
             } else if isHovered {
                 layer.backgroundColor = NSColor.labelColor.withAlphaComponent(0.05).cgColor
                 layer.borderColor = nil
@@ -728,7 +1037,8 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
 
     override func mouseDown(with event: NSEvent) {
         let location = convert(event.locationInWindow, from: nil)
-        if closeButton.frame.contains(location) {
+        let closeRect = closeButton.convert(closeButton.bounds, to: self)
+        if closeRect.contains(location) {
             super.mouseDown(with: event)
             return
         }
@@ -757,7 +1067,8 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
         }
         guard !didStartDrag else { return }
         let location = convert(event.locationInWindow, from: nil)
-        if bounds.contains(location) && !closeButton.frame.contains(location) {
+        let closeRect = closeButton.convert(closeButton.bounds, to: self)
+        if bounds.contains(location) && !closeRect.contains(location) {
             actions.onActivate(buffer.id)
         }
     }
@@ -837,7 +1148,6 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
 
 @MainActor
 private final class TabCloseButton: NSButton {
-    private var hoverTrackingArea: NSTrackingArea?
     private var isHovered = false {
         didSet { updateAppearance() }
     }
@@ -860,27 +1170,9 @@ private final class TabCloseButton: NSButton {
         fatalError("init(coder:) has not been implemented")
     }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let hoverTrackingArea {
-            removeTrackingArea(hoverTrackingArea)
-        }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        hoverTrackingArea = area
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        isHovered = true
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
+    func setHovered(_ hovered: Bool) {
+        guard isHovered != hovered else { return }
+        isHovered = hovered
     }
 
     override func viewDidChangeEffectiveAppearance() {
