@@ -2027,4 +2027,170 @@ final class CtexDocumentTests: XCTestCase {
         XCTAssertFalse(output.syncGeometry.isEmpty)
         XCTAssertFalse(output.selectionModel.isEmpty)
     }
+
+    func testGlyphInspectorGroupingByCharacterAndFileAcrossFilters() {
+        let items = [
+            GlyphInspectorItem(
+                kind: .missing,
+                character: "\u{F0000}",
+                displayCharacter: "〇",
+                codePoint: "U+F0000",
+                font: "main",
+                pageIndex: 0,
+                pageLabel: "Pg 1",
+                file: "ch1.ctex",
+                line: 2,
+                displayLine: 4,
+                charIndex: 5
+            ),
+            GlyphInspectorItem(
+                kind: .missing,
+                character: "\u{F0001}",
+                displayCharacter: "〇",
+                codePoint: "U+F0001",
+                font: "main",
+                pageIndex: 0,
+                pageLabel: "Pg 1",
+                file: "ch1.ctex",
+                line: 2,
+                displayLine: 5,
+                charIndex: 8
+            ),
+            GlyphInspectorItem(
+                kind: .missing,
+                character: "\u{F0001}",
+                displayCharacter: "〇",
+                codePoint: "U+F0001",
+                font: "main",
+                pageIndex: 1,
+                pageLabel: "Pg 2",
+                file: "ch2.ctex",
+                line: 1,
+                displayLine: 3,
+                charIndex: 2
+            ),
+            GlyphInspectorItem(
+                kind: .substitution,
+                character: "為",
+                displayCharacter: "爲",
+                codePoint: "U+70BA",
+                targetCodePoint: "U+7232",
+                font: "main",
+                pageIndex: 0,
+                pageLabel: "Pg 1",
+                file: "ch2.ctex",
+                line: 1,
+                displayLine: 2,
+                charIndex: 1
+            )
+        ]
+
+        let byFileAll = GlyphInspectorAnalyzer.groupedAndSorted(items, filter: .all, groupBy: .file)
+        XCTAssertEqual(byFileAll.map(\.title), ["ch1.ctex", "ch2.ctex"])
+        XCTAssertEqual(byFileAll[0].items.count, 2)
+        XCTAssertEqual(byFileAll[1].items.count, 2)
+
+        let byCharAll = GlyphInspectorAnalyzer.groupedAndSorted(items, filter: .all, groupBy: .character)
+        XCTAssertEqual(byCharAll.map(\.character), ["\u{F0001}", "\u{F0000}", "為"])
+        XCTAssertEqual(byCharAll[0].items.count, 2)
+        XCTAssertEqual(byCharAll[0].subtitle, "U+F0001")
+
+        let byCharMissing = GlyphInspectorAnalyzer.groupedAndSorted(items, filter: .missing, groupBy: .character)
+        XCTAssertEqual(byCharMissing.map(\.character), ["\u{F0001}", "\u{F0000}"])
+
+        let byCharSub = GlyphInspectorAnalyzer.groupedAndSorted(items, filter: .substitution, groupBy: .character)
+        XCTAssertEqual(byCharSub.map(\.character), ["為"])
+        XCTAssertEqual(byCharSub[0].items.first?.effectiveDisplayLine, 2)
+    }
+
+    func testGlyphInspectorCRLFAccurateLineNumbersAndFileOverrides() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("woodblock-glyph-crlf-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let mainURL = tempDir.appendingPathComponent("main.ctex")
+        let ch1URL = tempDir.appendingPathComponent("ch1.ctex")
+        let mainText = [
+            "\\setup[font][",
+            "  testfont[",
+            "    installed:{Helvetica};",
+            "  ];",
+            "]",
+            "\\setup[layout][",
+            "  text[font:.testfont;];",
+            "]",
+            "\\begin{document}",
+            "\\include{ch1.ctex}",
+            "\\end{document}"
+        ].joined(separator: "\r\n")
+        try mainText.write(to: mainURL, atomically: true, encoding: .utf8)
+        try "A\r\nB\r\n".write(to: ch1URL, atomically: true, encoding: .utf8)
+
+        let unsavedCh1 = "A\r\nB\r\nC\u{F0000}\r\n"
+        let items = GlyphInspectorAnalyzer.analyze(
+            text: mainText,
+            fileURL: mainURL,
+            projectRootURL: tempDir,
+            fileOverrides: [ch1URL: unsavedCh1]
+        )
+
+        XCTAssertEqual(items.count, 1)
+        XCTAssertEqual(items.first?.kind, .missing)
+        XCTAssertEqual(items.first?.file, "ch1.ctex")
+        XCTAssertEqual(items.first?.line, 3, "CRLF must not inflate line numbers")
+    }
+
+    func testSceneRenderReportsExactDisplayLineForMissingAndSubstitutedInMultilineParagraph() async throws {
+        let sample = [
+            "\\setup[font][",
+            "  testfont[",
+            "    installed:{Helvetica};",
+            "    substitutions[",
+            "      {\u{E001}}:{A};",
+            "    ];",
+            "  ];",
+            "]",
+            "\\setup[geometry][width:646; height:414;]",
+            "\\setup[layout][format:.page; grid[cols:8; rows:18;]; text[full[normal[font:.testfont;];];];]",
+            "\\begin{document}",
+            "ABC",             // line 12 (paragraph start)
+            "DE\u{E001}F",     // line 13 (substituted)
+            "GH\u{F0000}I",    // line 14 (missing)
+            "\\end{document}"
+        ].joined(separator: "\n")
+
+        let service = NodePreviewRenderService()
+        let output = try await service.render(
+            ctexSource: sample,
+            activeFileURL: nil,
+            projectRoot: nil
+        )
+
+        let subItem = try XCTUnwrap(output.inspectorItems.first(where: { $0.kind == .substitution }))
+        XCTAssertEqual(subItem.character, "\u{E001}")
+        XCTAssertEqual(subItem.displayLine, 13)
+        XCTAssertNotNil(subItem.pageIndex)
+
+        let missingItem = try XCTUnwrap(output.inspectorItems.first(where: { $0.kind == .missing }))
+        XCTAssertEqual(missingItem.character, "\u{F0000}")
+        XCTAssertEqual(missingItem.displayLine, 14)
+        XCTAssertNotNil(missingItem.pageIndex)
+
+        let subLine = try XCTUnwrap(subItem.line)
+        let rawSubRange = try await WoodblockJSEngine.shared.findSourceRange(
+            docText: sample,
+            sources: [PreviewSyncTarget(file: subItem.file, line: subLine, charIndex: subItem.charIndex)]
+        )
+        let subRange = try XCTUnwrap(rawSubRange)
+        XCTAssertEqual((sample as NSString).substring(with: subRange), "\u{E001}")
+
+        let missingLine = try XCTUnwrap(missingItem.line)
+        let rawMissingRange = try await WoodblockJSEngine.shared.findSourceRange(
+            docText: sample,
+            sources: [PreviewSyncTarget(file: missingItem.file, line: missingLine, charIndex: missingItem.charIndex)]
+        )
+        let missingRange = try XCTUnwrap(rawMissingRange)
+        XCTAssertEqual((sample as NSString).substring(with: missingRange), "\u{F0000}")
+    }
 }

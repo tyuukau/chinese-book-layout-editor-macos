@@ -324,6 +324,7 @@ final class CtexDocumentState {
         let snapshotText = text
         let snapshotFile = fileURL
         let snapshotRoot = projectRootURL
+        let snapshotOverrides = openBufferContentsByCanonicalURL()
         glyphInspectorTask = Task { @MainActor [weak self] in
             if debounceMs > 0 {
                 try? await Task.sleep(nanoseconds: debounceMs * 1_000_000)
@@ -333,7 +334,8 @@ final class CtexDocumentState {
                 GlyphInspectorAnalyzer.analyze(
                     text: snapshotText,
                     fileURL: snapshotFile,
-                    projectRootURL: snapshotRoot
+                    projectRootURL: snapshotRoot,
+                    fileOverrides: snapshotOverrides
                 )
             }.value
             guard !Task.isCancelled,

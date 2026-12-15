@@ -109,6 +109,9 @@ final class MainSplitViewController: NSSplitViewController {
         previewViewController.onGoToSource = { [weak self] sources in
             self?.goToSource(for: sources)
         }
+        sidebarViewController.onSelectInspectorItem = { [weak self] item in
+            self?.jumpToInspectorItem(item)
+        }
     }
 
     override func viewDidAppear() {
@@ -291,5 +294,97 @@ final class MainSplitViewController: NSSplitViewController {
                 lineRectInHost: lineRectInHost
             )
         }
+    }
+
+    func jumpToInspectorItem(_ item: GlyphInspectorItem) {
+        let activePath = activeRelativeFilePath()
+        let targetFile = item.file ?? activePath
+
+        if let targetFile, targetFile != activePath, let root = document.state.projectRootURL {
+            let targetURL = root.appendingPathComponent(targetFile).standardizedFileURL
+            if FileManager.default.fileExists(atPath: targetURL.path) {
+                try? document.switchToProjectFile(at: targetURL)
+            }
+        }
+
+        if let line = item.line, line > 0 {
+            let syncTarget = PreviewSyncTarget(
+                file: item.file,
+                line: line,
+                charIndex: item.charIndex
+            )
+            previewViewController.highlightTargets(
+                [syncTarget],
+                activeFile: targetFile,
+                showOverlay: true
+            )
+            if let pageIndex = item.pageIndex {
+                document.state.currentPage = pageIndex + 1
+            }
+
+            let expectedBufferID = document.state.activeBufferID
+            let docText = document.state.text
+            let fallbackLine = item.effectiveDisplayLine ?? line
+            let targetChar = item.character
+
+            goToSourceTask?.cancel()
+            goToSourceTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                let resolvedRange = try? await WoodblockJSEngine.shared.findSourceRange(
+                    docText: docText,
+                    sources: [syncTarget]
+                )
+                guard !Task.isCancelled,
+                      self.document.state.activeBufferID == expectedBufferID,
+                      self.document.state.text == docText else {
+                    return
+                }
+
+                let finalRange = resolvedRange ?? Self.characterRange(
+                    of: targetChar,
+                    onLine: fallbackLine,
+                    in: docText
+                )
+
+                if let range = finalRange {
+                    let textView = self.textEditorViewController.textView
+                    if let lineRectInTextView = self.textEditorViewController.selectAndRevealRange(range) {
+                        textView.showFindIndicator(for: range)
+                        let hostView = self.view
+                        let lineRectInHost = textView.convert(lineRectInTextView, to: hostView)
+                        let editorFrameInHost = self.textEditorViewController.view.convert(
+                            self.textEditorViewController.view.bounds,
+                            to: hostView
+                        )
+                        GoToSourceIndicatorView.show(
+                            in: hostView,
+                            editorFrameInHost: editorFrameInHost,
+                            lineRectInHost: lineRectInHost
+                        )
+                    }
+                } else {
+                    self.textEditorViewController.jumpTo(line: fallbackLine)
+                }
+            }
+        } else if let pageIndex = item.pageIndex {
+            document.state.currentPage = pageIndex + 1
+            document.state.requestedScrollPage = pageIndex + 1
+        }
+    }
+
+    private static func characterRange(of character: String, onLine targetLine: Int, in text: String) -> NSRange? {
+        guard targetLine > 0, !character.isEmpty else { return nil }
+        let nsText = text as NSString
+        var currentLine = 1
+        var index = 0
+        while currentLine < targetLine && index < nsText.length {
+            let lineRange = nsText.lineRange(for: NSRange(location: index, length: 0))
+            index = NSMaxRange(lineRange)
+            currentLine += 1
+        }
+        guard currentLine == targetLine, index <= nsText.length else { return nil }
+        let lineRange = nsText.lineRange(for: NSRange(location: min(index, nsText.length), length: 0))
+        let found = nsText.range(of: character, options: [], range: lineRange)
+        return found.location != NSNotFound ? found : nil
     }
 }

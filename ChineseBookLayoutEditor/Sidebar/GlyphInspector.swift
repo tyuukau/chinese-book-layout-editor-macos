@@ -18,6 +18,27 @@ enum GlyphInspectorFilter: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum GlyphInspectorGrouping: String, CaseIterable, Identifiable, Sendable {
+    case file
+    case character
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .file: "File"
+        case .character: "Character"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .file: "doc"
+        case .character: "character"
+        }
+    }
+}
+
 struct GlyphInspectorItem: Identifiable, Hashable, Sendable {
     enum Kind: String, Hashable, Sendable {
         case missing
@@ -35,7 +56,12 @@ struct GlyphInspectorItem: Identifiable, Hashable, Sendable {
     let pageLabel: String?
     let file: String?
     let line: Int?
+    let displayLine: Int?
     let charIndex: Int?
+
+    var effectiveDisplayLine: Int? {
+        displayLine ?? line
+    }
 
     init(
         kind: Kind,
@@ -48,6 +74,7 @@ struct GlyphInspectorItem: Identifiable, Hashable, Sendable {
         pageLabel: String? = nil,
         file: String? = nil,
         line: Int? = nil,
+        displayLine: Int? = nil,
         charIndex: Int? = nil
     ) {
         self.kind = kind
@@ -60,12 +87,14 @@ struct GlyphInspectorItem: Identifiable, Hashable, Sendable {
         self.pageLabel = pageLabel
         self.file = file
         self.line = line
+        self.displayLine = displayLine
         self.charIndex = charIndex
         self.id = [
             kind.rawValue,
             file ?? "",
             String(pageIndex ?? -1),
             String(line ?? -1),
+            String(displayLine ?? -1),
             String(charIndex ?? -1),
             font,
             codePoint,
@@ -85,10 +114,27 @@ struct GlyphInspectorItem: Identifiable, Hashable, Sendable {
 }
 
 struct GlyphInspectorGroup: Identifiable, Hashable, Sendable {
-    let fileName: String
+    let id: String
+    let title: String
+    let subtitle: String?
+    let character: String?
     let items: [GlyphInspectorItem]
 
-    var id: String { fileName }
+    var fileName: String { title }
+
+    init(
+        id: String? = nil,
+        title: String,
+        subtitle: String? = nil,
+        character: String? = nil,
+        items: [GlyphInspectorItem]
+    ) {
+        self.id = id ?? title
+        self.title = title
+        self.subtitle = subtitle
+        self.character = character
+        self.items = items
+    }
 }
 
 enum GlyphInspectorAnalyzer {
@@ -117,7 +163,8 @@ enum GlyphInspectorAnalyzer {
 
     static func groupedAndSorted(
         _ items: [GlyphInspectorItem],
-        filter: GlyphInspectorFilter
+        filter: GlyphInspectorFilter,
+        groupBy: GlyphInspectorGrouping = .file
     ) -> [GlyphInspectorGroup] {
         let filtered: [GlyphInspectorItem] = switch filter {
         case .all:
@@ -128,27 +175,74 @@ enum GlyphInspectorAnalyzer {
             items.filter { $0.kind == .substitution }
         }
 
-        var order: [String] = []
-        var map: [String: [GlyphInspectorItem]] = [:]
-        for item in filtered {
-            let key = item.file?.isEmpty == false ? item.file! : "Other"
-            if map[key] == nil {
-                order.append(key)
+        switch groupBy {
+        case .file:
+            var order: [String] = []
+            var map: [String: [GlyphInspectorItem]] = [:]
+            for item in filtered {
+                let key = item.file?.isEmpty == false ? item.file! : "Other"
+                if map[key] == nil {
+                    order.append(key)
+                }
+                map[key, default: []].append(item)
             }
-            map[key, default: []].append(item)
-        }
 
-        return order.map { key in
-            let sorted = (map[key] ?? []).sorted { lhs, rhs in
-                let lp = lhs.pageIndex ?? Int.max
-                let rp = rhs.pageIndex ?? Int.max
-                if lp != rp { return lp < rp }
-                let ll = lhs.line ?? Int.max
-                let rl = rhs.line ?? Int.max
-                if ll != rl { return ll < rl }
-                return (lhs.charIndex ?? Int.max) < (rhs.charIndex ?? Int.max)
+            return order.map { key in
+                let sorted = (map[key] ?? []).sorted { lhs, rhs in
+                    let lp = lhs.pageIndex ?? Int.max
+                    let rp = rhs.pageIndex ?? Int.max
+                    if lp != rp { return lp < rp }
+                    let ll = lhs.effectiveDisplayLine ?? Int.max
+                    let rl = rhs.effectiveDisplayLine ?? Int.max
+                    if ll != rl { return ll < rl }
+                    return (lhs.charIndex ?? Int.max) < (rhs.charIndex ?? Int.max)
+                }
+                return GlyphInspectorGroup(id: "file:\(key)", title: key, items: sorted)
             }
-            return GlyphInspectorGroup(fileName: key, items: sorted)
+
+        case .character:
+            var order: [String] = []
+            var map: [String: [GlyphInspectorItem]] = [:]
+            var meta: [String: (character: String, codePoint: String)] = [:]
+            for item in filtered {
+                let key = "\(item.codePoint)|\(item.character)"
+                if map[key] == nil {
+                    order.append(key)
+                    meta[key] = (item.character, item.codePoint)
+                }
+                map[key, default: []].append(item)
+            }
+
+            let indexByKey = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($0.element, $0.offset) })
+            let sortedKeys = order.sorted { lhs, rhs in
+                let lc = map[lhs]?.count ?? 0
+                let rc = map[rhs]?.count ?? 0
+                if lc != rc { return lc > rc }
+                return (indexByKey[lhs] ?? 0) < (indexByKey[rhs] ?? 0)
+            }
+
+            return sortedKeys.map { key in
+                let info = meta[key]!
+                let sorted = (map[key] ?? []).sorted { lhs, rhs in
+                    let lf = lhs.file ?? ""
+                    let rf = rhs.file ?? ""
+                    if lf != rf { return lf.localizedStandardCompare(rf) == .orderedAscending }
+                    let lp = lhs.pageIndex ?? Int.max
+                    let rp = rhs.pageIndex ?? Int.max
+                    if lp != rp { return lp < rp }
+                    let ll = lhs.effectiveDisplayLine ?? Int.max
+                    let rl = rhs.effectiveDisplayLine ?? Int.max
+                    if ll != rl { return ll < rl }
+                    return (lhs.charIndex ?? Int.max) < (rhs.charIndex ?? Int.max)
+                }
+                return GlyphInspectorGroup(
+                    id: "char:\(key)",
+                    title: "「\(info.character)」",
+                    subtitle: info.codePoint,
+                    character: info.character,
+                    items: sorted
+                )
+            }
         }
     }
 
@@ -157,9 +251,13 @@ enum GlyphInspectorAnalyzer {
     static func analyze(
         text: String,
         fileURL: URL?,
-        projectRootURL: URL?
+        projectRootURL: URL?,
+        fileOverrides: [URL: String] = [:]
     ) -> [GlyphInspectorItem] {
         let activeStdURL = fileURL?.standardizedFileURL
+        let canonicalOverrides: [URL: String] = Dictionary(
+            uniqueKeysWithValues: fileOverrides.map { (ProjectFileService.canonicalURL($0.key), $0.value) }
+        )
         let entryURL: URL? = {
             if let root = projectRootURL {
                 let mainURL = root.appendingPathComponent("main.ctex").standardizedFileURL
@@ -174,6 +272,9 @@ enum GlyphInspectorAnalyzer {
             let std = url.standardizedFileURL
             if std == activeStdURL {
                 return text
+            }
+            if let overrideText = canonicalOverrides[ProjectFileService.canonicalURL(std)] {
+                return overrideText
             }
             return try? String(contentsOf: std, encoding: .utf8)
         }
@@ -571,7 +672,10 @@ enum GlyphInspectorAnalyzer {
             return set
         }
 
-        let lines = text.components(separatedBy: .newlines)
+        let normalizedText = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let lines = normalizedText.components(separatedBy: "\n")
         var skipSetupBracketDepth = 0
 
         for (lineIdx, rawLine) in lines.enumerated() {

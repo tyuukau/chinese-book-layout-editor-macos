@@ -1,3 +1,4 @@
+import CoreText
 import CryptoKit
 import Darwin
 import Foundation
@@ -545,6 +546,86 @@ actor WoodblockJSEngine {
 
                 host.setObject(readFileBlock as Any, forKeyedSubscript: "readFile" as NSString)
                 host.setObject(computeBoundsBlock as Any, forKeyedSubscript: "computeBounds" as NSString)
+
+                let checkMissingGlyphsBlock: @convention(block) (String, String) -> String = { queriesJSON, fontDefsJSON in
+                    autoreleasepool {
+                        guard let qData = queriesJSON.data(using: .utf8),
+                              let queries = try? JSONDecoder().decode([String: String].self, from: qData),
+                              !queries.isEmpty else {
+                            return "{}"
+                        }
+                        var fontDefs: [String: FontDefinitionInput] = [:]
+                        if let fData = fontDefsJSON.data(using: .utf8),
+                           fontDefsJSON != "null",
+                           let decoded = try? JSONDecoder().decode([String: FontDefinitionInput].self, from: fData) {
+                            fontDefs = decoded
+                        }
+
+                        var missingByFont: [String: String] = [:]
+                        for (name, chars) in queries {
+                            let ctFont: CTFont?
+                            var subScalars: [Unicode.Scalar: Unicode.Scalar] = [:]
+
+                            if let def = fontDefs[name], let installedName = def.installed, !installedName.isEmpty {
+                                // Use strict matching so uninstalled fonts do not silently fall back to Helvetica.
+                                ctFont = NativeFontCatalog.resolveInstalledCTFont(named: installedName, size: 16)
+                                if let rules = def.substitutions {
+                                    for (src, dst) in rules {
+                                        if let s = src.unicodeScalars.first, let d = dst.unicodeScalars.first,
+                                           src.unicodeScalars.count == 1, dst.unicodeScalars.count == 1 {
+                                            subScalars[s] = d
+                                        }
+                                    }
+                                }
+                            } else if let (resolved, _) = try? NativeFontCatalog.shared.resolve(
+                                names: [name],
+                                definitions: fontDefs.isEmpty ? nil : fontDefs,
+                                projectRoot: normalizedRoot,
+                                engineRoot: resolvedEngineRoot
+                            ), let spec = resolved[name] {
+                                let fontURL = URL(fileURLWithPath: spec.path)
+                                ctFont = NativeFontCatalog.shared.makeCTFont(at: fontURL, index: spec.index, size: 16)
+                                for (srcKey, dstVal) in spec.substitutions {
+                                    if let srcCP = UInt32(srcKey), let s = Unicode.Scalar(srcCP),
+                                       let d = Unicode.Scalar(dstVal) {
+                                        subScalars[s] = d
+                                    }
+                                }
+                            } else {
+                                ctFont = nil
+                            }
+
+                            guard let ctFont else { continue }
+                            let charSet = CTFontCopyCharacterSet(ctFont)
+                            var missingChars = ""
+                            for ch in chars {
+                                guard let scalar = ch.unicodeScalars.first else { continue }
+                                if scalar.properties.isWhitespace
+                                    || scalar.properties.generalCategory == .control
+                                    || scalar.properties.generalCategory == .format {
+                                    continue
+                                }
+                                if CFCharacterSetIsLongCharacterMember(charSet, scalar.value) {
+                                    continue
+                                }
+                                if let targetScalar = subScalars[scalar],
+                                   CFCharacterSetIsLongCharacterMember(charSet, targetScalar.value) {
+                                    continue
+                                }
+                                missingChars.append(ch)
+                            }
+                            if !missingChars.isEmpty {
+                                missingByFont[name] = missingChars
+                            }
+                        }
+                        guard let outData = try? JSONEncoder().encode(missingByFont),
+                              let outJSON = String(data: outData, encoding: .utf8) else {
+                            return "{}"
+                        }
+                        return outJSON
+                    }
+                }
+                host.setObject(checkMissingGlyphsBlock as Any, forKeyedSubscript: "checkMissingGlyphs" as NSString)
 
                 if let streamDirectory, let svgHasherBox {
                     let writeAssetBlock: @convention(block) (String, String) -> Bool = { filename, content in

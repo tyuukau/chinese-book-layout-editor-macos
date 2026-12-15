@@ -460,6 +460,7 @@ struct NodePreviewRenderService: PreviewRenderService {
             let pageLabel: String?
             let file: String?
             let line: Int?
+            let displayLine: Int?
             let charIndex: Int?
         }
 
@@ -568,6 +569,7 @@ struct NodePreviewRenderService: PreviewRenderService {
                     pageLabel: raw.pageLabel,
                     file: raw.file,
                     line: raw.line,
+                    displayLine: raw.displayLine,
                     charIndex: raw.charIndex
                 )
             }
@@ -617,6 +619,7 @@ struct NodePreviewRenderService: PreviewRenderService {
                 pageLabel: raw.pageLabel,
                 file: raw.file,
                 line: raw.line,
+                displayLine: raw.displayLine,
                 charIndex: raw.charIndex
             )
         }

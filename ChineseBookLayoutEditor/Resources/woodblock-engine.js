@@ -16399,7 +16399,10 @@ ${formatSchemaFields("font", {}, "  ")}
     const markup = end > start ? svgText.slice(start, end) : svgText;
     return { viewBox, markup };
   }
-  function makeFileLoader(host, activePath, activeText, hasProjectRoot) {
+  function makeFileLoader(host, activePath, activeText, hasProjectRoot, loadedFiles = null) {
+    if (loadedFiles) {
+      loadedFiles.set(String(activePath).replaceAll("\\", "/"), String(activeText ?? ""));
+    }
     return async (relPath) => {
       const normalized = String(relPath).replaceAll("\\", "/");
       if (normalized === activePath) return activeText;
@@ -16410,8 +16413,38 @@ ${formatSchemaFields("font", {}, "  ")}
       if (!result || !result.ok) {
         throw new Error(result?.error || `Included file "${normalized}" was not found.`);
       }
-      return String(result.content ?? "");
+      const content = String(result.content ?? "");
+      if (loadedFiles) {
+        loadedFiles.set(normalized, content);
+      }
+      return content;
     };
+  }
+  function buildLineStarts(text) {
+    const starts = [0];
+    for (let i = 0; i < text.length; i += 1) {
+      const code = text.charCodeAt(i);
+      if (code === 13) {
+        if (text.charCodeAt(i + 1) === 10) i += 1;
+        starts.push(i + 1);
+      } else if (code === 10) {
+        starts.push(i + 1);
+      }
+    }
+    return starts;
+  }
+  function lineNumberForOffset(lineStarts, offset) {
+    let lo = 0;
+    let hi = lineStarts.length - 1;
+    while (lo <= hi) {
+      const mid = lo + hi >> 1;
+      if (lineStarts[mid] <= offset) {
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return Math.max(1, hi + 1);
   }
   function render(payloadJson, host, onSuccess, onError) {
     Promise.resolve().then(async () => {
@@ -16422,7 +16455,8 @@ ${formatSchemaFields("font", {}, "  ")}
       const activeText = input.activeText ?? "";
       const sceneOnly = Boolean(input.sceneOnly);
       const debugOptions = input.debugOptions ?? null;
-      const loadFile = makeFileLoader(host, activePath, activeText, hasProjectRoot);
+      const loadedFiles = /* @__PURE__ */ new Map();
+      const loadFile = makeFileLoader(host, activePath, activeText, hasProjectRoot, loadedFiles);
       const prepared = await prepareProjectPreview({
         entryPath: hasProjectRoot ? entryPath : null,
         sourcePath: activePath,
@@ -16491,6 +16525,46 @@ ${formatSchemaFields("font", {}, "  ")}
         }
       }
       const utf8Encoder = new TextEncoder();
+      const missingSetByFont = /* @__PURE__ */ new Map();
+      if (typeof host.checkMissingGlyphs === "function") {
+        const uniqueCharsByFont = /* @__PURE__ */ new Map();
+        const collectTextChars = (nodes) => {
+          for (const n of nodes ?? []) {
+            if (n.type === "text" && typeof n.text === "string" && n.font) {
+              let set = uniqueCharsByFont.get(n.font);
+              if (!set) {
+                set = /* @__PURE__ */ new Set();
+                uniqueCharsByFont.set(n.font, set);
+              }
+              for (const ch of n.text) {
+                set.add(ch);
+              }
+            }
+            if (n.children?.length) {
+              collectTextChars(n.children);
+            }
+          }
+        };
+        for (const p of scene.pages) {
+          collectTextChars(p.children);
+        }
+        if (uniqueCharsByFont.size > 0) {
+          const queryObj = {};
+          for (const [fontAlias, charSet] of uniqueCharsByFont.entries()) {
+            queryObj[fontAlias] = Array.from(charSet).join("");
+          }
+          try {
+            const rawMissing = host.checkMissingGlyphs(JSON.stringify(queryObj), JSON.stringify(fontDefs));
+            const parsedMissing = JSON.parse(rawMissing || "{}");
+            for (const [fontAlias, missingStr] of Object.entries(parsedMissing)) {
+              if (typeof missingStr === "string" && missingStr.length > 0) {
+                missingSetByFont.set(fontAlias, new Set(Array.from(missingStr)));
+              }
+            }
+          } catch {
+          }
+        }
+      }
       const resolveTextNode = (n) => {
         if (fontDefs[n.font]?.installed) {
           n.browserFamily = `ctex-font-${n.font}`;
@@ -16498,21 +16572,33 @@ ${formatSchemaFields("font", {}, "  ")}
         if (n.scaleX == null) n.scaleX = 1;
         if (n.correction == null) n.correction = 0;
         const subMap = fontDefs[n.font]?.substitutions;
-        if (subMap && !n.substitutions?.length && typeof n.text === "string") {
-          const subs = [];
-          let byteOffset = 0;
-          for (const ch of n.text) {
-            const target = Object.hasOwn(subMap, ch) ? subMap[ch] : null;
-            if (target) {
-              const fromCp = ch.codePointAt(0);
-              const toCp = target.codePointAt(0);
-              if (fromCp != null && toCp != null && fromCp !== toCp) {
-                subs.push({ cluster: byteOffset, from: fromCp, to: toCp });
+        const missingSet = n.font ? missingSetByFont.get(n.font) : null;
+        if (typeof n.text === "string") {
+          const needsSubs = Boolean(subMap && !n.substitutions?.length);
+          const needsMissing = Boolean(missingSet && !n.missingClusters?.length);
+          if (needsSubs || needsMissing) {
+            const subs = [];
+            const missingClusters = [];
+            let byteOffset = 0;
+            for (const ch of n.text) {
+              if (needsMissing && missingSet.has(ch)) {
+                missingClusters.push(byteOffset);
               }
+              if (needsSubs) {
+                const target = Object.hasOwn(subMap, ch) ? subMap[ch] : null;
+                if (target) {
+                  const fromCp = ch.codePointAt(0);
+                  const toCp = target.codePointAt(0);
+                  if (fromCp != null && toCp != null && fromCp !== toCp) {
+                    subs.push({ cluster: byteOffset, from: fromCp, to: toCp });
+                  }
+                }
+              }
+              byteOffset += utf8Encoder.encode(ch).length;
             }
-            byteOffset += utf8Encoder.encode(ch).length;
+            if (subs.length) n.substitutions = subs;
+            if (missingClusters.length) n.missingClusters = missingClusters;
           }
-          if (subs.length) n.substitutions = subs;
         }
         if (!Array.isArray(n.baseline)) {
           const size = Number.isFinite(n.size) ? n.size : 16;
@@ -16570,7 +16656,34 @@ ${formatSchemaFields("font", {}, "  ")}
       for (const p of scene.pages) {
         assignFamilies(p.children);
       }
-      const inspectorItems = collectSceneInspectorItems(scene);
+      const rawInspectorItems = collectSceneInspectorItems(scene);
+      const lineStartsByFile = /* @__PURE__ */ new Map();
+      const paragraphOffsetsCache = /* @__PURE__ */ new Map();
+      const inspectorItems = rawInspectorItems.map((item) => {
+        let displayLine = item.line ?? null;
+        if (Number.isInteger(item.line) && item.line > 0 && Number.isInteger(item.charIndex)) {
+          const fileKey = String(item.file || activePath).replaceAll("\\", "/");
+          const fileText = loadedFiles.get(fileKey) ?? (fileKey === activePath ? activeText : null);
+          if (typeof fileText === "string") {
+            const cacheKey = `${fileKey}:${item.line}`;
+            let entries = paragraphOffsetsCache.get(cacheKey);
+            if (!entries) {
+              entries = scanParagraphCharOffsets(fileText, item.line);
+              paragraphOffsetsCache.set(cacheKey, entries);
+            }
+            const entry = entries.find((e) => e.charIndex === item.charIndex) ?? entries[Math.min(item.charIndex, Math.max(0, entries.length - 1))];
+            if (entry && Number.isFinite(entry.from)) {
+              let lineStarts = lineStartsByFile.get(fileKey);
+              if (!lineStarts) {
+                lineStarts = buildLineStarts(fileText);
+                lineStartsByFile.set(fileKey, lineStarts);
+              }
+              displayLine = lineNumberForOffset(lineStarts, entry.from);
+            }
+          }
+        }
+        return { ...item, displayLine };
+      });
       const syncGeometry = collectSceneTextGeometry(scene).map((item) => ({
         pageIndex: item.pageIndex,
         x: item.x,
@@ -16664,7 +16777,8 @@ ${formatSchemaFields("font", {}, "  ")}
       const problems = [];
       let sourceMap = null;
       try {
-        const loadFile = makeFileLoader(host, activePath, activeText, hasProjectRoot);
+        const loadedFiles = /* @__PURE__ */ new Map();
+        const loadFile = makeFileLoader(host, activePath, activeText, hasProjectRoot, loadedFiles);
         const entrySource = entryPath === activePath ? activeText : await loadFile(entryPath);
         const expanded = await resolveProjectIncludes({
           entryPath,

@@ -48,6 +48,7 @@ final class SidebarViewController: NSViewController, NSSplitViewDelegate {
     var onJumpToLineHandler: ((Int) -> Void)?
     var onSelectRangeInActiveBuffer: ((NSRange) -> Void)?
     var onReplaceInActiveBuffer: (([String], [NSRange], String) -> Bool)?
+    var onSelectInspectorItem: ((GlyphInspectorItem) -> Void)?
 
     init(document: CtexDocument, onJumpToLine: ((Int) -> Void)? = nil) {
         self.document = document
@@ -333,6 +334,9 @@ final class SidebarViewController: NSViewController, NSSplitViewDelegate {
                         },
                         onJumpToLine: { [weak self] line in
                             self?.jumpToLine(line)
+                        },
+                        onSelectItem: { [weak self] item in
+                            self?.onSelectInspectorItem?(item)
                         }
                     )
                 )
