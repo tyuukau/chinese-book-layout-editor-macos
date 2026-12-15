@@ -474,15 +474,16 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
 
         func applyObscuredInsets(_ topInset: Double, on webView: WKWebView) {
             if #available(macOS 26.0, *) {
-                webView.obscuredContentInsets = NSEdgeInsets(top: topInset, left: 0, bottom: 0, right: 0)
+                // Keep obscuredContentInsets at zero so WebKit does not expand NSScrollPocket
+                // across both preview-accessory and preview-titlebar (which masks scrolled pages
+                // inside Inspector's NSGlassEffectView). Resting clearance and scroll-margin-top
+                // are driven by CSS --preview-top-inset so pages visually scroll behind the bars.
+                webView.obscuredContentInsets = NSEdgeInsetsZero
             }
         }
 
         private static var usesNativeObscuredInsets: Bool {
-            if #available(macOS 26.0, *) {
-                return true
-            }
-            return false
+            false
         }
 
         func applyTopInsetIfNeeded(_ topInset: Double) {
@@ -604,7 +605,7 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
                 )
             } else if savedScrollRatio > 0.001 {
                 webView.callAsyncJavaScript(
-                    "const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight); window.scrollTo(0, max * ratio);",
+                    "const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight); window.scrollTo(0, max * ratio); window.__updateScrollGlass && window.__updateScrollGlass();",
                     arguments: ["ratio": savedScrollRatio],
                     in: nil,
                     in: .page,
@@ -860,9 +861,32 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
               border-radius: 4px;
               pointer-events: none;
             }
+            .preview-scroll-glass {
+              position: fixed;
+              top: 0;
+              left: 0;
+              right: 0;
+              height: var(--preview-top-inset);
+              pointer-events: none;
+              z-index: 9999;
+              opacity: 0;
+              background: rgba(242, 242, 246, 0.56);
+              border-bottom: 1px solid rgba(0, 0, 0, 0.09);
+              box-sizing: border-box;
+              -webkit-backdrop-filter: blur(22px) saturate(180%);
+              backdrop-filter: blur(22px) saturate(180%);
+              will-change: opacity;
+            }
+            @media (prefers-color-scheme: dark) {
+              .preview-scroll-glass {
+                background: rgba(38, 38, 42, 0.56);
+                border-bottom-color: rgba(255, 255, 255, 0.11);
+              }
+            }
             </style>
             </head>
             <body>
+            <div class="preview-scroll-glass" aria-hidden="true"></div>
             <div class="pages">
 
             """)
@@ -1796,6 +1820,25 @@ final class PreviewWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavig
                 window.__clearPreviewHighlights();
               }
             });
+
+            (function() {
+              const glass = document.querySelector('.preview-scroll-glass');
+              if (!glass) return;
+              let rafScheduled = false;
+              function updateScrollGlass() {
+                rafScheduled = false;
+                const progress = Math.max(0, Math.min(1, window.scrollY / 24));
+                glass.style.opacity = String(progress);
+              }
+              window.__updateScrollGlass = updateScrollGlass;
+              window.addEventListener('scroll', () => {
+                if (!rafScheduled) {
+                  rafScheduled = true;
+                  requestAnimationFrame(updateScrollGlass);
+                }
+              }, { passive: true });
+              updateScrollGlass();
+            })();
             </script>
             </body>
             </html>

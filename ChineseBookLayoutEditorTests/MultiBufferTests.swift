@@ -515,4 +515,43 @@ final class MultiBufferTests: XCTestCase {
         XCTAssertTrue(visibleIDs.contains("exportPDF"))
         XCTAssertTrue(visibleIDs.contains("togglePreview"))
     }
+
+    func testPreviewInspectorUsesCSSInsetAndZeroObscuredInsets() async throws {
+        let previousStyle = AppSettings.shared.windowToolbarStyle
+        defer { AppSettings.shared.windowToolbarStyle = previousStyle }
+
+        AppSettings.shared.windowToolbarStyle = .unified
+        let doc = CtexDocument()
+        let wc = DocumentWindowController(document: doc)
+        let window = try XCTUnwrap(wc.window)
+        window.layoutIfNeeded()
+
+        let splitVC = try XCTUnwrap(window.contentViewController as? MainSplitViewController)
+        let previewVC = splitVC.previewViewController
+        XCTAssertEqual(splitVC.previewItem.behavior, .inspector)
+        XCTAssertTrue(splitVC.previewItem.allowsFullHeightLayout)
+        XCTAssertEqual(previewVC.webView.frame.height, previewVC.view.bounds.height, accuracy: 0.5)
+
+        if #available(macOS 26.0, *) {
+            XCTAssertEqual(previewVC.webView.obscuredContentInsets.top, 0, accuracy: 0.5)
+        }
+
+        let html = PreviewWebViewCoordinator.buildHTML(
+            pages: [],
+            syncGeometry: [],
+            fontFaceCSS: "",
+            highlightFillCSS: "rgba(255, 200, 0, 0.3)",
+            highlightOutlineCSS: "rgba(255, 160, 0, 0.8)",
+            zoom: 1.0,
+            topInset: 94.0
+        )
+        XCTAssertTrue(
+            html.contains("--preview-top-inset: 94.0px;"),
+            "Preview HTML should drive top resting clearance via CSS --preview-top-inset"
+        )
+        XCTAssertTrue(
+            html.contains("class=\"preview-scroll-glass\"") && html.contains("-webkit-backdrop-filter: blur("),
+            "Preview HTML should include the in-WebView frosted backdrop-filter scroll-glass overlay"
+        )
+    }
 }

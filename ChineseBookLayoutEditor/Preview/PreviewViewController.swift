@@ -220,9 +220,8 @@ final class PreviewViewController: NSViewController {
             webView.frame = view.bounds
             view.addSubview(webView, positioned: .below, relativeTo: nil)
         }
-        let topInset = view.safeAreaInsets.top
         webView.obscuredContentInsets = NSEdgeInsetsZero
-        webView.obscuredContentInsets = NSEdgeInsets(top: topInset, left: 0, bottom: 0, right: 0)
+        webCoordinator?.applyTopInsetIfNeeded(Double(effectiveTopInset))
     }
 
     private func syncWebViewState() {
