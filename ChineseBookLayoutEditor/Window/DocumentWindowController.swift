@@ -65,7 +65,10 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         updateCompactTabsWidth()
     }
 
+    private nonisolated(unsafe) var exportPDFTask: Task<Void, Never>?
+
     deinit {
+        exportPDFTask?.cancel()
         if let editorFrameObserver {
             NotificationCenter.default.removeObserver(editorFrameObserver)
         }
@@ -411,8 +414,10 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         if let anchor = sender as? NSView {
             let origin = NSPoint(x: 0, y: anchor.isFlipped ? anchor.bounds.maxY + 2 : -2)
             menu.popUp(positioning: nil, at: origin, in: anchor)
-        } else if let contentView = window?.contentView {
-            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: contentView)
+        } else if let window, let contentView = window.contentView {
+            let windowPoint = window.convertPoint(fromScreen: NSEvent.mouseLocation)
+            let viewPoint = contentView.convert(windowPoint, from: nil)
+            menu.popUp(positioning: nil, at: viewPoint, in: contentView)
         }
     }
 
@@ -516,6 +521,10 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
     }
 
     @objc func exportPDF(_ sender: Any?) {
+        guard exportPDFTask == nil else {
+            NSSound.beep()
+            return
+        }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.pdf]
         panel.canCreateDirectories = true
@@ -525,12 +534,13 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         panel.nameFieldStringValue = "\(defaultBaseName).pdf"
 
         let handleSave: (NSApplication.ModalResponse) -> Void = { [weak self] response in
-            guard response == .OK, let outputURL = panel.url, let self else { return }
+            guard response == .OK, let outputURL = panel.url, let self, self.exportPDFTask == nil else { return }
             let source = self.ctexDocument.state.text
             let activeURL = self.ctexDocument.state.fileURL
             let projectRoot = self.ctexDocument.state.projectRootURL
             let fileOverrides = self.ctexDocument.state.unsavedFileOverrides()
-            Task { @MainActor in
+            self.exportPDFTask = Task { @MainActor [weak self] in
+                defer { self?.exportPDFTask = nil }
                 do {
                     try await NodePreviewRenderService().exportPDF(
                         ctexSource: source,
@@ -539,10 +549,13 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
                         outputURL: outputURL,
                         fileOverrides: fileOverrides
                     )
+                    guard !Task.isCancelled else { return }
                     NSWorkspace.shared.activateFileViewerSelecting([outputURL])
+                } catch is CancellationError {
+                    return
                 } catch {
                     let alert = NSAlert(error: error)
-                    if let window = self.window {
+                    if let window = self?.window {
                         _ = await alert.beginSheetModal(for: window)
                     } else {
                         alert.runModal()
@@ -559,95 +572,104 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if menuItem.action == #selector(toggleSidebar(_:)) {
+        if let result = validateViewAndPreviewMenuItem(menuItem) {
+            return result
+        }
+        if let result = validateTabAndFileMenuItem(menuItem) {
+            return result
+        }
+        if let result = validateEditorMenuItem(menuItem) {
+            return result
+        }
+        return true
+    }
+
+    private func validateViewAndPreviewMenuItem(_ menuItem: NSMenuItem) -> Bool? {
+        switch menuItem.action {
+        case #selector(toggleSidebar(_:)):
             menuItem.title = splitViewController.isSidebarCollapsed ? "Show Sidebar" : "Hide Sidebar"
             return true
-        }
-        if menuItem.action == #selector(togglePreview(_:)) {
+        case #selector(togglePreview(_:)):
             menuItem.title = splitViewController.isPreviewCollapsed ? "Show Preview" : "Hide Preview"
             return true
-        }
-        if menuItem.action == #selector(toggleToolbar(_:)) {
+        case #selector(toggleToolbar(_:)):
             let isVisible = window?.toolbar?.isVisible ?? true
             menuItem.title = isVisible ? "Hide Toolbar" : "Show Toolbar"
             return window?.toolbar != nil
-        }
-        if menuItem.action == #selector(newFileInProject(_:)) {
-            return ctexDocument.state.projectRootURL != nil
-        }
-        if menuItem.action == #selector(zoomInPreview(_:)) {
+        case #selector(zoomInPreview(_:)):
             return !splitViewController.isPreviewCollapsed
                 && ctexDocument.state.hasPreviewPages
                 && ctexDocument.state.canZoomInPreview
-        }
-        if menuItem.action == #selector(zoomOutPreview(_:)) {
+        case #selector(zoomOutPreview(_:)):
             return !splitViewController.isPreviewCollapsed
                 && ctexDocument.state.hasPreviewPages
                 && ctexDocument.state.canZoomOutPreview
-        }
-        if menuItem.action == #selector(resetPreviewZoom(_:)) {
+        case #selector(resetPreviewZoom(_:)):
             return !splitViewController.isPreviewCollapsed
                 && ctexDocument.state.hasPreviewPages
-        }
-        if menuItem.action == #selector(fitPreviewToWidth(_:)) {
+        case #selector(fitPreviewToWidth(_:)):
             return !splitViewController.isPreviewCollapsed
                 && ctexDocument.state.hasPreviewPages
                 && ctexDocument.state.previewViewportWidth > 64
-        }
-        if menuItem.action == #selector(togglePreviewDebugOverlays(_:)) {
+        case #selector(togglePreviewDebugOverlays(_:)):
             menuItem.title = ctexDocument.state.previewDebugOptions.enabled
                 ? "Hide Debug Overlays"
                 : "Show Debug Overlays"
             return !splitViewController.isPreviewCollapsed
+        default:
+            return nil
         }
-        if menuItem.action == #selector(closeOtherTabs(_:)) {
+    }
+
+    private func validateTabAndFileMenuItem(_ menuItem: NSMenuItem) -> Bool? {
+        switch menuItem.action {
+        case #selector(newFileInProject(_:)):
+            return ctexDocument.state.projectRootURL != nil
+        case #selector(closeOtherTabs(_:)),
+             #selector(selectPreviousTab(_:)),
+             #selector(selectNextTab(_:)):
             return ctexDocument.state.openBuffers.count > 1
-        }
-        if menuItem.action == #selector(closeSavedTabs(_:)) {
+        case #selector(closeSavedTabs(_:)):
             return ctexDocument.state.openBuffers.contains { !$0.isDirty }
-        }
-        if menuItem.action == #selector(closeAllTabs(_:)) {
+        case #selector(closeAllTabs(_:)):
             return !ctexDocument.state.openBuffers.isEmpty
-        }
-        if menuItem.action == #selector(saveAllDocuments(_:)) {
+        case #selector(saveAllDocuments(_:)):
             return ctexDocument.state.hasDirtyBuffers
-        }
-        if menuItem.action == #selector(revealActiveFileInFinder(_:)) {
+        case #selector(exportPDF(_:)):
+            return exportPDFTask == nil
+        case #selector(revealActiveFileInFinder(_:)):
             return (ctexDocument.state.fileURL ?? ctexDocument.fileURL) != nil
-        }
-        if menuItem.action == #selector(selectPreviousTab(_:))
-            || menuItem.action == #selector(selectNextTab(_:)) {
-            return ctexDocument.state.openBuffers.count > 1
-        }
-        if menuItem.action == #selector(selectTabByIndex(_:)) {
+        case #selector(selectTabByIndex(_:)):
             if menuItem.tag == 9 {
                 return !ctexDocument.state.openBuffers.isEmpty
             }
             return menuItem.tag >= 1 && menuItem.tag <= ctexDocument.state.openBuffers.count
+        default:
+            return nil
         }
-        if menuItem.action == #selector(foldCurrentBlock(_:)) {
-            return splitViewController.textEditorViewController.canFoldCurrent
-        }
-        if menuItem.action == #selector(unfoldCurrentBlock(_:)) {
-            return splitViewController.textEditorViewController.canUnfoldCurrent
-        }
-        if menuItem.action == #selector(foldAllBlocks(_:)) {
-            return splitViewController.textEditorViewController.hasFoldableRegions
-        }
-        if menuItem.action == #selector(unfoldAllBlocks(_:)) {
-            return splitViewController.textEditorViewController.hasFoldedRegions
-        }
-        if menuItem.action == #selector(performEditorTextFinderAction(_:)) {
+    }
+
+    private func validateEditorMenuItem(_ menuItem: NSMenuItem) -> Bool? {
+        let editor = splitViewController.textEditorViewController
+        switch menuItem.action {
+        case #selector(foldCurrentBlock(_:)):
+            return editor.canFoldCurrent
+        case #selector(unfoldCurrentBlock(_:)):
+            return editor.canUnfoldCurrent
+        case #selector(foldAllBlocks(_:)):
+            return editor.hasFoldableRegions
+        case #selector(unfoldAllBlocks(_:)):
+            return editor.hasFoldedRegions
+        case #selector(performEditorTextFinderAction(_:)):
             guard let action = TextFinder.Action(rawValue: menuItem.tag) else { return false }
-            return splitViewController.textEditorViewController.textView.textFinder.validateAction(action)
+            return editor.textView.textFinder.validateAction(action)
+        case #selector(matchNext(_:)):
+            return editor.textView.textFinder.validateAction(.nextMatch)
+        case #selector(matchPrevious(_:)):
+            return editor.textView.textFinder.validateAction(.previousMatch)
+        default:
+            return nil
         }
-        if menuItem.action == #selector(matchNext(_:)) {
-            return splitViewController.textEditorViewController.textView.textFinder.validateAction(.nextMatch)
-        }
-        if menuItem.action == #selector(matchPrevious(_:)) {
-            return splitViewController.textEditorViewController.textView.textFinder.validateAction(.previousMatch)
-        }
-        return true
     }
 
     // MARK: - NSToolbarDelegate
@@ -741,90 +763,85 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         }
     }
 
+    private struct StandardToolbarItemSpec {
+        let label: String
+        let paletteLabel: String
+        let toolTip: String
+        let symbolName: String
+        let action: Selector
+        var visibilityPriority: NSToolbarItem.VisibilityPriority = .standard
+    }
+
     func toolbar(
         _ toolbar: NSToolbar,
         itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
         willBeInsertedIntoToolbar flag: Bool
     ) -> NSToolbarItem? {
         switch itemIdentifier {
-        case ToolbarItemID.toggleSidebar:
-            return makeToolbarItem(
-                identifier: itemIdentifier,
-                label: "Sidebar",
-                paletteLabel: "Toggle Sidebar",
-                toolTip: "Show or hide the project sidebar",
-                symbolName: "sidebar.left",
-                action: #selector(toggleSidebar(_:))
-            )
-
         case ToolbarItemID.editorTabs:
             return makeEditorTabsToolbarItem(identifier: itemIdentifier, willBeInsertedIntoToolbar: flag)
-
-        case ToolbarItemID.tabActions:
-            let item = makeToolbarItem(
-                identifier: itemIdentifier,
-                label: "Tab Actions",
-                paletteLabel: "Tab Actions",
-                toolTip: "Tab Actions",
-                symbolName: "ellipsis",
-                action: #selector(showTabActionsMenu(_:))
-            )
-            item.visibilityPriority = .high
-            return item
-
-        case ToolbarItemID.saveDocument:
-            return makeToolbarItem(
-                identifier: itemIdentifier,
-                label: "Save",
-                paletteLabel: "Save",
-                toolTip: "Save (⌘S)",
-                symbolName: "square.and.arrow.down",
-                action: #selector(saveDocumentAction(_:))
-            )
-
-        case ToolbarItemID.findInDocument:
-            return makeToolbarItem(
-                identifier: itemIdentifier,
-                label: "Find in File",
-                paletteLabel: "Find & Replace in File",
-                toolTip: "Find & Replace in File (⌘F)",
-                symbolName: "doc.text.magnifyingglass",
-                action: #selector(findInDocument(_:))
-            )
-
         case ToolbarItemID.undoRedo:
             return makeUndoRedoToolbarItem(identifier: itemIdentifier)
+        default:
+            guard let spec = standardToolbarItemSpec(for: itemIdentifier) else { return nil }
+            let item = makeToolbarItem(
+                identifier: itemIdentifier,
+                label: spec.label,
+                paletteLabel: spec.paletteLabel,
+                toolTip: spec.toolTip,
+                symbolName: spec.symbolName,
+                action: spec.action
+            )
+            item.visibilityPriority = spec.visibilityPriority
+            return item
+        }
+    }
 
+    private func standardToolbarItemSpec(for identifier: NSToolbarItem.Identifier) -> StandardToolbarItemSpec? {
+        switch identifier {
+        case ToolbarItemID.toggleSidebar:
+            return StandardToolbarItemSpec(
+                label: "Sidebar", paletteLabel: "Toggle Sidebar",
+                toolTip: "Show or hide the project sidebar",
+                symbolName: "sidebar.left", action: #selector(toggleSidebar(_:))
+            )
+        case ToolbarItemID.tabActions:
+            return StandardToolbarItemSpec(
+                label: "Tab Actions", paletteLabel: "Tab Actions",
+                toolTip: "Tab Actions",
+                symbolName: "ellipsis", action: #selector(showTabActionsMenu(_:)),
+                visibilityPriority: .high
+            )
+        case ToolbarItemID.saveDocument:
+            return StandardToolbarItemSpec(
+                label: "Save", paletteLabel: "Save",
+                toolTip: "Save (⌘S)",
+                symbolName: "square.and.arrow.down", action: #selector(saveDocumentAction(_:))
+            )
+        case ToolbarItemID.findInDocument:
+            return StandardToolbarItemSpec(
+                label: "Find in File", paletteLabel: "Find & Replace in File",
+                toolTip: "Find & Replace in File (⌘F)",
+                symbolName: "doc.text.magnifyingglass", action: #selector(findInDocument(_:))
+            )
         case ToolbarItemID.renderPreview:
-            return makeToolbarItem(
-                identifier: itemIdentifier,
-                label: "Render",
-                paletteLabel: "Render Preview",
+            return StandardToolbarItemSpec(
+                label: "Render", paletteLabel: "Render Preview",
                 toolTip: "Render layout preview (⌘R)",
-                symbolName: "play.fill",
-                action: #selector(renderPreview(_:))
+                symbolName: "play.fill", action: #selector(renderPreview(_:))
             )
-
         case ToolbarItemID.exportPDF:
-            return makeToolbarItem(
-                identifier: itemIdentifier,
-                label: "Export",
-                paletteLabel: "Export PDF",
+            return StandardToolbarItemSpec(
+                label: "Export", paletteLabel: "Export PDF",
                 toolTip: "Export book layout as PDF (⇧⌘E)",
-                symbolName: "arrow.down.doc",
-                action: #selector(exportPDF(_:))
+                symbolName: "arrow.down.doc", action: #selector(exportPDF(_:))
             )
-
         case ToolbarItemID.togglePreview:
-            return makeToolbarItem(
-                identifier: itemIdentifier,
-                label: "Preview",
-                paletteLabel: "Toggle Preview",
+            return StandardToolbarItemSpec(
+                label: "Preview", paletteLabel: "Toggle Preview",
                 toolTip: "Show or hide the layout preview",
-                symbolName: "rectangle.split.2x1",
-                action: #selector(togglePreview(_:))
+                symbolName: "rectangle.split.2x1", action: #selector(togglePreview(_:))
             )
-
         default:
             return nil
         }

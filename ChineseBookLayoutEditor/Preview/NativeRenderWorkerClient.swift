@@ -46,6 +46,27 @@ actor NativeRenderWorkerClient {
     private var stdoutHandle: FileHandle?
     private var stderrHandle: FileHandle?
     private var activeExecutablePath: String?
+    private var isBusy = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    private func acquireGate() async {
+        if !isBusy {
+            isBusy = true
+            return
+        }
+        await withCheckedContinuation { continuation in
+            waiters.append(continuation)
+        }
+    }
+
+    private func releaseGate() {
+        if !waiters.isEmpty {
+            let next = waiters.removeFirst()
+            next.resume()
+        } else {
+            isBusy = false
+        }
+    }
 
     static func workerURL(engineRoot: URL?) -> URL? {
         let bundledHelper = Bundle.main.bundleURL
@@ -71,16 +92,8 @@ actor NativeRenderWorkerClient {
             current = nil
             return p
         }
-        guard let proc, proc.isRunning else { return }
-        proc.terminate()
-        let pid = proc.processIdentifier
-        if pid > 0 {
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) {
-                if proc.isRunning {
-                    _ = Darwin.kill(pid, SIGKILL)
-                }
-            }
-        }
+        guard let proc else { return }
+        Self.terminateProcess(proc, waitSynchronously: true, graceSeconds: 0.15)
     }
 
     func close() {
@@ -91,17 +104,7 @@ actor NativeRenderWorkerClient {
                     current = nil
                 }
             }
-            if proc.isRunning {
-                proc.terminate()
-                let pid = proc.processIdentifier
-                if pid > 0 {
-                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.0) {
-                        if proc.isRunning {
-                            _ = Darwin.kill(pid, SIGKILL)
-                        }
-                    }
-                }
-            }
+            Self.terminateProcess(proc, waitSynchronously: false, graceSeconds: 1.0)
             process = nil
         }
         try? stdinHandle?.close()
@@ -111,6 +114,33 @@ actor NativeRenderWorkerClient {
         stdoutHandle = nil
         stderrHandle = nil
         activeExecutablePath = nil
+    }
+
+    private nonisolated static func terminateProcess(
+        _ proc: Process,
+        waitSynchronously: Bool,
+        graceSeconds: TimeInterval
+    ) {
+        guard proc.isRunning else { return }
+        proc.terminate()
+        let pid = proc.processIdentifier
+        guard pid > 0 else { return }
+
+        if waitSynchronously {
+            let deadline = Date().addingTimeInterval(graceSeconds)
+            while proc.isRunning && Date() < deadline {
+                usleep(10_000)
+            }
+            if proc.isRunning {
+                _ = Darwin.kill(pid, SIGKILL)
+            }
+        } else {
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + graceSeconds) {
+                if proc.isRunning {
+                    _ = Darwin.kill(pid, SIGKILL)
+                }
+            }
+        }
     }
 
     func exportPDF(
@@ -172,6 +202,10 @@ actor NativeRenderWorkerClient {
         guard payloadData.count <= Self.maxFrameBytes else {
             throw NativeRenderWorkerError.payloadTooLarge
         }
+
+        await acquireGate()
+        defer { releaseGate() }
+        try Task.checkCancellation()
 
         do {
             try ensureRunning(executableURL: binaryURL)
@@ -268,27 +302,23 @@ actor NativeRenderWorkerClient {
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 let finished = OSAllocatedUnfairLock(initialState: false)
-                let completeOnce: @Sendable (Result<Data, Error>) -> Void = { result in
+                let completeOnce: @Sendable (Result<Data, Error>) -> Bool = { result in
                     let shouldResume = finished.withLock { done -> Bool in
                         if done { return false }
                         done = true
                         return true
                     }
-                    guard shouldResume else { return }
+                    guard shouldResume else { return false }
                     continuation.resume(with: result)
+                    return true
                 }
 
                 let timeoutTask = Task.detached(priority: .userInitiated) { [weak self] in
                     try? await Task.sleep(nanoseconds: UInt64(max(1.0, timeoutSeconds) * 1_000_000_000))
                     guard !Task.isCancelled else { return }
-                    let timedOut = finished.withLock { done -> Bool in
-                        if done { return false }
-                        done = true
-                        return true
+                    if completeOnce(.failure(NativeRenderWorkerError.timedOut(timeoutSeconds))) {
+                        self?.terminateImmediately()
                     }
-                    guard timedOut else { return }
-                    self?.terminateImmediately()
-                    continuation.resume(throwing: NativeRenderWorkerError.timedOut(timeoutSeconds))
                 }
 
                 queue.async {
@@ -315,11 +345,11 @@ actor NativeRenderWorkerClient {
                             if json["progress"] != nil && json["ok"] == nil && json["error"] == nil {
                                 continue
                             }
-                            completeOnce(.success(responseData))
+                            _ = completeOnce(.success(responseData))
                             return
                         }
                     } catch {
-                        completeOnce(.failure(error))
+                        _ = completeOnce(.failure(error))
                     }
                 }
             }

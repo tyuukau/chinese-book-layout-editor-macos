@@ -6,7 +6,7 @@
 import AppKit
 import Foundation
 
-enum RegexParseMode: Equatable, Sendable {
+enum RegexParseMode: Hashable, Sendable {
     case search
     case replacement(unescapes: Bool)
 
@@ -27,10 +27,24 @@ enum RegexSyntaxType: CaseIterable, Sendable {
     case quantifier
     case anchor
 
+    private static let compiledRegexes: [RegexSyntaxType: [RegexParseMode: [NSRegularExpression]]] = {
+        var table: [RegexSyntaxType: [RegexParseMode: [NSRegularExpression]]] = [:]
+        let modes: [RegexParseMode] = [.search, .replacement(unescapes: false), .replacement(unescapes: true)]
+        for syntaxType in RegexSyntaxType.allCases {
+            var byMode: [RegexParseMode: [NSRegularExpression]] = [:]
+            for mode in modes {
+                byMode[mode] = syntaxType.patterns(for: mode)
+                    .map { #"(?<!\\)(?:\\\\)*("# + $0 + ")" }
+                    .compactMap { try? NSRegularExpression(pattern: $0) }
+            }
+            table[syntaxType] = byMode
+        }
+        return table
+    }()
+
     func ranges(in string: String, mode: RegexParseMode = .search) -> [NSRange] {
-        var ranges = patterns(for: mode)
-            .map { #"(?<!\\)(?:\\\\)*("# + $0 + ")" }
-            .compactMap { try? NSRegularExpression(pattern: $0) }
+        let regexes = Self.compiledRegexes[self]?[mode] ?? []
+        var ranges = regexes
             .flatMap { $0.matches(in: string, range: NSRange(location: 0, length: string.utf16.count)) }
             .map { (self == .character) ? $0.range : $0.range(at: 1) }
 

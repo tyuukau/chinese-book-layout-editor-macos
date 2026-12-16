@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import os
 
 enum ProblemFilter: String, CaseIterable, Identifiable, Sendable {
     case all
@@ -44,6 +45,9 @@ enum CtexDiagnosticsService {
         let problems: [RawProblem]
     }
 
+    private static let logger = Logger(subsystem: "com.tyuukau.ChineseBookLayoutEditor", category: "CtexDiagnostics")
+    private static let inputDirectiveRegex = try? NSRegularExpression(pattern: #"\\input\s*\{([^}]+)\}"#)
+
     static func groupedAndSorted(
         _ problems: [CtexProblem],
         filter: ProblemFilter
@@ -86,16 +90,19 @@ enum CtexDiagnosticsService {
     static func quickDiagnose(
         text: String,
         fileURL: URL?,
-        projectRootURL: URL?
+        projectRootURL: URL?,
+        includeFontChecks: Bool = true
     ) -> [CtexProblem] {
         let relFile = relativePath(for: fileURL, root: projectRootURL)
         var results = detectUnmatchedBraces(in: text, file: relFile)
-        results.append(contentsOf: detectMissingInstalledFonts(
-            activeText: text,
-            fileURL: fileURL,
-            projectRootURL: projectRootURL,
-            allowDiskReads: false
-        ))
+        if includeFontChecks {
+            results.append(contentsOf: detectMissingInstalledFonts(
+                activeText: text,
+                fileURL: fileURL,
+                projectRootURL: projectRootURL,
+                allowDiskReads: false
+            ))
+        }
         return deduplicate(results)
     }
 
@@ -107,12 +114,6 @@ enum CtexDiagnosticsService {
         projectRootURL: URL?,
         fileOverrides: [URL: String] = [:]
     ) async -> [CtexProblem] {
-        let fontSetupWarnings = detectMissingInstalledFonts(
-            activeText: text,
-            fileURL: fileURL,
-            projectRootURL: projectRootURL
-        )
-
         let relActive = relativePath(for: fileURL, root: projectRootURL) ?? "main.ctex"
         let entryPath: String = {
             if let root = projectRootURL,
@@ -134,8 +135,16 @@ enum CtexDiagnosticsService {
             projectRootURL: projectRootURL,
             fileOverrides: fileOverrides
         )
+        let fontSetupWarnings = detectMissingInstalledFonts(
+            activeText: text,
+            fileURL: fileURL,
+            projectRootURL: projectRootURL,
+            fileOverrides: fileOverrides
+        )
         guard let engineProblems else {
-            return quickDiagnose(text: text, fileURL: fileURL, projectRootURL: projectRootURL)
+            var fallback = quickDiagnose(text: text, fileURL: fileURL, projectRootURL: projectRootURL, includeFontChecks: false)
+            fallback.append(contentsOf: fontSetupWarnings)
+            return deduplicate(fallback)
         }
 
         return deduplicate(engineProblems + fontSetupWarnings)
@@ -185,17 +194,31 @@ enum CtexDiagnosticsService {
         projectRootURL: URL?,
         fileOverrides: [URL: String] = [:]
     ) async -> [CtexProblem]? {
-        guard let inputData = try? JSONEncoder().encode(payload),
-              let payloadJSON = String(data: inputData, encoding: .utf8) else {
+        let payloadJSON: String
+        do {
+            let inputData = try JSONEncoder().encode(payload)
+            guard let json = String(data: inputData, encoding: .utf8) else {
+                logger.error("Failed to UTF-8 encode diagnostics payload.")
+                return nil
+            }
+            payloadJSON = json
+        } catch {
+            logger.error("Failed to encode diagnostics payload: \(error.localizedDescription, privacy: .public)")
             return nil
         }
 
-        guard let outputData = try? await WoodblockJSEngine.shared.diagnose(
-            payloadJSON: payloadJSON,
-            projectRoot: projectRootURL,
-            fileOverrides: fileOverrides
-        ),
-              let decoded = try? JSONDecoder().decode(EngineOutputPayload.self, from: outputData) else {
+        let decoded: EngineOutputPayload
+        do {
+            let outputData = try await WoodblockJSEngine.shared.diagnose(
+                payloadJSON: payloadJSON,
+                projectRoot: projectRootURL,
+                fileOverrides: fileOverrides
+            )
+            decoded = try JSONDecoder().decode(EngineOutputPayload.self, from: outputData)
+        } catch is CancellationError {
+            return nil
+        } catch {
+            logger.warning("JS diagnostics failed (falling back to quickDiagnose): \(error.localizedDescription, privacy: .public)")
             return nil
         }
 
@@ -218,31 +241,53 @@ enum CtexDiagnosticsService {
         activeText: String,
         fileURL: URL?,
         projectRootURL: URL?,
-        allowDiskReads: Bool = true
+        allowDiskReads: Bool = true,
+        fileOverrides: [URL: String] = [:]
     ) -> [CtexProblem] {
         let activeStdURL = fileURL?.standardizedFileURL
-        var filesToScan: [(relPath: String?, text: String)] = []
-        var visited: Set<URL> = []
-
+        let canonicalOverrides: [URL: String] = Dictionary(
+            uniqueKeysWithValues: fileOverrides.map { (ProjectFileService.canonicalURL($0.key), $0.value) }
+        )
         let readText: (URL) -> String? = { url in
             let std = url.standardizedFileURL
             if std == activeStdURL { return activeText }
+            let canonical = ProjectFileService.canonicalURL(std)
+            if let overrideText = canonicalOverrides[canonical] { return overrideText }
             guard allowDiskReads else { return nil }
             return try? String(contentsOf: std, encoding: .utf8)
         }
 
+        let filesToScan = collectInputFilesForFontCheck(
+            activeText: activeText,
+            activeStdURL: activeStdURL,
+            projectRootURL: projectRootURL,
+            readText: readText
+        )
+        return findMissingInstalledFontWarnings(in: filesToScan)
+    }
+
+    private static func collectInputFilesForFontCheck(
+        activeText: String,
+        activeStdURL: URL?,
+        projectRootURL: URL?,
+        readText: (URL) -> String?
+    ) -> [(relPath: String?, text: String)] {
+        var filesToScan: [(relPath: String?, text: String)] = []
+        var visited: Set<URL> = []
+
         func collect(text: String, url: URL?) {
             let rel = relativePath(for: url, root: projectRootURL)
             filesToScan.append((rel, text))
-            guard let baseDir = url?.deletingLastPathComponent() else { return }
+            guard let baseDir = url?.deletingLastPathComponent(), let inputRegex = Self.inputDirectiveRegex else { return }
             let stripped = CtexTextUtilities.stripAllComments(from: text)
-            let pattern = #"\\input\s*\{([^}]+)\}"#
-            guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
             let ns = stripped as NSString
-            for match in regex.matches(in: stripped, range: NSRange(location: 0, length: ns.length)) {
+            for match in inputRegex.matches(in: stripped, range: NSRange(location: 0, length: ns.length)) {
                 guard let range = Range(match.range(at: 1), in: stripped) else { continue }
                 let targetPath = stripped[range].trimmingCharacters(in: .whitespacesAndNewlines)
                 let targetURL = baseDir.appendingPathComponent(targetPath).standardizedFileURL
+                if let root = projectRootURL, !ProjectFileService.isInsideProject(targetURL, projectRoot: root) {
+                    continue
+                }
                 guard !visited.contains(targetURL), let targetText = readText(targetURL) else { continue }
                 visited.insert(targetURL)
                 collect(text: targetText, url: targetURL)
@@ -263,6 +308,12 @@ enum CtexDiagnosticsService {
             collect(text: activeText, url: nil)
         }
 
+        return filesToScan
+    }
+
+    private static func findMissingInstalledFontWarnings(
+        in filesToScan: [(relPath: String?, text: String)]
+    ) -> [CtexProblem] {
         var warnings: [CtexProblem] = []
         let installedRegex = try? NSRegularExpression(pattern: #"\binstalled\s*:\s*\{([^}]+)\}"#)
 
@@ -278,19 +329,17 @@ enum CtexDiagnosticsService {
                     continue
                 }
                 let fontName = clean[range].trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !fontName.isEmpty else { continue }
-                if !isFontInstalled(named: fontName) {
-                    let lineNum = index + 1
-                    warnings.append(CtexProblem(
-                        id: "font-missing|\(entry.relPath ?? "")|\(lineNum)|\(fontName)",
-                        severity: .warning,
-                        source: "font",
-                        file: entry.relPath,
-                        lineNumber: lineNum,
-                        column: nil,
-                        message: "Installed font “\(fontName)” was not found on this Mac."
-                    ))
-                }
+                guard !fontName.isEmpty, !isFontInstalled(named: fontName) else { continue }
+                let lineNum = index + 1
+                warnings.append(CtexProblem(
+                    id: "font-missing|\(entry.relPath ?? "")|\(lineNum)|\(fontName)",
+                    severity: .warning,
+                    source: "font",
+                    file: entry.relPath,
+                    lineNumber: lineNum,
+                    column: nil,
+                    message: "Installed font “\(fontName)” was not found on this Mac."
+                ))
             }
         }
 

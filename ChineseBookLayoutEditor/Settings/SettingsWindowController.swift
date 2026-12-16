@@ -4,20 +4,27 @@ import SwiftUI
 
 @MainActor
 private final class SettingsTabViewController: NSTabViewController {
-    private let lastPaneKey = "lastSettingsPaneLabel"
+    private let lastPaneIDKey = "lastSettingsPaneID"
+    private let legacyLastPaneLabelKey = "lastSettingsPaneLabel"
 
     override var selectedTabViewItemIndex: Int {
         didSet {
             if isViewLoaded, tabViewItems.indices.contains(selectedTabViewItemIndex) {
-                UserDefaults.standard.set(tabViewItems[selectedTabViewItemIndex].label, forKey: lastPaneKey)
+                let item = tabViewItems[selectedTabViewItemIndex]
+                if let id = item.identifier as? String {
+                    UserDefaults.standard.set(id, forKey: lastPaneIDKey)
+                }
             }
         }
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        if let savedLabel = UserDefaults.standard.string(forKey: lastPaneKey),
-           let index = tabViewItems.firstIndex(where: { $0.label == savedLabel }) {
+        if let savedID = UserDefaults.standard.string(forKey: lastPaneIDKey),
+           let index = tabViewItems.firstIndex(where: { ($0.identifier as? String) == savedID }) {
+            selectedTabViewItemIndex = index
+        } else if let savedLabel = UserDefaults.standard.string(forKey: legacyLastPaneLabelKey),
+                  let index = tabViewItems.firstIndex(where: { $0.label == savedLabel }) {
             selectedTabViewItemIndex = index
         }
         if tabViewItems.indices.contains(selectedTabViewItemIndex) {
@@ -85,6 +92,7 @@ final class SettingsWindowController: NSWindowController {
 
         tabViewController.addTabViewItem(
             Self.makeTabItem(
+                identifier: "general",
                 label: "General",
                 symbolName: "gearshape",
                 rootView: GeneralSettingsView(settings: settings)
@@ -92,6 +100,7 @@ final class SettingsWindowController: NSWindowController {
         )
         tabViewController.addTabViewItem(
             Self.makeTabItem(
+                identifier: "appearance",
                 label: "Appearance",
                 symbolName: "paintbrush",
                 rootView: AppearanceSettingsView(settings: settings)
@@ -99,6 +108,7 @@ final class SettingsWindowController: NSWindowController {
         )
         tabViewController.addTabViewItem(
             Self.makeTabItem(
+                identifier: "editor",
                 label: "Editor",
                 symbolName: "doc.text",
                 rootView: EditorSettingsView(settings: settings)
@@ -106,6 +116,7 @@ final class SettingsWindowController: NSWindowController {
         )
         tabViewController.addTabViewItem(
             Self.makeTabItem(
+                identifier: "preview",
                 label: "Preview",
                 symbolName: "book.pages",
                 rootView: PreviewSettingsView(settings: settings)
@@ -138,6 +149,7 @@ final class SettingsWindowController: NSWindowController {
     }
 
     private static func makeTabItem<Content: View>(
+        identifier: String,
         label: String,
         symbolName: String,
         rootView: Content
@@ -146,6 +158,7 @@ final class SettingsWindowController: NSWindowController {
         let hostingController = NSHostingController(rootView: wrapped)
         hostingController.sizingOptions = .intrinsicContentSize
         let item = NSTabViewItem(viewController: hostingController)
+        item.identifier = identifier
         item.label = label
         item.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: label)
         return item

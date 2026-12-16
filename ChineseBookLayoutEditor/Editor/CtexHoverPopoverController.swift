@@ -60,6 +60,26 @@ enum CtexHoverMarkupParser {
         "\\topbox", "\\col", "\\useprofile", "\\parlayout",
     ]
 
+    private static func classifyToken(_ token: String, theme: Theme) -> (color: Color, isBold: Bool) {
+        if token.hasPrefix("\\") {
+            let nsColor = structuralKeywords.contains(token) ? theme.keywords.color : theme.commands.color
+            return (Color(nsColor: nsColor), true)
+        }
+        if token == "true" || token == "false" {
+            return (Color(nsColor: theme.values.color), false)
+        }
+        if token.hasPrefix(".") {
+            return (Color(nsColor: theme.types.color), false)
+        }
+        if token.first?.isNumber == true || token.hasPrefix("-") || token.hasPrefix("+") {
+            return (Color(nsColor: theme.numbers.color), false)
+        }
+        if token.count == 1 && "[]{}();:|".contains(token) {
+            return (Color(nsColor: theme.text.color.withAlphaComponent(0.55)), false)
+        }
+        return (Color(nsColor: theme.attributes.color), false)
+    }
+
     static func highlightedCtex(_ text: String, theme: Theme = Theme(), fontSize: CGFloat = 11.5) -> AttributedString {
         var result = AttributedString()
         let nsText = text as NSString
@@ -67,8 +87,8 @@ enum CtexHoverMarkupParser {
         var lastLocation = 0
 
         let baseFont = Font.system(size: fontSize, design: .monospaced)
+        let boldFont = Font.system(size: fontSize, weight: .semibold, design: .monospaced)
         let primaryColor = Color(nsColor: theme.text.color)
-        let punctColor = Color(nsColor: theme.text.color.withAlphaComponent(0.55))
 
         for match in matches {
             if match.range.location > lastLocation {
@@ -78,23 +98,10 @@ enum CtexHoverMarkupParser {
                 result.append(plain)
             }
             let token = nsText.substring(with: match.range)
+            let style = classifyToken(token, theme: theme)
             var styled = AttributedString(token)
-            styled.font = baseFont
-            if token.hasPrefix("\\") {
-                let nsColor = structuralKeywords.contains(token) ? theme.keywords.color : theme.commands.color
-                styled.foregroundColor = Color(nsColor: nsColor)
-                styled.font = Font.system(size: fontSize, weight: .semibold, design: .monospaced)
-            } else if token == "true" || token == "false" {
-                styled.foregroundColor = Color(nsColor: theme.values.color)
-            } else if token.hasPrefix(".") {
-                styled.foregroundColor = Color(nsColor: theme.types.color)
-            } else if token.first?.isNumber == true || token.hasPrefix("-") || token.hasPrefix("+") {
-                styled.foregroundColor = Color(nsColor: theme.numbers.color)
-            } else if token.count == 1 && "[]{}();:|".contains(token) {
-                styled.foregroundColor = punctColor
-            } else {
-                styled.foregroundColor = Color(nsColor: theme.attributes.color)
-            }
+            styled.font = style.isBold ? boldFont : baseFont
+            styled.foregroundColor = style.color
             result.append(styled)
             lastLocation = NSMaxRange(match.range)
         }

@@ -117,12 +117,7 @@ struct FindPanelResultView: View {
               textView.string.utf16Length >= match.range.upperBound
         else { return }
 
-        if let editorTextView = textView as? EditorTextView {
-            editorTextView.onSelectMatchRange?(match.range)
-        }
-        textView.setSelectedRange(match.range)
-        textView.scrollRangeToVisible(match.range)
-        textView.showFindIndicator(for: match.range)
+        TextFinder.selectAndReveal(match.range, in: textView)
     }
 }
 

@@ -162,6 +162,21 @@ enum ProjectFileService {
         return targetURL
     }
 
+    private static func nextAvailableName(
+        in directoryURL: URL,
+        isDirectory: Bool,
+        candidateName: (Int) -> String
+    ) throws -> String {
+        for index in 1...10_000 {
+            let name = candidateName(index)
+            let candidate = directoryURL.appendingPathComponent(name, isDirectory: isDirectory)
+            if !FileManager.default.fileExists(atPath: candidate.path) {
+                return name
+            }
+        }
+        throw ProjectFileError.alreadyExists(candidateName(1))
+    }
+
     @discardableResult
     static func createUntitledFile(
         in directoryURL: URL,
@@ -173,20 +188,15 @@ enum ProjectFileService {
             throw ProjectFileError.outsideProjectRoot
         }
 
-        var index = 1
-        while true {
-            let name = index == 1 ? "untitled.ctex" : "untitled \(index).ctex"
-            let candidate = canonicalDir.appendingPathComponent(name, isDirectory: false)
-            if !FileManager.default.fileExists(atPath: candidate.path) {
-                return try createFile(
-                    named: name,
-                    in: canonicalDir,
-                    projectRoot: projectRoot,
-                    initialContent: initialContent
-                )
-            }
-            index += 1
+        let name = try nextAvailableName(in: canonicalDir, isDirectory: false) { index in
+            index == 1 ? "untitled.ctex" : "untitled \(index).ctex"
         }
+        return try createFile(
+            named: name,
+            in: canonicalDir,
+            projectRoot: projectRoot,
+            initialContent: initialContent
+        )
     }
 
     @discardableResult
@@ -199,19 +209,14 @@ enum ProjectFileService {
             throw ProjectFileError.outsideProjectRoot
         }
 
-        var index = 1
-        while true {
-            let name = index == 1 ? "untitled" : "untitled \(index)"
-            let candidate = canonicalDir.appendingPathComponent(name, isDirectory: true)
-            if !FileManager.default.fileExists(atPath: candidate.path) {
-                return try createFolder(
-                    named: name,
-                    in: canonicalDir,
-                    projectRoot: projectRoot
-                )
-            }
-            index += 1
+        let name = try nextAvailableName(in: canonicalDir, isDirectory: true) { index in
+            index == 1 ? "untitled" : "untitled \(index)"
         }
+        return try createFolder(
+            named: name,
+            in: canonicalDir,
+            projectRoot: projectRoot
+        )
     }
 
     @discardableResult
@@ -307,20 +312,10 @@ enum ProjectFileService {
             suffix = ""
         }
 
-        var copyIndex = 1
-        var candidateURL: URL
-        while true {
-            let candidateName = copyIndex == 1
-                ? "\(stem) copy\(suffix)"
-                : "\(stem) copy \(copyIndex)\(suffix)"
-            let candidate = parentDir.appendingPathComponent(candidateName, isDirectory: isDir)
-            if !FileManager.default.fileExists(atPath: candidate.path) {
-                candidateURL = candidate
-                break
-            }
-            copyIndex += 1
+        let candidateName = try nextAvailableName(in: parentDir, isDirectory: isDir) { copyIndex in
+            copyIndex == 1 ? "\(stem) copy\(suffix)" : "\(stem) copy \(copyIndex)\(suffix)"
         }
-
+        let candidateURL = parentDir.appendingPathComponent(candidateName, isDirectory: isDir)
         try FileManager.default.copyItem(at: canonicalSource, to: candidateURL)
         return candidateURL
     }

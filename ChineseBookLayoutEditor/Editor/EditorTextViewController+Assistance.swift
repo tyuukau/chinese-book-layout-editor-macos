@@ -15,11 +15,16 @@ extension EditorTextViewController {
         }
         let activeURL = document.state.fileURL?.standardizedFileURL
         let openContents = document.state.openBufferContentsByCanonicalURL()
-        for url in document.state.projectCtexFileURLs() {
-            if url.standardizedFileURL == activeURL { continue }
-            let canonical = ProjectFileService.canonicalURL(url)
-            guard let content = openContents[canonical] ?? (try? String(contentsOf: url, encoding: .utf8)),
-                  let configured = try? await WoodblockJSEngine.shared.configuredInstalledFonts(in: content) else {
+        let otherURLs = document.state.projectCtexFileURLs().filter { $0.standardizedFileURL != activeURL }
+        let files = await Self.loadProjectCtexContents(
+            urls: otherURLs,
+            activeURL: nil,
+            activeText: "",
+            openContents: openContents
+        )
+        for item in files {
+            guard !Task.isCancelled else { break }
+            guard let configured = try? await WoodblockJSEngine.shared.configuredInstalledFonts(in: item.content) else {
                 continue
             }
             for (ps, alias) in configured where merged[ps] == nil {
@@ -36,9 +41,11 @@ extension EditorTextViewController {
             englishName: font.englishName
         )
 
-        Task { @MainActor [weak self] in
+        fontSetupTask?.cancel()
+        fontSetupTask = Task { @MainActor [weak self] in
             guard let self else { return }
             let targetURL = await self.resolveFontSetupTargetURL()
+            guard !Task.isCancelled else { return }
             if let targetURL,
                targetURL.standardizedFileURL != self.document.state.fileURL?.standardizedFileURL {
                 do {
@@ -51,14 +58,21 @@ extension EditorTextViewController {
 
             let expectedBufferID = self.document.state.activeBufferID
             let currentText = self.document.state.text
-            guard let result = try? await WoodblockJSEngine.shared.upsertFontSetupEntry(
-                sourceText: currentText,
-                fontInfo: fontInfo
-            ) else {
+            let result: FontSetupUpsertResult
+            do {
+                result = try await WoodblockJSEngine.shared.upsertFontSetupEntry(
+                    sourceText: currentText,
+                    fontInfo: fontInfo
+                )
+            } catch {
+                if !Task.isCancelled {
+                    NSApp.presentError(error)
+                }
                 return
             }
 
-            guard self.document.state.activeBufferID == expectedBufferID,
+            guard !Task.isCancelled,
+                  self.document.state.activeBufferID == expectedBufferID,
                   self.textView.string == currentText else {
                 return
             }
@@ -79,18 +93,19 @@ extension EditorTextViewController {
     private func resolveFontSetupTargetURL() async -> URL? {
         let candidates = document.state.projectCtexFileURLs()
         let activeURL = document.state.fileURL?.standardizedFileURL
+        let activeText = textView.string
         let openContents = document.state.openBufferContentsByCanonicalURL()
 
-        for url in candidates {
-            let content: String
-            if url.standardizedFileURL == activeURL {
-                content = textView.string
-            } else {
-                let canonical = ProjectFileService.canonicalURL(url)
-                content = openContents[canonical] ?? (try? String(contentsOf: url, encoding: .utf8)) ?? ""
-            }
-            if (try? await WoodblockJSEngine.shared.hasFontSetupBlock(in: content)) == true {
-                return url
+        let files = await Self.loadProjectCtexContents(
+            urls: candidates,
+            activeURL: activeURL,
+            activeText: activeText,
+            openContents: openContents
+        )
+        for item in files {
+            guard !Task.isCancelled else { return nil }
+            if (try? await WoodblockJSEngine.shared.hasFontSetupBlock(in: item.content)) == true {
+                return item.url
             }
         }
 
@@ -103,9 +118,36 @@ extension EditorTextViewController {
         return candidates.first
     }
 
+    private nonisolated static func loadProjectCtexContents(
+        urls: [URL],
+        activeURL: URL?,
+        activeText: String,
+        openContents: [URL: String]
+    ) async -> [(url: URL, content: String)] {
+        var loaded: [(url: URL, content: String)] = []
+        loaded.reserveCapacity(urls.count)
+        for url in urls {
+            guard !Task.isCancelled else { return loaded }
+            if let activeURL, url.standardizedFileURL == activeURL {
+                loaded.append((url, activeText))
+                continue
+            }
+            let canonical = ProjectFileService.canonicalURL(url)
+            if let content = openContents[canonical] ?? (try? String(contentsOf: url, encoding: .utf8)) {
+                loaded.append((url, content))
+            }
+        }
+        return loaded
+    }
+
     // MARK: - Autocomplete & Hover
 
     func wireCompletionAndHover() {
+        wireCompletionCallbacks()
+        wireHoverAndScrollDismissal()
+    }
+
+    private func wireCompletionCallbacks() {
         completionController.onCommit = { [weak self] item, result in
             guard let self else { return }
             self.isApplyingCompletion = true
@@ -122,32 +164,37 @@ extension EditorTextViewController {
         }
 
         textView.onInterceptCommand = { [weak self] selector in
-            guard let self else { return false }
-            if self.completionController.isVisible {
-                switch selector {
-                case #selector(NSResponder.moveDown(_:)):
-                    self.completionController.moveSelection(by: 1)
-                    return true
-                case #selector(NSResponder.moveUp(_:)):
-                    self.completionController.moveSelection(by: -1)
-                    return true
-                case #selector(NSResponder.insertNewline(_:)),
-                     #selector(NSResponder.insertTab(_:)):
-                    return self.completionController.commitSelected()
-                case #selector(NSResponder.cancelOperation(_:)):
-                    self.completionController.dismiss()
-                    return true
-                default:
-                    return false
-                }
-            }
-            if self.hoverController.isVisible && selector == #selector(NSResponder.cancelOperation(_:)) {
-                self.hoverController.dismiss()
-                return true
-            }
-            return false
+            self?.interceptCommandSelector(selector) ?? false
         }
+    }
 
+    private func interceptCommandSelector(_ selector: Selector) -> Bool {
+        if completionController.isVisible {
+            switch selector {
+            case #selector(NSResponder.moveDown(_:)):
+                completionController.moveSelection(by: 1)
+                return true
+            case #selector(NSResponder.moveUp(_:)):
+                completionController.moveSelection(by: -1)
+                return true
+            case #selector(NSResponder.insertNewline(_:)),
+                 #selector(NSResponder.insertTab(_:)):
+                return completionController.commitSelected()
+            case #selector(NSResponder.cancelOperation(_:)):
+                completionController.dismiss()
+                return true
+            default:
+                return false
+            }
+        }
+        if hoverController.isVisible && selector == #selector(NSResponder.cancelOperation(_:)) {
+            hoverController.dismiss()
+            return true
+        }
+        return false
+    }
+
+    private func wireHoverAndScrollDismissal() {
         textView.onMouseMovedAtPoint = { [weak self] point in
             self?.handleMouseMoved(at: point)
         }
@@ -250,9 +297,7 @@ extension EditorTextViewController {
         completionTask?.cancel()
 
         completionTask = Task { [weak self] in
-            let extraSources = await Task.detached(priority: .userInitiated) {
-                Self.loadExtraSources(from: snapshot)
-            }.value
+            let extraSources = await Self.loadExtraSources(from: snapshot)
             guard !Task.isCancelled else { return }
             let result = try? await WoodblockJSEngine.shared.completions(
                 docText: docText,
@@ -318,9 +363,7 @@ extension EditorTextViewController {
             let snapshot = await MainActor.run { self?.snapshotProjectContext() }
             let extraSources: [String]
             if let snapshot {
-                extraSources = await Task.detached(priority: .utility) {
-                    Self.loadExtraSources(from: snapshot)
-                }.value
+                extraSources = await Self.loadExtraSources(from: snapshot)
             } else {
                 extraSources = []
             }
@@ -405,7 +448,7 @@ extension EditorTextViewController {
         )
     }
 
-    private nonisolated static func loadExtraSources(from snapshot: ProjectContextSnapshot) -> [String] {
+    private nonisolated static func loadExtraSources(from snapshot: ProjectContextSnapshot) async -> [String] {
         var extraSources: [String] = []
         var totalBytes = 0
         let maxFiles = 20

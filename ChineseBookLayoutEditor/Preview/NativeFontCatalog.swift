@@ -2,6 +2,7 @@ import CoreText
 import CryptoKit
 import Darwin
 import Foundation
+import os
 
 struct FontDefinitionInput: Decodable, Sendable {
     let file: String?
@@ -86,6 +87,25 @@ final class NativeFontCatalog: @unchecked Sendable {
         projectRoot: URL?,
         engineRoot: URL?
     ) throws -> (fonts: [String: ResolvedFontSpec], warnings: [FontCatalogWarning]) {
+        let bundledPaths = Self.discoverBundledFontPaths(engineRoot: engineRoot)
+        let defs = definitions ?? [:]
+        var out: [String: ResolvedFontSpec] = [:]
+        var warnings: [FontCatalogWarning] = []
+
+        for name in names {
+            out[name] = try resolveSingleFont(
+                name: name,
+                definition: defs[name],
+                bundledPaths: bundledPaths,
+                projectRoot: projectRoot,
+                warnings: &warnings
+            )
+        }
+
+        return (out, warnings)
+    }
+
+    private static func discoverBundledFontPaths(engineRoot: URL?) -> [String: URL] {
         func bundledFontURL(_ fileName: String) -> URL? {
             if let bundled = Bundle.main.resourceURL?.appendingPathComponent("fonts/\(fileName)"),
                FileManager.default.fileExists(atPath: bundled.path) {
@@ -101,87 +121,106 @@ final class NativeFontCatalog: @unchecked Sendable {
         var bundledPaths: [String: URL] = [:]
         if let ouyang = bundledFontURL("ouyang.ttf") { bundledPaths["ouyang"] = ouyang }
         if let fangsong = bundledFontURL("fangsong.ttf") { bundledPaths["fangsong"] = fangsong }
+        return bundledPaths
+    }
 
-        let defs = definitions ?? [:]
-        var out: [String: ResolvedFontSpec] = [:]
-        var warnings: [FontCatalogWarning] = []
+    private func resolveSingleFont(
+        name: String,
+        definition reg: FontDefinitionInput?,
+        bundledPaths: [String: URL],
+        projectRoot: URL?,
+        warnings: inout [FontCatalogWarning]
+    ) throws -> ResolvedFontSpec {
+        var fontURL: URL
+        var faceIndex = 0
+        var opticalCorrection = true
+        var validatedSubstitutions: [String: Int] = [:]
 
-        for name in names {
-            var fontURL: URL
-            var faceIndex = 0
-            var opticalCorrection = true
-            var validatedSubstitutions: [String: Int] = [:]
-
-            if let reg = defs[name] {
-                let hasFile = (reg.file?.isEmpty == false)
-                let hasInstalled = (reg.installed?.isEmpty == false)
-                guard hasFile != hasInstalled else {
-                    throw NativeFontCatalogError.invalidRegistration("Font \"\(name)\" requires either file or installed.")
-                }
-
-                opticalCorrection = reg.opticalCorrection ?? true
-
-                if let relFile = reg.file, !relFile.isEmpty {
-                    let resolved = try resolveProjectFont(relPath: relFile, face: reg.face ?? 0, projectRoot: projectRoot, alias: name)
-                    fontURL = resolved.url
-                    faceIndex = resolved.index
-                } else if let postScriptName = reg.installed, !postScriptName.isEmpty {
-                    if reg.face != nil {
-                        throw NativeFontCatalogError.invalidRegistration("Font \"\(name)\": Installed font selects its face by PostScript name.")
-                    }
-                    let resolved = try resolveInstalledFont(postScriptName: postScriptName, alias: name)
-                    fontURL = resolved.url
-                    faceIndex = resolved.index
-                } else {
-                    throw NativeFontCatalogError.invalidRegistration("Font \"\(name)\" requires either file or installed.")
-                }
-
-                let descriptors = fontDescriptors(at: fontURL)
-                if !descriptors.isEmpty && (faceIndex < 0 || faceIndex >= descriptors.count) {
-                    throw NativeFontCatalogError.invalidFaceIndex(name, faceIndex)
-                }
-
-                if let rules = reg.substitutions, !rules.isEmpty {
-                    let ctFont = makeCTFont(at: fontURL, index: faceIndex, size: 16)
-                    for (source, target) in rules {
-                        guard source.unicodeScalars.count == 1,
-                              target.unicodeScalars.count == 1,
-                              let srcScalar = source.unicodeScalars.first,
-                              let tgtScalar = target.unicodeScalars.first,
-                              srcScalar != tgtScalar else {
-                            throw NativeFontCatalogError.invalidSubstitution("Font \"\(name)\": Substitutions require distinct single Unicode characters.")
-                        }
-                        if let ctFont, !fontContainsScalar(ctFont, scalar: tgtScalar) {
-                            warnings.append(FontCatalogWarning(
-                                level: "warning",
-                                source: "font",
-                                font: name,
-                                srcChar: source,
-                                targetChar: target,
-                                message: "Font \"\(name)\": Substitution \(source) → \(target): replacement missing from font"
-                            ))
-                            continue
-                        }
-                        validatedSubstitutions[String(srcScalar.value)] = Int(tgtScalar.value)
-                    }
-                }
-            } else if let bundled = bundledPaths[name], FileManager.default.fileExists(atPath: bundled.path) {
-                fontURL = bundled
-            } else {
-                throw NativeFontCatalogError.fontNotFound("Unknown font: \(name)")
+        if let reg {
+            let hasFile = (reg.file?.isEmpty == false)
+            let hasInstalled = (reg.installed?.isEmpty == false)
+            guard hasFile != hasInstalled else {
+                throw NativeFontCatalogError.invalidRegistration("Font \"\(name)\" requires either file or installed.")
             }
 
-            let identity = try fontIdentity(for: fontURL, index: faceIndex)
-            out[name] = ResolvedFontSpec(
-                path: fontURL.standardizedFileURL.path,
-                index: faceIndex,
-                identity: identity,
-                opticalCorrection: opticalCorrection,
-                substitutions: validatedSubstitutions
-            )
+            opticalCorrection = reg.opticalCorrection ?? true
+
+            if let relFile = reg.file, !relFile.isEmpty {
+                let resolved = try resolveProjectFont(relPath: relFile, face: reg.face ?? 0, projectRoot: projectRoot, alias: name)
+                fontURL = resolved.url
+                faceIndex = resolved.index
+            } else if let postScriptName = reg.installed, !postScriptName.isEmpty {
+                if reg.face != nil {
+                    throw NativeFontCatalogError.invalidRegistration("Font \"\(name)\": Installed font selects its face by PostScript name.")
+                }
+                let resolved = try resolveInstalledFont(postScriptName: postScriptName, alias: name)
+                fontURL = resolved.url
+                faceIndex = resolved.index
+            } else {
+                throw NativeFontCatalogError.invalidRegistration("Font \"\(name)\" requires either file or installed.")
+            }
+
+            let descriptors = fontDescriptors(at: fontURL)
+            if !descriptors.isEmpty && (faceIndex < 0 || faceIndex >= descriptors.count) {
+                throw NativeFontCatalogError.invalidFaceIndex(name, faceIndex)
+            }
+
+            if let rules = reg.substitutions, !rules.isEmpty {
+                validatedSubstitutions = try validateSubstitutions(
+                    rules,
+                    fontName: name,
+                    fontURL: fontURL,
+                    faceIndex: faceIndex,
+                    warnings: &warnings
+                )
+            }
+        } else if let bundled = bundledPaths[name], FileManager.default.fileExists(atPath: bundled.path) {
+            fontURL = bundled
+        } else {
+            throw NativeFontCatalogError.fontNotFound("Unknown font: \(name)")
         }
 
-        return (out, warnings)
+        let identity = try fontIdentity(for: fontURL, index: faceIndex)
+        return ResolvedFontSpec(
+            path: fontURL.standardizedFileURL.path,
+            index: faceIndex,
+            identity: identity,
+            opticalCorrection: opticalCorrection,
+            substitutions: validatedSubstitutions
+        )
+    }
+
+    private func validateSubstitutions(
+        _ rules: [String: String],
+        fontName: String,
+        fontURL: URL,
+        faceIndex: Int,
+        warnings: inout [FontCatalogWarning]
+    ) throws -> [String: Int] {
+        var validated: [String: Int] = [:]
+        let ctFont = makeCTFont(at: fontURL, index: faceIndex, size: 16)
+        for (source, target) in rules {
+            guard source.unicodeScalars.count == 1,
+                  target.unicodeScalars.count == 1,
+                  let srcScalar = source.unicodeScalars.first,
+                  let tgtScalar = target.unicodeScalars.first,
+                  srcScalar != tgtScalar else {
+                throw NativeFontCatalogError.invalidSubstitution("Font \"\(fontName)\": Substitutions require distinct single Unicode characters.")
+            }
+            if let ctFont, !fontContainsScalar(ctFont, scalar: tgtScalar) {
+                warnings.append(FontCatalogWarning(
+                    level: "warning",
+                    source: "font",
+                    font: fontName,
+                    srcChar: source,
+                    targetChar: target,
+                    message: "Font \"\(fontName)\": Substitution \(source) → \(target): replacement missing from font"
+                ))
+                continue
+            }
+            validated[String(srcScalar.value)] = Int(tgtScalar.value)
+        }
+        return validated
     }
 
     func makeCTFont(at url: URL, index: Int, size: CGFloat) -> CTFont? {
@@ -201,18 +240,21 @@ final class NativeFontCatalog: @unchecked Sendable {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
-        let nameDesc = CTFontDescriptorCreateWithNameAndSize(trimmed as CFString, size)
-        if let matched = CTFontDescriptorCreateMatchingFontDescriptor(nameDesc, nil) {
+        if let matched = Self.matchInstalledFontDescriptor(named: trimmed) {
             return CTFontCreateWithFontDescriptor(matched, size, nil)
         }
-
-        let familyAttrs: [CFString: Any] = [kCTFontFamilyNameAttribute: trimmed]
-        let familyDesc = CTFontDescriptorCreateWithAttributes(familyAttrs as CFDictionary)
-        if let matched = CTFontDescriptorCreateMatchingFontDescriptor(familyDesc, nil) {
-            return CTFontCreateWithFontDescriptor(matched, size, nil)
-        }
-
         return nil
+    }
+
+    private static func matchInstalledFontDescriptor(named name: String) -> CTFontDescriptor? {
+        let nameAttrs: [CFString: Any] = [kCTFontNameAttribute: name]
+        let nameDesc = CTFontDescriptorCreateWithAttributes(nameAttrs as CFDictionary)
+        if let matched = CTFontDescriptorCreateMatchingFontDescriptor(nameDesc, nil) {
+            return matched
+        }
+        let familyAttrs: [CFString: Any] = [kCTFontFamilyNameAttribute: name]
+        let familyDesc = CTFontDescriptorCreateWithAttributes(familyAttrs as CFDictionary)
+        return CTFontDescriptorCreateMatchingFontDescriptor(familyDesc, nil)
     }
 
     func fontDescriptors(at url: URL) -> [CTFontDescriptor] {
@@ -231,6 +273,19 @@ final class NativeFontCatalog: @unchecked Sendable {
 
     // MARK: - Installed CJK Font Enumeration
 
+    private static let bmpCJKProbeScalars: [UTF32Char] = [
+        0x5929, // 天
+        0x5730, // 地
+        0x4EBA, // 人
+        0x4E2D, // 中
+        0x6587, // 文
+        0x4E00, // 一
+        0x65E5, // 日
+        0x6708, // 月
+        0x66F8, // 書
+        0x5B78  // 學
+    ]
+
     /// Enumerates installed macOS font faces with CJK coverage (BMP or Ext-B+),
     /// extracting localized Chinese/English display names and exact PostScript names.
     func installedCJKFonts(forceRefresh: Bool = false) -> [InstalledCJKFont] {
@@ -244,61 +299,14 @@ final class NativeFontCatalog: @unchecked Sendable {
         let collection = CTFontCollectionCreateFromAvailableFonts(nil)
         let descriptors = (CTFontCollectionCreateMatchingFontDescriptors(collection) as? [CTFontDescriptor]) ?? []
 
-        // Representative BMP CJK ideographs used as a fast coverage probe.
-        let bmpProbeScalars: [UTF32Char] = [
-            0x5929, // 天
-            0x5730, // 地
-            0x4EBA, // 人
-            0x4E2D, // 中
-            0x6587, // 文
-            0x4E00, // 一
-            0x65E5, // 日
-            0x6708, // 月
-            0x66F8, // 書
-            0x5B78  // 學
-        ]
-
         var seenPostScript = Set<String>()
         var results: [InstalledCJKFont] = []
         results.reserveCapacity(256)
 
         for descriptor in descriptors {
-            guard let postscriptName = CTFontDescriptorCopyAttribute(descriptor, kCTFontNameAttribute) as? String,
-                  !postscriptName.isEmpty,
-                  !postscriptName.hasPrefix("."),
-                  postscriptName != "LastResort",
-                  seenPostScript.insert(postscriptName).inserted else {
-                continue
+            if let entry = inspectInstalledCJKFont(descriptor: descriptor, seenPostScript: &seenPostScript) {
+                results.append(entry)
             }
-
-            let ctFont = CTFontCreateWithFontDescriptor(descriptor, 16, nil)
-            let charSet = CTFontCopyCharacterSet(ctFont)
-
-            var bmpHits = 0
-            for cp in bmpProbeScalars where CFCharacterSetIsLongCharacterMember(charSet, cp) {
-                bmpHits += 1
-            }
-            let hasExtBPlus = CFCharacterSetHasMemberInPlane(charSet, 2) || CFCharacterSetHasMemberInPlane(charSet, 3)
-
-            // Require either solid BMP CJK coverage or Supplementary Ideographic Plane (Ext-B+) coverage.
-            guard bmpHits >= 5 || hasExtBPlus else { continue }
-
-            let parsedNames = extractOpenTypeLocalizedNames(from: ctFont)
-            let fallbackDisplay = (CTFontDescriptorCopyAttribute(descriptor, kCTFontDisplayNameAttribute) as? String)
-                ?? (CTFontCopyFullName(ctFont) as String)
-            let englishName = parsedNames.english.isEmpty ? fallbackDisplay : parsedNames.english
-            let chineseName = parsedNames.chinese
-
-            let fontURL = CTFontDescriptorCopyAttribute(descriptor, kCTFontURLAttribute) as? URL
-            let isUserFont = !(fontURL?.path.hasPrefix("/System/Library/Fonts/") ?? false)
-
-            results.append(InstalledCJKFont(
-                postscriptName: postscriptName,
-                englishName: englishName,
-                chineseName: chineseName,
-                isUserFont: isUserFont,
-                hasExtBPlus: hasExtBPlus
-            ))
         }
 
         results.sort { lhs, rhs in
@@ -314,6 +322,50 @@ final class NativeFontCatalog: @unchecked Sendable {
         return results
     }
 
+    private func inspectInstalledCJKFont(
+        descriptor: CTFontDescriptor,
+        seenPostScript: inout Set<String>
+    ) -> InstalledCJKFont? {
+        guard let postscriptName = CTFontDescriptorCopyAttribute(descriptor, kCTFontNameAttribute) as? String,
+              !postscriptName.isEmpty,
+              !postscriptName.hasPrefix("."),
+              postscriptName != "LastResort",
+              seenPostScript.insert(postscriptName).inserted else {
+            return nil
+        }
+
+        let ctFont = CTFontCreateWithFontDescriptor(descriptor, 16, nil)
+        let charSet = CTFontCopyCharacterSet(ctFont)
+
+        var bmpHits = 0
+        for cp in Self.bmpCJKProbeScalars where CFCharacterSetIsLongCharacterMember(charSet, cp) {
+            bmpHits += 1
+        }
+        let hasExtBPlus = CFCharacterSetHasMemberInPlane(charSet, 2) || CFCharacterSetHasMemberInPlane(charSet, 3)
+
+        // Require either solid BMP CJK coverage or Supplementary Ideographic Plane (Ext-B+) coverage.
+        guard bmpHits >= 5 || hasExtBPlus else { return nil }
+
+        let parsedNames = extractOpenTypeLocalizedNames(from: ctFont)
+        let fallbackDisplay = (CTFontDescriptorCopyAttribute(descriptor, kCTFontDisplayNameAttribute) as? String)
+            ?? (CTFontCopyFullName(ctFont) as String)
+        let englishName = parsedNames.english.isEmpty ? fallbackDisplay : parsedNames.english
+        let chineseName = parsedNames.chinese
+
+        let fontURL = CTFontDescriptorCopyAttribute(descriptor, kCTFontURLAttribute) as? URL
+        let isUserFont = !(fontURL?.path.hasPrefix("/System/Library/Fonts/") ?? false)
+
+        return InstalledCJKFont(
+            postscriptName: postscriptName,
+            englishName: englishName,
+            chineseName: chineseName,
+            isUserFont: isUserFont,
+            hasExtBPlus: hasExtBPlus
+        )
+    }
+
+    private static let logger = Logger(subsystem: "com.tyuukau.ChineseBookLayoutEditor", category: "NativeFontCatalog")
+
     /// Returns the set of characters from `sampleText` that lack a glyph in the given installed PostScript font.
     func missingCharacters(in sampleText: String, postscriptName: String) -> Set<Character> {
         guard !sampleText.isEmpty, !postscriptName.isEmpty else { return [] }
@@ -322,11 +374,17 @@ final class NativeFontCatalog: @unchecked Sendable {
         let actualPS = CTFontCopyPostScriptName(ctFont) as String
         // Guard against CoreText silently substituting the system fallback font when PS name is unknown.
         if actualPS != postscriptName {
-            let resolved = try? resolveInstalledFont(postScriptName: postscriptName, alias: postscriptName)
-            guard let resolved, let exactFont = makeCTFont(at: resolved.url, index: resolved.index, size: 16) else {
+            do {
+                let resolved = try resolveInstalledFont(postScriptName: postscriptName, alias: postscriptName)
+                guard let exactFont = makeCTFont(at: resolved.url, index: resolved.index, size: 16) else {
+                    Self.logger.warning("Failed to create CTFont for '\(postscriptName, privacy: .public)' at \(resolved.url.lastPathComponent, privacy: .public)")
+                    return []
+                }
+                return findMissingCharacters(in: sampleText, font: exactFont)
+            } catch {
+                Self.logger.warning("Installed font '\(postscriptName, privacy: .public)' could not be resolved for glyph check: \(error.localizedDescription, privacy: .public)")
                 return []
             }
-            return findMissingCharacters(in: sampleText, font: exactFont)
         }
         return findMissingCharacters(in: sampleText, font: ctFont)
     }
@@ -443,12 +501,9 @@ final class NativeFontCatalog: @unchecked Sendable {
         let descriptor = CTFontDescriptorCreateWithNameAndSize(postScriptName as CFString, 0)
         var resolvedURL = CTFontDescriptorCopyAttribute(descriptor, kCTFontURLAttribute) as? URL
 
-        if resolvedURL == nil {
-            let familyAttrs: [CFString: Any] = [kCTFontFamilyNameAttribute: postScriptName]
-            let familyDesc = CTFontDescriptorCreateWithAttributes(familyAttrs as CFDictionary)
-            if let matched = CTFontDescriptorCreateMatchingFontDescriptor(familyDesc, nil) {
-                resolvedURL = CTFontDescriptorCopyAttribute(matched, kCTFontURLAttribute) as? URL
-            }
+        if resolvedURL == nil,
+           let matched = Self.matchInstalledFontDescriptor(named: postScriptName) {
+            resolvedURL = CTFontDescriptorCopyAttribute(matched, kCTFontURLAttribute) as? URL
         }
 
         guard let url = resolvedURL else {

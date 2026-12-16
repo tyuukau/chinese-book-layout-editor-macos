@@ -368,18 +368,19 @@ struct SidebarSearchView: View {
             let activeName = activeURL?.lastPathComponent ?? "Untitled.ctex"
             let projectCtexURLs = Self.collectCtexFiles(from: state.projectFiles)
             let openOverrides = state.openBufferContentsByCanonicalURL()
+            let captureCount = TextFind(for: "", pattern: compiledPattern).numberOfCaptureGroups + 1
+            let highlightColors = NSColor.findHighlighterColor.decompose(into: captureCount)
 
-            let computed = await Task.detached(priority: .userInitiated) {
-                Self.performSearch(
-                    pattern: compiledPattern,
-                    activeText: activeText,
-                    activeURL: activeURL,
-                    activeCanonical: activeCanonical,
-                    activeName: activeName,
-                    projectCtexURLs: projectCtexURLs,
-                    openOverrides: openOverrides
-                )
-            }.value
+            let computed = await Self.performSearchOffMain(
+                pattern: compiledPattern,
+                activeText: activeText,
+                activeURL: activeURL,
+                activeCanonical: activeCanonical,
+                activeName: activeName,
+                projectCtexURLs: projectCtexURLs,
+                openOverrides: openOverrides,
+                highlightColors: highlightColors
+            )
 
             guard !Task.isCancelled else { return }
             groups = computed
@@ -520,6 +521,28 @@ struct SidebarSearchView: View {
         }
     }
 
+    private nonisolated static func performSearchOffMain(
+        pattern: TextFind.Pattern,
+        activeText: String,
+        activeURL: URL?,
+        activeCanonical: URL?,
+        activeName: String,
+        projectCtexURLs: [URL],
+        openOverrides: [URL: String],
+        highlightColors: [NSColor]
+    ) async -> [SidebarSearchFileGroup] {
+        performSearch(
+            pattern: pattern,
+            activeText: activeText,
+            activeURL: activeURL,
+            activeCanonical: activeCanonical,
+            activeName: activeName,
+            projectCtexURLs: projectCtexURLs,
+            openOverrides: openOverrides,
+            highlightColors: highlightColors
+        )
+    }
+
     nonisolated static func performSearch(
         pattern: TextFind.Pattern,
         activeText: String,
@@ -527,78 +550,12 @@ struct SidebarSearchView: View {
         activeCanonical: URL?,
         activeName: String,
         projectCtexURLs: [URL],
-        openOverrides: [URL: String]
+        openOverrides: [URL: String],
+        highlightColors: [NSColor]? = nil
     ) -> [SidebarSearchFileGroup] {
         var fileGroups: [SidebarSearchFileGroup] = []
         var totalCount = 0
         let maxTotalMatches = 500
-
-        func scan(text: String, url: URL?, fileName: String, isCurrentBuffer: Bool, idPrefix: String) {
-            guard totalCount < maxTotalMatches, !Task.isCancelled else { return }
-            let textFind = TextFind(for: text, pattern: pattern)
-            let highlightColors = NSColor.findHighlighterColor.decompose(into: textFind.numberOfCaptureGroups + 1)
-            let lineCounter = LineCounter(string: text)
-            let nsText = text as NSString
-            var matches: [SidebarSearchMatch] = []
-
-            do {
-                try textFind.findAll { ranges, stop in
-                    guard !Task.isCancelled else {
-                        stop = true
-                        return
-                    }
-                    guard let fullRange = ranges.first else { return }
-                    let lineFragmentRange = lineCounter.lineContentsRange(for: fullRange)
-                        .clamped(around: fullRange, maxLength: 512)
-                    let lineString = nsText.substring(with: lineFragmentRange)
-                    let lineStringRange = NSRange(location: 0, length: (lineString as NSString).length)
-
-                    var lineHighlights: [ValueRange<NSColor>] = []
-                    for (color, r) in zip(highlightColors, ranges) where !r.isEmpty {
-                        let shifted = r.shifted(by: -lineFragmentRange.location)
-                        if let inlineRange = shifted.intersection(lineStringRange), !inlineRange.isEmpty {
-                            lineHighlights.append(ValueRange(value: color, range: inlineRange))
-                        }
-                    }
-
-                    let lineNumber = lineCounter.lineNumber(at: fullRange.location)
-                    let inlineLocation = max(0, fullRange.location - lineFragmentRange.location)
-
-                    matches.append(
-                        SidebarSearchMatch(
-                            id: "\(idPrefix)-\(fullRange.location)-\(fullRange.length)-\(matches.count)",
-                            fileURL: url,
-                            fileName: fileName,
-                            isCurrentBuffer: isCurrentBuffer,
-                            range: fullRange,
-                            lineNumber: lineNumber,
-                            inlineLocation: inlineLocation,
-                            lineString: lineString,
-                            highlights: lineHighlights
-                        )
-                    )
-
-                    totalCount += 1
-                    if totalCount >= maxTotalMatches {
-                        stop = true
-                    }
-                }
-            } catch {
-                return
-            }
-
-            if !matches.isEmpty {
-                fileGroups.append(
-                    SidebarSearchFileGroup(
-                        id: idPrefix,
-                        fileURL: url,
-                        fileName: fileName,
-                        isCurrentBuffer: isCurrentBuffer,
-                        matches: matches
-                    )
-                )
-            }
-        }
 
         // 1. Scan project .ctex files in stable project tree order
         var seenCanonical: Set<URL> = []
@@ -621,27 +578,111 @@ struct SidebarSearchView: View {
                 continue
             }
 
-            scan(
+            if let group = scanFile(
                 text: content,
                 url: url,
                 fileName: url.lastPathComponent,
                 isCurrentBuffer: isActive,
-                idPrefix: canonical.path
-            )
+                idPrefix: canonical.path,
+                pattern: pattern,
+                highlightColors: highlightColors,
+                remainingBudget: maxTotalMatches - totalCount
+            ) {
+                totalCount += group.matches.count
+                fileGroups.append(group)
+            }
         }
 
         // 2. Include active buffer only if it is untitled or outside the project tree
-        if !scannedActive {
-            scan(
+        if !scannedActive, totalCount < maxTotalMatches, !Task.isCancelled {
+            if let group = scanFile(
                 text: activeText,
                 url: activeURL,
                 fileName: activeName,
                 isCurrentBuffer: true,
-                idPrefix: activeCanonical?.path ?? "active-untitled"
-            )
+                idPrefix: activeCanonical?.path ?? "active-untitled",
+                pattern: pattern,
+                highlightColors: highlightColors,
+                remainingBudget: maxTotalMatches - totalCount
+            ) {
+                fileGroups.append(group)
+            }
         }
 
         return fileGroups
+    }
+
+    private nonisolated static func scanFile(
+        text: String,
+        url: URL?,
+        fileName: String,
+        isCurrentBuffer: Bool,
+        idPrefix: String,
+        pattern: TextFind.Pattern,
+        highlightColors: [NSColor]?,
+        remainingBudget: Int
+    ) -> SidebarSearchFileGroup? {
+        guard remainingBudget > 0, !Task.isCancelled else { return nil }
+        let textFind = TextFind(for: text, pattern: pattern)
+        let resolvedHighlightColors = highlightColors
+            ?? NSColor.findHighlighterColor.decompose(into: textFind.numberOfCaptureGroups + 1)
+        let lineCounter = LineCounter(string: text)
+        let nsText = text as NSString
+        var matches: [SidebarSearchMatch] = []
+
+        do {
+            try textFind.findAll { ranges, stop in
+                guard !Task.isCancelled else {
+                    stop = true
+                    return
+                }
+                guard let fullRange = ranges.first else { return }
+                let lineFragmentRange = lineCounter.lineContentsRange(for: fullRange)
+                    .clamped(around: fullRange, maxLength: 512)
+                let lineString = nsText.substring(with: lineFragmentRange)
+                let lineStringRange = NSRange(location: 0, length: (lineString as NSString).length)
+
+                var lineHighlights: [ValueRange<NSColor>] = []
+                for (color, r) in zip(resolvedHighlightColors, ranges) where !r.isEmpty {
+                    let shifted = r.shifted(by: -lineFragmentRange.location)
+                    if let inlineRange = shifted.intersection(lineStringRange), !inlineRange.isEmpty {
+                        lineHighlights.append(ValueRange(value: color, range: inlineRange))
+                    }
+                }
+
+                let lineNumber = lineCounter.lineNumber(at: fullRange.location)
+                let inlineLocation = max(0, fullRange.location - lineFragmentRange.location)
+
+                matches.append(
+                    SidebarSearchMatch(
+                        id: "\(idPrefix)-\(fullRange.location)-\(fullRange.length)-\(matches.count)",
+                        fileURL: url,
+                        fileName: fileName,
+                        isCurrentBuffer: isCurrentBuffer,
+                        range: fullRange,
+                        lineNumber: lineNumber,
+                        inlineLocation: inlineLocation,
+                        lineString: lineString,
+                        highlights: lineHighlights
+                    )
+                )
+
+                if matches.count >= remainingBudget {
+                    stop = true
+                }
+            }
+        } catch {
+            return nil
+        }
+
+        guard !matches.isEmpty else { return nil }
+        return SidebarSearchFileGroup(
+            id: idPrefix,
+            fileURL: url,
+            fileName: fileName,
+            isCurrentBuffer: isCurrentBuffer,
+            matches: matches
+        )
     }
 
     private static func collectCtexFiles(from nodes: [ProjectFileNode]) -> [URL] {

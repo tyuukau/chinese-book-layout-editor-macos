@@ -11,23 +11,46 @@ final class EditorTextView: NSTextView {
     }
 
     var lineHeightMultiple: CGFloat = 1.2 {
-        didSet { applyTypography() }
+        didSet { if !isBatchingTypography { applyTypography() } }
     }
 
     var usesAntialias: Bool = true {
         didSet { setNeedsDisplay(visibleRect, avoidAdditionalLayout: true) }
     }
 
+    private var isBatchingTypography = false
+
+    func updateTypography(
+        font: NSFont,
+        lineHeightMultiple: CGFloat,
+        usesAntialias: Bool,
+        usesLigatures: Bool,
+        tabWidth: Int,
+        highlightsCurrentLines: Bool,
+        wrapsLines: Bool
+    ) {
+        isBatchingTypography = true
+        self.editorFont = font
+        self.lineHeightMultiple = lineHeightMultiple
+        self.usesAntialias = usesAntialias
+        self.usesLigatures = usesLigatures
+        self.tabWidth = tabWidth
+        self.highlightsCurrentLines = highlightsCurrentLines
+        self.wrapsLines = wrapsLines
+        isBatchingTypography = false
+        applyTypography()
+    }
+
     var usesLigatures: Bool = true {
-        didSet { applyTypography() }
+        didSet { if !isBatchingTypography { applyTypography() } }
     }
 
     var tabWidth: Int = 2 {
-        didSet { applyTypography() }
+        didSet { if !isBatchingTypography { applyTypography() } }
     }
 
     var editorFont: NSFont = .monospacedSystemFont(ofSize: 13, weight: .regular) {
-        didSet { applyTypography() }
+        didSet { if !isBatchingTypography { applyTypography() } }
     }
 
     var onGoToPreview: ((NSRange) -> Void)?
@@ -47,8 +70,6 @@ final class EditorTextView: NSTextView {
         finder.client = self
         return finder
     }()
-    private var contextMenuTargetRange: NSRange?
-    private var contextMenuFoldLine: Int?
     private var hoverTrackingArea: NSTrackingArea?
 
     init(frame frameRect: NSRect = .zero, textStorage: NSTextStorage) {
@@ -281,17 +302,18 @@ final class EditorTextView: NSTextView {
     override func menu(for event: NSEvent) -> NSMenu? {
         let baseMenu = super.menu(for: event) ?? NSMenu()
         let selected = selectedRange()
+        let targetRange: NSRange?
         if selected.length > 0 {
-            contextMenuTargetRange = selected
+            targetRange = selected
         } else {
             let point = convert(event.locationInWindow, from: nil)
             let charIdx = characterIndexForInsertion(at: point)
             let len = (string as NSString).length
             if len > 0 {
                 let clamped = min(max(0, charIdx), len - 1)
-                contextMenuTargetRange = NSRange(location: clamped, length: 1)
+                targetRange = NSRange(location: clamped, length: 1)
             } else {
-                contextMenuTargetRange = nil
+                targetRange = nil
             }
         }
 
@@ -301,28 +323,30 @@ final class EditorTextView: NSTextView {
             keyEquivalent: ""
         )
         item.target = self
+        if let targetRange {
+            item.representedObject = NSValue(range: targetRange)
+        }
         baseMenu.insertItem(NSMenuItem.separator(), at: 0)
 
-        contextMenuFoldLine = nil
-        if let targetLoc = contextMenuTargetRange?.location, let foldingState {
+        if let targetLoc = targetRange?.location, let foldingState {
             let lineNum = lineNumber(atUTF16Index: targetLoc)
             if let activeFold = foldingState.activeFold(atOrContainingLine: lineNum) {
-                contextMenuFoldLine = activeFold.startLine
                 let unfoldItem = NSMenuItem(
                     title: "Unfold",
                     action: #selector(handleContextMenuToggleFold(_:)),
                     keyEquivalent: ""
                 )
                 unfoldItem.target = self
+                unfoldItem.representedObject = activeFold.startLine
                 baseMenu.insertItem(unfoldItem, at: 0)
             } else if let region = foldingState.innermostFoldableRegion(atLine: lineNum) {
-                contextMenuFoldLine = region.startLine
                 let foldItem = NSMenuItem(
                     title: "Fold",
                     action: #selector(handleContextMenuToggleFold(_:)),
                     keyEquivalent: ""
                 )
                 foldItem.target = self
+                foldItem.representedObject = region.startLine
                 baseMenu.insertItem(foldItem, at: 0)
             }
         }
@@ -331,32 +355,18 @@ final class EditorTextView: NSTextView {
         return baseMenu
     }
 
-    @objc private func handleContextMenuGoToPreview(_ sender: Any?) {
-        let range = contextMenuTargetRange ?? selectedRange()
+    @objc private func handleContextMenuGoToPreview(_ sender: NSMenuItem) {
+        let range = (sender.representedObject as? NSValue)?.rangeValue ?? selectedRange()
         onGoToPreview?(range)
     }
 
-    @objc private func handleContextMenuToggleFold(_ sender: Any?) {
-        guard let line = contextMenuFoldLine else { return }
+    @objc private func handleContextMenuToggleFold(_ sender: NSMenuItem) {
+        guard let line = sender.representedObject as? Int else { return }
         onToggleFoldAtLine?(line)
     }
 
     private func lineNumber(atUTF16Index index: Int) -> Int {
-        let nsText = string as NSString
-        let clamped = max(0, min(index, nsText.length))
-        guard clamped > 0 else { return 1 }
-        var line = 1
-        var cursor = 0
-        while cursor < clamped {
-            let lineRange = nsText.lineRange(for: NSRange(location: cursor, length: 0))
-            if NSMaxRange(lineRange) <= clamped {
-                line += 1
-                cursor = NSMaxRange(lineRange)
-            } else {
-                break
-            }
-        }
-        return line
+        CtexTextUtilities.lineAndColumn(in: string, atUTF16Offset: index).line
     }
 
     // MARK: - Autocomplete & Hover Support

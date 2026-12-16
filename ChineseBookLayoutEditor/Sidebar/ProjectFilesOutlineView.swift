@@ -48,28 +48,13 @@ final class ProjectFilesOutlineViewController: NSViewController, NSOutlineViewDa
     }
 
     override func loadView() {
-        let outlineView = NSOutlineView()
-        outlineView.headerView = nil
-        outlineView.style = .sourceList
-        outlineView.rowHeight = 20
-        outlineView.intercellSpacing = NSSize(width: 0, height: 1)
-        outlineView.backgroundColor = .clear
-        outlineView.floatsGroupRows = false
-        outlineView.indentationPerLevel = 12
-        outlineView.autoresizesOutlineColumn = false
-        outlineView.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
-
-        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("FileColumn"))
-        column.minWidth = 80
-        column.maxWidth = 10_000
-        column.resizingMask = .autoresizingMask
-        outlineView.addTableColumn(column)
-        outlineView.outlineTableColumn = column
-
-        outlineView.delegate = self
-        outlineView.dataSource = self
-        outlineView.target = self
-        outlineView.action = #selector(rowClicked(_:))
+        let (scrollView, outlineView) = NSOutlineView.makeSidebarSourceList(
+            columnIdentifier: "FileColumn",
+            delegate: self,
+            dataSource: self,
+            target: self,
+            action: #selector(rowClicked(_:))
+        )
         outlineView.registerForDraggedTypes([.fileURL])
         outlineView.setDraggingSourceOperationMask(.move, forLocal: true)
 
@@ -77,14 +62,6 @@ final class ProjectFilesOutlineViewController: NSViewController, NSOutlineViewDa
         contextMenu.autoenablesItems = false
         contextMenu.delegate = self
         outlineView.menu = contextMenu
-
-        let scrollView = NSScrollView()
-        scrollView.documentView = outlineView
-        scrollView.hasVerticalScroller = true
-        scrollView.drawsBackground = false
-        scrollView.borderType = .noBorder
-        scrollView.automaticallyAdjustsContentInsets = false
-        scrollView.contentInsets = NSEdgeInsetsZero
 
         self.outlineView = outlineView
         self.view = scrollView
@@ -333,36 +310,37 @@ final class ProjectFilesOutlineViewController: NSViewController, NSOutlineViewDa
             return wrapper.node.url as NSURL
         }
 
+        private func resolveDropTarget(info: any NSDraggingInfo, item: Any?) -> (draggedURL: URL, targetDir: URL)? {
+            guard let projectRootURL,
+                  let draggedURL = draggedProjectURL(from: info.draggingPasteboard, projectRoot: projectRootURL),
+                  !(item is FilesSectionHeaderItem) else {
+                return nil
+            }
+            let targetDir: URL
+            if let wrapper = item as? OutlineNodeWrapper {
+                guard wrapper.node.isDirectory else { return nil }
+                targetDir = ProjectFileService.canonicalURL(wrapper.node.url)
+            } else {
+                targetDir = projectRootURL
+            }
+            return (draggedURL, targetDir)
+        }
+
         func outlineView(
             _ outlineView: NSOutlineView,
             validateDrop info: any NSDraggingInfo,
             proposedItem item: Any?,
             proposedChildIndex index: Int
         ) -> NSDragOperation {
-            guard let projectRootURL,
-                  let draggedURL = draggedProjectURL(from: info.draggingPasteboard, projectRoot: projectRootURL) else {
+            guard let (draggedURL, targetDir) = resolveDropTarget(info: info, item: item) else {
                 return []
             }
-
-            if item is FilesSectionHeaderItem {
-                return []
-            }
-
-            let targetDir: URL
-            if let wrapper = item as? OutlineNodeWrapper {
-                guard wrapper.node.isDirectory else { return [] }
-                targetDir = ProjectFileService.canonicalURL(wrapper.node.url)
-            } else {
-                targetDir = projectRootURL
-            }
-
             if ProjectFileService.isSameOrDescendant(targetDir, of: draggedURL) {
                 return []
             }
             if ProjectFileService.canonicalURL(draggedURL).deletingLastPathComponent().path == targetDir.path {
                 return []
             }
-
             outlineView.setDropItem(item, dropChildIndex: NSOutlineViewDropOnItemIndex)
             return .move
         }
@@ -373,23 +351,9 @@ final class ProjectFilesOutlineViewController: NSViewController, NSOutlineViewDa
             item: Any?,
             childIndex index: Int
         ) -> Bool {
-            guard let projectRootURL,
-                  let draggedURL = draggedProjectURL(from: info.draggingPasteboard, projectRoot: projectRootURL) else {
+            guard let (draggedURL, targetDir) = resolveDropTarget(info: info, item: item) else {
                 return false
             }
-
-            if item is FilesSectionHeaderItem {
-                return false
-            }
-
-            let targetDir: URL
-            if let wrapper = item as? OutlineNodeWrapper {
-                guard wrapper.node.isDirectory else { return false }
-                targetDir = ProjectFileService.canonicalURL(wrapper.node.url)
-            } else {
-                targetDir = projectRootURL
-            }
-
             expandedDirectories.insert(targetDir)
             actions.onMoveToDirectory(draggedURL, targetDir)
             return true
@@ -438,76 +402,84 @@ final class ProjectFilesOutlineViewController: NSViewController, NSOutlineViewDa
 
         func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
             if item is FilesSectionHeaderItem {
-                let identifier = NSUserInterfaceItemIdentifier("FilesSectionHeaderCell")
-                let cell: FilesSectionHeaderCellView
-                if let reused = outlineView.makeView(withIdentifier: identifier, owner: nil) as? FilesSectionHeaderCellView {
-                    cell = reused
-                } else {
-                    cell = FilesSectionHeaderCellView()
-                    cell.identifier = identifier
-                }
-                cell.configure(
-                    showsCreateButtons: projectRootURL != nil,
-                    onNewFile: { [weak self] in self?.onCreateNewFile?() },
-                    onNewFolder: { [weak self] in self?.onCreateNewFolder?() }
-                )
-                return cell
+                return makeSectionHeaderCell(in: outlineView)
             }
 
             guard let wrapper = item as? OutlineNodeWrapper else { return nil }
-            let identifier = NSUserInterfaceItemIdentifier("FileCell")
-            let cell: NSTableCellView
-            if let reused = outlineView.makeView(withIdentifier: identifier, owner: nil) as? NSTableCellView {
-                cell = reused
-            } else {
-                cell = NSTableCellView()
-                cell.identifier = identifier
-
-                let imageView = NSImageView()
-                imageView.translatesAutoresizingMaskIntoConstraints = false
-                imageView.imageScaling = .scaleProportionallyDown
-
-                let textField = NSTextField(labelWithString: "")
-                textField.translatesAutoresizingMaskIntoConstraints = false
-                textField.font = .systemFont(ofSize: NSFont.smallSystemFontSize + 1)
-                textField.lineBreakMode = .byTruncatingMiddle
-
-                cell.addSubview(imageView)
-                cell.addSubview(textField)
-                cell.imageView = imageView
-                cell.textField = textField
-
-                NSLayoutConstraint.activate([
-                    imageView.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
-                    imageView.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-                    imageView.widthAnchor.constraint(equalToConstant: 15),
-                    imageView.heightAnchor.constraint(equalToConstant: 15),
-
-                    textField.leadingAnchor.constraint(equalTo: imageView.trailingAnchor, constant: 5),
-                    textField.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
-                    textField.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
-                ])
-            }
-
-            let symbolName: String = {
-                if wrapper.node.isDirectory { return "folder" }
-                switch wrapper.node.url.pathExtension.lowercased() {
-                case "svg", "png", "jpg", "jpeg", "webp":
-                    return "photo"
-                case "pdf":
-                    return "doc.richtext"
-                case "ttf", "otf":
-                    return "textformat"
-                default:
-                    return "doc.text"
-                }
-            }()
+            let cell = makeOrReuseFileCell(in: outlineView)
             let isDirty = !wrapper.node.isDirectory
                 && dirtyFileURLs.contains(wrapper.canonicalURL)
-            cell.imageView?.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
+            cell.imageView?.image = NSImage(systemSymbolName: symbolName(for: wrapper.node), accessibilityDescription: nil)
             cell.imageView?.contentTintColor = isDirty ? .controlAccentColor : .secondaryLabelColor
             cell.textField?.stringValue = isDirty ? "\(wrapper.node.name) •" : wrapper.node.name
             return cell
+        }
+
+        private func makeSectionHeaderCell(in outlineView: NSOutlineView) -> FilesSectionHeaderCellView {
+            let identifier = NSUserInterfaceItemIdentifier("FilesSectionHeaderCell")
+            let cell: FilesSectionHeaderCellView
+            if let reused = outlineView.makeView(withIdentifier: identifier, owner: nil) as? FilesSectionHeaderCellView {
+                cell = reused
+            } else {
+                cell = FilesSectionHeaderCellView()
+                cell.identifier = identifier
+            }
+            cell.configure(
+                showsCreateButtons: projectRootURL != nil,
+                onNewFile: { [weak self] in self?.onCreateNewFile?() },
+                onNewFolder: { [weak self] in self?.onCreateNewFolder?() }
+            )
+            return cell
+        }
+
+        private func makeOrReuseFileCell(in outlineView: NSOutlineView) -> NSTableCellView {
+            let identifier = NSUserInterfaceItemIdentifier("FileCell")
+            if let reused = outlineView.makeView(withIdentifier: identifier, owner: nil) as? NSTableCellView {
+                return reused
+            }
+
+            let cell = NSTableCellView()
+            cell.identifier = identifier
+
+            let imageView = NSImageView()
+            imageView.translatesAutoresizingMaskIntoConstraints = false
+            imageView.imageScaling = .scaleProportionallyDown
+
+            let textField = NSTextField(labelWithString: "")
+            textField.translatesAutoresizingMaskIntoConstraints = false
+            textField.font = .systemFont(ofSize: NSFont.smallSystemFontSize + 1)
+            textField.lineBreakMode = .byTruncatingMiddle
+
+            cell.addSubview(imageView)
+            cell.addSubview(textField)
+            cell.imageView = imageView
+            cell.textField = textField
+
+            NSLayoutConstraint.activate([
+                imageView.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
+                imageView.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+                imageView.widthAnchor.constraint(equalToConstant: 15),
+                imageView.heightAnchor.constraint(equalToConstant: 15),
+
+                textField.leadingAnchor.constraint(equalTo: imageView.trailingAnchor, constant: 5),
+                textField.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
+                textField.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
+            ])
+            return cell
+        }
+
+        private func symbolName(for node: ProjectFileNode) -> String {
+            if node.isDirectory { return "folder" }
+            switch node.url.pathExtension.lowercased() {
+            case "svg", "png", "jpg", "jpeg", "webp":
+                return "photo"
+            case "pdf":
+                return "doc.richtext"
+            case "ttf", "otf":
+                return "textformat"
+            default:
+                return "doc.text"
+            }
         }
 }
 

@@ -253,80 +253,97 @@ private struct ThemeListView: View {
     @ViewBuilder
     private func menuItems(for target: String, isContext: Bool) -> some View {
         if let state = manager.state(of: target) {
-            Button(
-                isContext ? "Duplicate" : "Duplicate “\(state.name)”",
-                systemImage: "plus.square.on.square"
-            ) {
-                do {
-                    let copyName = try manager.duplicate(themeNamed: state.name)
-                    selection = copyName
-                } catch {
-                    errorMessage = error.localizedDescription
-                }
-            }
-
-            Button(
-                isContext ? "Rename" : "Rename “\(state.name)”",
-                systemImage: "pencil"
-            ) {
-                beginRename(name: state.name)
-            }
-            .disabled(state.isBundled)
-
-            Button(
-                isContext ? "Restore" : "Restore “\(state.name)”",
-                systemImage: "arrow.clockwise"
-            ) {
-                do {
-                    try manager.restore(themeNamed: state.name)
-                    if selection == state.name {
-                        onThemeReloaded(state.name)
-                    }
-                } catch {
-                    errorMessage = error.localizedDescription
-                }
-            }
-            .disabled(!state.isRestorable)
-
-            if isContext {
-                Button("Delete", systemImage: "trash") {
-                    deletingItem = state.name
-                }
-                .disabled(state.isBundled)
-            }
-
-            Button(
-                isContext ? "Export…" : "Export “\(state.name)”…",
-                systemImage: "square.and.arrow.up"
-            ) {
-                exportTheme(named: state.name)
-            }
-            .disabled(!state.isCustomized)
-
-            Button(
-                isContext ? "Reveal in Finder" : "Reveal “\(state.name)” in Finder",
-                systemImage: "finder"
-            ) {
-                if let url = manager.userThemeFileURL(for: state.name) {
-                    NSWorkspace.shared.activateFileViewerSelecting([url])
-                }
-            }
-            .disabled(!state.isCustomized)
+            themeActionMenuItems(for: state, isContext: isContext)
         }
 
         if !isContext {
             Divider()
+            globalThemeMenuItems()
+        }
+    }
 
-            Button("Import…", systemImage: "square.and.arrow.down") {
-                importThemesFromPanel()
-            }
+    @ViewBuilder
+    private func themeActionMenuItems(for state: ThemeState, isContext: Bool) -> some View {
+        Button(
+            isContext ? "Duplicate" : "Duplicate “\(state.name)”",
+            systemImage: "plus.square.on.square"
+        ) {
+            duplicateTheme(named: state.name)
+        }
 
-            Button("Reload All Themes", systemImage: "arrow.clockwise") {
-                manager.reloadThemes()
-                if !selection.isEmpty {
-                    onThemeReloaded(selection)
-                }
+        Button(
+            isContext ? "Rename" : "Rename “\(state.name)”",
+            systemImage: "pencil"
+        ) {
+            beginRename(name: state.name)
+        }
+        .disabled(state.isBundled)
+
+        Button(
+            isContext ? "Restore" : "Restore “\(state.name)”",
+            systemImage: "arrow.clockwise"
+        ) {
+            restoreTheme(named: state.name)
+        }
+        .disabled(!state.isRestorable)
+
+        if isContext {
+            Button("Delete", systemImage: "trash") {
+                deletingItem = state.name
             }
+            .disabled(state.isBundled)
+        }
+
+        Button(
+            isContext ? "Export…" : "Export “\(state.name)”…",
+            systemImage: "square.and.arrow.up"
+        ) {
+            exportTheme(named: state.name)
+        }
+        .disabled(!state.isCustomized)
+
+        Button(
+            isContext ? "Reveal in Finder" : "Reveal “\(state.name)” in Finder",
+            systemImage: "finder"
+        ) {
+            if let url = manager.userThemeFileURL(for: state.name) {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            }
+        }
+        .disabled(!state.isCustomized)
+    }
+
+    @ViewBuilder
+    private func globalThemeMenuItems() -> some View {
+        Button("Import…", systemImage: "square.and.arrow.down") {
+            importThemesFromPanel()
+        }
+
+        Button("Reload All Themes", systemImage: "arrow.clockwise") {
+            manager.reloadThemes()
+            if !selection.isEmpty {
+                onThemeReloaded(selection)
+            }
+        }
+    }
+
+    private func duplicateTheme(named name: String) {
+        do {
+            let copyName = try manager.duplicate(themeNamed: name)
+            selection = copyName
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func restoreTheme(named name: String) {
+        do {
+            try manager.restore(themeNamed: name)
+            if selection == name {
+                onThemeReloaded(name)
+            }
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
@@ -354,10 +371,8 @@ private struct ThemeListView: View {
         panel.allowedContentTypes = [UTType(filenameExtension: "theme") ?? .json]
         guard panel.runModal() == .OK, let destinationURL = panel.url else { return }
         do {
-            if FileManager.default.fileExists(atPath: destinationURL.path) {
-                try FileManager.default.removeItem(at: destinationURL)
-            }
-            try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
+            let data = try Data(contentsOf: sourceURL)
+            try data.write(to: destinationURL, options: .atomic)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -369,14 +384,17 @@ private struct ThemeListView: View {
         panel.canChooseDirectories = false
         panel.allowedContentTypes = [UTType(filenameExtension: "theme") ?? .json]
         guard panel.runModal() == .OK else { return }
+        var failures: [String] = []
         for url in panel.urls {
             do {
                 let imported = try manager.importTheme(from: url, overwrite: false)
                 selection = imported
             } catch {
-                errorMessage = error.localizedDescription
-                break
+                failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
             }
+        }
+        if !failures.isEmpty {
+            errorMessage = failures.joined(separator: "\n")
         }
     }
 }

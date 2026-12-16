@@ -19,37 +19,13 @@ final class DocumentOutlineViewController: NSViewController, NSOutlineViewDataSo
     }
 
     override func loadView() {
-        let outlineView = NSOutlineView()
-        outlineView.headerView = nil
-        outlineView.style = .sourceList
-        outlineView.rowHeight = 20
-        outlineView.intercellSpacing = NSSize(width: 0, height: 1)
-        outlineView.backgroundColor = .clear
-        outlineView.floatsGroupRows = false
-        outlineView.indentationPerLevel = 12
-        outlineView.autoresizesOutlineColumn = false
-        outlineView.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
-
-        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("OutlineColumn"))
-        column.minWidth = 80
-        column.maxWidth = 10_000
-        column.resizingMask = .autoresizingMask
-        outlineView.addTableColumn(column)
-        outlineView.outlineTableColumn = column
-
-        outlineView.delegate = self
-        outlineView.dataSource = self
-        outlineView.target = self
-        outlineView.action = #selector(rowClicked(_:))
-
-        let scrollView = NSScrollView()
-        scrollView.documentView = outlineView
-        scrollView.hasVerticalScroller = true
-        scrollView.drawsBackground = false
-        scrollView.borderType = .noBorder
-        scrollView.automaticallyAdjustsContentInsets = false
-        scrollView.contentInsets = NSEdgeInsetsZero
-
+        let (scrollView, outlineView) = NSOutlineView.makeSidebarSourceList(
+            columnIdentifier: "OutlineColumn",
+            delegate: self,
+            dataSource: self,
+            target: self,
+            action: #selector(rowClicked(_:))
+        )
         self.outlineView = outlineView
         self.view = scrollView
     }
@@ -236,5 +212,50 @@ private final class OutlineRowCellView: NSTableCellView {
     func configure(title: String, lineNumber: Int) {
         titleLabel.stringValue = title
         lineLabel.stringValue = "L\(lineNumber)"
+    }
+}
+
+extension NSOutlineView {
+    /// Builds a standard `.sourceList` `NSOutlineView` wrapped in a borderless `NSScrollView`
+    /// shared by Sidebar Files and Outline panes.
+    static func makeSidebarSourceList(
+        columnIdentifier: String,
+        delegate: any NSOutlineViewDelegate,
+        dataSource: any NSOutlineViewDataSource,
+        target: AnyObject,
+        action: Selector
+    ) -> (scrollView: NSScrollView, outlineView: NSOutlineView) {
+        let outlineView = NSOutlineView()
+        outlineView.headerView = nil
+        outlineView.style = .sourceList
+        outlineView.rowHeight = 20
+        outlineView.intercellSpacing = NSSize(width: 0, height: 1)
+        outlineView.backgroundColor = .clear
+        outlineView.floatsGroupRows = false
+        outlineView.indentationPerLevel = 12
+        outlineView.autoresizesOutlineColumn = false
+        outlineView.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
+
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(columnIdentifier))
+        column.minWidth = 80
+        column.maxWidth = 10_000
+        column.resizingMask = .autoresizingMask
+        outlineView.addTableColumn(column)
+        outlineView.outlineTableColumn = column
+
+        outlineView.delegate = delegate
+        outlineView.dataSource = dataSource
+        outlineView.target = target
+        outlineView.action = action
+
+        let scrollView = NSScrollView()
+        scrollView.documentView = outlineView
+        scrollView.hasVerticalScroller = true
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+        scrollView.automaticallyAdjustsContentInsets = false
+        scrollView.contentInsets = NSEdgeInsetsZero
+
+        return (scrollView, outlineView)
     }
 }

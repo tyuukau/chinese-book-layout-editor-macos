@@ -25,36 +25,64 @@ enum UnsavedChangesPrompt {
             return
         }
 
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-
         if dirtyBuffers.count == 1, let buffer = dirtyBuffers.first {
-            let name = EditorBuffer.relativePath(for: buffer.url, projectRoot: projectRoot)
-            alert.messageText = "Do you want to save the changes made to “\(name)”?"
-            alert.informativeText = "Your changes will be lost if you don't save them."
-
-            alert.addButton(withTitle: "Save")
-            alert.addButton(withTitle: "Cancel")
-            let discardButton = alert.addButton(withTitle: "Don't Save")
-            discardButton.keyEquivalent = "d"
-            discardButton.keyEquivalentModifierMask = [.command]
-
-            let handleResponse: @MainActor (NSApplication.ModalResponse) -> Void = { response in
-                switch response {
-                case .alertFirstButtonReturn:
-                    completion(.save([buffer.id]))
-                case .alertThirdButtonReturn:
-                    completion(.discard)
-                default:
-                    completion(.cancel)
-                }
-            }
-
-            presentAlert(alert, in: window, handler: handleResponse)
+            presentSingleBufferPrompt(
+                buffer,
+                projectRoot: projectRoot,
+                window: window,
+                completion: completion
+            )
             return
         }
 
-        // Multiple dirty buffers: show checklist accessory view
+        presentMultiBufferPrompt(
+            dirtyBuffers,
+            projectRoot: projectRoot,
+            window: window,
+            context: context,
+            completion: completion
+        )
+    }
+
+    private static func presentSingleBufferPrompt(
+        _ buffer: EditorBuffer,
+        projectRoot: URL?,
+        window: NSWindow?,
+        completion: @escaping @MainActor (UnsavedChangesDecision) -> Void
+    ) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        let name = EditorBuffer.relativePath(for: buffer.url, projectRoot: projectRoot)
+        alert.messageText = "Do you want to save the changes made to “\(name)”?"
+        alert.informativeText = "Your changes will be lost if you don't save them."
+
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        let discardButton = alert.addButton(withTitle: "Don't Save")
+        discardButton.keyEquivalent = "d"
+        discardButton.keyEquivalentModifierMask = [.command]
+
+        presentAlert(alert, in: window) { response in
+            switch response {
+            case .alertFirstButtonReturn:
+                completion(.save([buffer.id]))
+            case .alertThirdButtonReturn:
+                completion(.discard)
+            default:
+                completion(.cancel)
+            }
+        }
+    }
+
+    private static func presentMultiBufferPrompt(
+        _ dirtyBuffers: [EditorBuffer],
+        projectRoot: URL?,
+        window: NSWindow?,
+        context: UnsavedChangesPromptContext,
+        completion: @escaping @MainActor (UnsavedChangesDecision) -> Void
+    ) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
         alert.messageText = "You have \(dirtyBuffers.count) files with unsaved changes."
         alert.informativeText = context == .closeWindow
             ? "Select the files you want to save before closing this window, or discard all unsaved changes."
@@ -69,25 +97,19 @@ enum UnsavedChangesPrompt {
         discardButton.keyEquivalent = "d"
         discardButton.keyEquivalentModifierMask = [.command]
 
-        let handleResponse: @MainActor (NSApplication.ModalResponse) -> Void = { response in
+        presentAlert(alert, in: window) { response in
             switch response {
             case .alertFirstButtonReturn:
                 let selectedIDs = Set(checkboxes.compactMap { pair -> UUID? in
                     pair.button.state == .on ? pair.bufferID : nil
                 })
-                if selectedIDs.isEmpty {
-                    completion(.discard)
-                } else {
-                    completion(.save(selectedIDs))
-                }
+                completion(selectedIDs.isEmpty ? .discard : .save(selectedIDs))
             case .alertThirdButtonReturn:
                 completion(.discard)
             default:
                 completion(.cancel)
             }
         }
-
-        presentAlert(alert, in: window, handler: handleResponse)
     }
 
     private static func makeChecklistAccessory(

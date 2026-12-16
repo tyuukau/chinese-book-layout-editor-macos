@@ -255,37 +255,7 @@ struct FontSetupPickerPopoverView: View {
             onDismiss()
         } label: {
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(font.displayTitle)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-
-                    Spacer(minLength: 4)
-
-                    if let alias = configuredAlias {
-                        Text(alias)
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
-                            .foregroundStyle(Color.accentColor)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(
-                                Capsule().fill(Color.accentColor.opacity(0.14))
-                            )
-                    }
-
-                    if font.hasExtBPlus {
-                        Text("Ext-B+")
-                            .font(.system(size: 9, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(
-                                Capsule().fill(Color.primary.opacity(0.08))
-                            )
-                    }
-                }
+                fontRowHeader(font, configuredAlias: configuredAlias)
 
                 Text(font.postscriptName)
                     .font(.system(size: 10, design: .monospaced))
@@ -298,25 +268,70 @@ struct FontSetupPickerPopoverView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(
-                        isHovered ? Color.accentColor.opacity(0.14)
-                        : (isActive ? Color.primary.opacity(0.05) : Color.clear)
-                    )
+                    .fill(rowBackgroundColor(isHovered: isHovered, isActive: isActive))
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering in
-            if hovering {
-                if hoveredID != font.id {
-                    hoveredID = font.id
-                }
-                if activeFont?.id != font.id {
-                    updateActiveFont(font)
-                }
-            } else if hoveredID == font.id {
-                hoveredID = nil
+            handleRowHover(hovering, for: font)
+        }
+    }
+
+    private func fontRowHeader(_ font: InstalledCJKFont, configuredAlias: String?) -> some View {
+        HStack(spacing: 6) {
+            Text(font.displayTitle)
+                .font(.system(size: 12))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Spacer(minLength: 4)
+
+            if let alias = configuredAlias {
+                fontBadge(
+                    alias,
+                    font: .system(size: 10, weight: .medium, design: .monospaced),
+                    foreground: Color.accentColor,
+                    fill: Color.accentColor.opacity(0.14)
+                )
             }
+
+            if font.hasExtBPlus {
+                fontBadge(
+                    "Ext-B+",
+                    font: .system(size: 9, weight: .medium),
+                    foreground: .secondary,
+                    fill: Color.primary.opacity(0.08)
+                )
+            }
+        }
+    }
+
+    private func fontBadge(_ label: String, font: Font, foreground: Color, fill: Color) -> some View {
+        Text(label)
+            .font(font)
+            .foregroundStyle(foreground)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(Capsule().fill(fill))
+    }
+
+    private func rowBackgroundColor(isHovered: Bool, isActive: Bool) -> Color {
+        if isHovered { return Color.accentColor.opacity(0.14) }
+        return isActive ? Color.primary.opacity(0.05) : Color.clear
+    }
+
+    private func handleRowHover(_ hovering: Bool, for font: InstalledCJKFont) {
+        if hovering {
+            if hoveredID != font.id {
+                hoveredID = font.id
+            }
+            if activeFont?.id != font.id {
+                updateActiveFont(font)
+            }
+        } else if hoveredID == font.id {
+            hoveredID = nil
         }
     }
 }

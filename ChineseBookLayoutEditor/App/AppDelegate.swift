@@ -113,8 +113,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     func buildMainMenu() -> NSMenu {
         let mainMenu = NSMenu()
+        mainMenu.addItem(buildAppMenuItem())
+        mainMenu.addItem(buildFileMenuItem())
+        mainMenu.addItem(buildEditMenuItem())
+        mainMenu.addItem(buildViewMenuItem())
+        mainMenu.addItem(buildWindowMenuItem())
+        mainMenu.addItem(buildHelpMenuItem())
+        return mainMenu
+    }
 
-        // Application Menu
+    private func buildAppMenuItem() -> NSMenuItem {
         let appMenuItem = NSMenuItem()
         let appMenu = NSMenu(title: "Woodblock")
         appMenu.addItem(withTitle: "About Woodblock", action: #selector(showAboutPanel(_:)), keyEquivalent: "")
@@ -128,9 +136,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Woodblock", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appMenuItem.submenu = appMenu
-        mainMenu.addItem(appMenuItem)
+        return appMenuItem
+    }
 
-        // File Menu
+    private func buildFileMenuItem() -> NSMenuItem {
         let fileMenuItem = NSMenuItem()
         let fileMenu = NSMenu(title: "File")
         fileMenu.delegate = self
@@ -189,9 +198,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let exportPDFItem = fileMenu.addItem(withTitle: "Export PDF…", action: #selector(DocumentWindowController.exportPDF(_:)), keyEquivalent: "e")
         exportPDFItem.keyEquivalentModifierMask = [.command, .shift]
         fileMenuItem.submenu = fileMenu
-        mainMenu.addItem(fileMenuItem)
+        return fileMenuItem
+    }
 
-        // Edit Menu
+    private func buildEditMenuItem() -> NSMenuItem {
         let editMenuItem = NSMenuItem()
         let editMenu = NSMenu(title: "Edit")
         editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
@@ -205,7 +215,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         editMenu.addItem(.separator())
         editMenu.addItem(withTitle: "Toggle Comment", action: #selector(DocumentWindowController.toggleComment(_:)), keyEquivalent: "/")
         editMenu.addItem(.separator())
+        editMenu.addItem(buildFindSubmenuItem())
+        editMenuItem.submenu = editMenu
+        return editMenuItem
+    }
 
+    private func buildFindSubmenuItem() -> NSMenuItem {
         let findMenuItem = NSMenuItem(title: "Find", action: nil, keyEquivalent: "")
         let findMenu = NSMenu(title: "Find")
 
@@ -251,11 +266,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         addFindItem("Replace All", action: .replaceAll)
 
         findMenuItem.submenu = findMenu
-        editMenu.addItem(findMenuItem)
-        editMenuItem.submenu = editMenu
-        mainMenu.addItem(editMenuItem)
+        return findMenuItem
+    }
 
-        // View Menu
+    private func buildViewMenuItem() -> NSMenuItem {
         let viewMenuItem = NSMenuItem()
         let viewMenu = NSMenu(title: "View")
         let toggleSidebarItem = viewMenu.addItem(withTitle: "Hide Sidebar", action: #selector(DocumentWindowController.toggleSidebar(_:)), keyEquivalent: "s")
@@ -280,6 +294,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let toggleDebugOverlaysItem = viewMenu.addItem(withTitle: "Show Debug Overlays", action: #selector(DocumentWindowController.togglePreviewDebugOverlays(_:)), keyEquivalent: "d")
         toggleDebugOverlaysItem.keyEquivalentModifierMask = [.command, .option, .shift]
         viewMenu.addItem(.separator())
+        viewMenu.addItem(buildCodeFoldingSubmenuItem())
+        viewMenu.addItem(.separator())
+        let fullScreenItem = viewMenu.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+        fullScreenItem.keyEquivalentModifierMask = [.command, .control]
+        viewMenuItem.submenu = viewMenu
+        return viewMenuItem
+    }
+
+    private func buildCodeFoldingSubmenuItem() -> NSMenuItem {
         let foldingMenuItem = NSMenuItem(title: "Code Folding", action: nil, keyEquivalent: "")
         let foldingMenu = NSMenu(title: "Code Folding")
         let foldItem = foldingMenu.addItem(withTitle: "Fold", action: #selector(DocumentWindowController.foldCurrentBlock(_:)), keyEquivalent: "[")
@@ -292,14 +315,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let unfoldAllItem = foldingMenu.addItem(withTitle: "Unfold All", action: #selector(DocumentWindowController.unfoldAllBlocks(_:)), keyEquivalent: "]")
         unfoldAllItem.keyEquivalentModifierMask = [.command, .option, .shift]
         foldingMenuItem.submenu = foldingMenu
-        viewMenu.addItem(foldingMenuItem)
-        viewMenu.addItem(.separator())
-        let fullScreenItem = viewMenu.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
-        fullScreenItem.keyEquivalentModifierMask = [.command, .control]
-        viewMenuItem.submenu = viewMenu
-        mainMenu.addItem(viewMenuItem)
+        return foldingMenuItem
+    }
 
-        // Window Menu
+    private func buildWindowMenuItem() -> NSMenuItem {
         let windowMenuItem = NSMenuItem()
         let windowMenu = NSMenu(title: "Window")
         let welcomeItem = windowMenu.addItem(withTitle: "Welcome to Woodblock", action: #selector(showWelcomeWindow(_:)), keyEquivalent: "1")
@@ -335,16 +354,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         windowMenu.addItem(.separator())
         windowMenu.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
         windowMenuItem.submenu = windowMenu
-        mainMenu.addItem(windowMenuItem)
         NSApp.windowsMenu = windowMenu
+        return windowMenuItem
+    }
 
-        // Help Menu
+    private func buildHelpMenuItem() -> NSMenuItem {
         let helpMenuItem = NSMenuItem()
         let helpMenu = NSMenu(title: "Help")
         helpMenuItem.submenu = helpMenu
-        mainMenu.addItem(helpMenuItem)
         NSApp.helpMenu = helpMenu
-
-        return mainMenu
+        return helpMenuItem
     }
 }

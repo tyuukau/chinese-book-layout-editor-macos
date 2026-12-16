@@ -45,41 +45,41 @@ final class RecentItemsStore {
     }
 
     func recordFolder(_ url: URL) {
-        let canonical = ProjectFileService.canonicalURL(url)
-        recentFolders.removeAll { ProjectFileService.canonicalURL($0) == canonical }
-        recentFolders.insert(canonical, at: 0)
-        if recentFolders.count > maxItems {
-            recentFolders = Array(recentFolders.prefix(maxItems))
-        }
+        record(url, into: &recentFolders)
         persistFolders()
     }
 
     func recordFile(_ url: URL) {
-        let canonical = ProjectFileService.canonicalURL(url)
-        recentFiles.removeAll { ProjectFileService.canonicalURL($0) == canonical }
-        recentFiles.insert(canonical, at: 0)
-        if recentFiles.count > maxItems {
-            recentFiles = Array(recentFiles.prefix(maxItems))
-        }
+        record(url, into: &recentFiles)
         persistFiles()
     }
 
     func removeFolder(_ url: URL) {
-        let canonical = ProjectFileService.canonicalURL(url)
-        let originalCount = recentFolders.count
-        recentFolders.removeAll { ProjectFileService.canonicalURL($0) == canonical }
-        if recentFolders.count != originalCount {
+        if remove(url, from: &recentFolders) {
             persistFolders()
         }
     }
 
     func removeFile(_ url: URL) {
-        let canonical = ProjectFileService.canonicalURL(url)
-        let originalCount = recentFiles.count
-        recentFiles.removeAll { ProjectFileService.canonicalURL($0) == canonical }
-        if recentFiles.count != originalCount {
+        if remove(url, from: &recentFiles) {
             persistFiles()
         }
+    }
+
+    private func record(_ url: URL, into list: inout [URL]) {
+        let canonical = ProjectFileService.canonicalURL(url)
+        list.removeAll { ProjectFileService.canonicalURL($0) == canonical }
+        list.insert(canonical, at: 0)
+        if list.count > maxItems {
+            list = Array(list.prefix(maxItems))
+        }
+    }
+
+    private func remove(_ url: URL, from list: inout [URL]) -> Bool {
+        let canonical = ProjectFileService.canonicalURL(url)
+        let originalCount = list.count
+        list.removeAll { ProjectFileService.canonicalURL($0) == canonical }
+        return list.count != originalCount
     }
 
     func pruneMissing() {
@@ -187,22 +187,12 @@ final class RecentMenuDelegate: NSObject, NSMenuDelegate {
             menu.addItem(emptyItem)
         } else {
             if !folders.isEmpty {
-                menu.addItem(NSMenuItem.sectionHeader(title: "Recent Folders"))
-                let titles = RecentItemsStore.disambiguatedMenuTitles(for: folders)
-                for (url, title) in zip(folders, titles) {
-                    let item = NSMenuItem(
-                        title: title,
-                        action: #selector(openRecentFolderItem(_:)),
-                        keyEquivalent: ""
-                    )
-                    item.target = self
-                    item.representedObject = url
-                    item.toolTip = RecentItemsStore.abbreviatedPath(for: url)
-                    let icon = NSWorkspace.shared.icon(forFile: url.path)
-                    icon.size = NSSize(width: 16, height: 16)
-                    item.image = icon
-                    menu.addItem(item)
-                }
+                appendSection(
+                    title: "Recent Folders",
+                    urls: folders,
+                    action: #selector(openRecentFolderItem(_:)),
+                    to: menu
+                )
             }
 
             if !folders.isEmpty && !files.isEmpty {
@@ -210,22 +200,12 @@ final class RecentMenuDelegate: NSObject, NSMenuDelegate {
             }
 
             if !files.isEmpty {
-                menu.addItem(NSMenuItem.sectionHeader(title: "Recent Files"))
-                let titles = RecentItemsStore.disambiguatedMenuTitles(for: files)
-                for (url, title) in zip(files, titles) {
-                    let item = NSMenuItem(
-                        title: title,
-                        action: #selector(openRecentFileItem(_:)),
-                        keyEquivalent: ""
-                    )
-                    item.target = self
-                    item.representedObject = url
-                    item.toolTip = RecentItemsStore.abbreviatedPath(for: url)
-                    let icon = NSWorkspace.shared.icon(forFile: url.path)
-                    icon.size = NSSize(width: 16, height: 16)
-                    item.image = icon
-                    menu.addItem(item)
-                }
+                appendSection(
+                    title: "Recent Files",
+                    urls: files,
+                    action: #selector(openRecentFileItem(_:)),
+                    to: menu
+                )
             }
         }
 
@@ -238,6 +218,21 @@ final class RecentMenuDelegate: NSObject, NSMenuDelegate {
         clearItem.target = self
         clearItem.isEnabled = hasAny
         menu.addItem(clearItem)
+    }
+
+    private func appendSection(title: String, urls: [URL], action: Selector, to menu: NSMenu) {
+        menu.addItem(NSMenuItem.sectionHeader(title: title))
+        let titles = RecentItemsStore.disambiguatedMenuTitles(for: urls)
+        for (url, itemTitle) in zip(urls, titles) {
+            let item = NSMenuItem(title: itemTitle, action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = url
+            item.toolTip = RecentItemsStore.abbreviatedPath(for: url)
+            let icon = NSWorkspace.shared.icon(forFile: url.path)
+            icon.size = NSSize(width: 16, height: 16)
+            item.image = icon
+            menu.addItem(item)
+        }
     }
 
     @objc private func openRecentFolderItem(_ sender: NSMenuItem) {

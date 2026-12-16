@@ -251,6 +251,11 @@ actor WoodblockJSEngine {
         }
     }
 
+    private static func nonNullString(from value: JSValue?) -> String? {
+        guard let value, !value.isNull, !value.isUndefined else { return nil }
+        return value.toString()
+    }
+
     func findSourceRange(
         docText: String,
         sources: [PreviewSyncTarget]
@@ -264,8 +269,7 @@ actor WoodblockJSEngine {
             let encoded = try JSONEncoder().encode(sources)
             let sourcesJSON = String(data: encoded, encoding: .utf8) ?? "[]"
             let result = fn.call(withArguments: [docText, sourcesJSON])
-            guard let json = result?.toString(),
-                  json != "null",
+            guard let json = Self.nonNullString(from: result),
                   let data = json.data(using: .utf8) else {
                 return nil
             }
@@ -298,7 +302,7 @@ actor WoodblockJSEngine {
             let encoded = try JSONEncoder().encode(entries)
             let entriesJSON = String(data: encoded, encoding: .utf8) ?? "[]"
             let result = fn.call(withArguments: [entriesJSON, startIndex, startOffset, endIndex, endOffset])
-            return result?.toString() ?? ""
+            return Self.nonNullString(from: result) ?? ""
         }
     }
 
@@ -368,9 +372,7 @@ actor WoodblockJSEngine {
             let extraJSON = (try? JSONEncoder().encode(extraSources)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
             let filesJSON = (try? JSONEncoder().encode(projectFiles)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
             let result = fn.call(withArguments: [docText, pos, explicit, extraJSON, filesJSON])
-            guard let json = result?.toString(),
-                  json != "null",
-                  json != "undefined",
+            guard let json = Self.nonNullString(from: result),
                   let data = json.data(using: .utf8),
                   let decoded = try? JSONDecoder().decode(CtexCompletionResult.self, from: data),
                   !decoded.items.isEmpty else {
@@ -393,9 +395,7 @@ actor WoodblockJSEngine {
             }
             let extraJSON = (try? JSONEncoder().encode(extraSources)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
             let result = fn.call(withArguments: [docText, pos, extraJSON])
-            guard let json = result?.toString(),
-                  json != "null",
-                  json != "undefined",
+            guard let json = Self.nonNullString(from: result),
                   let data = json.data(using: .utf8),
                   let decoded = try? JSONDecoder().decode(CtexHoverInfo.self, from: data) else {
                 return nil
@@ -448,77 +448,6 @@ actor WoodblockJSEngine {
                 resumeOnce(.failure(WoodblockJSEngineError.jsException(msg)))
             }
 
-            let readFileBlock: @convention(block) (String) -> [String: Any] = { relPath in
-                autoreleasepool {
-                    guard let root = normalizedRoot else {
-                        return [
-                            "ok": false,
-                            "error": "Included file \"\(relPath)\" could not be loaded without a project folder."
-                        ]
-                    }
-                    let candidate = root.appendingPathComponent(relPath).resolvingSymlinksInPath().standardizedFileURL
-                    let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
-                    guard candidate.path.hasPrefix(rootPrefix) || candidate.path == root.path else {
-                        return [
-                            "ok": false,
-                            "error": "Included file \"\(relPath)\" escapes the project folder."
-                        ]
-                    }
-                    let canonicalCandidate = ProjectFileService.canonicalURL(candidate)
-                    if let overrideContent = canonicalOverrides[canonicalCandidate] {
-                        return ["ok": true, "content": overrideContent]
-                    }
-                    do {
-                        let content = try String(contentsOf: candidate, encoding: .utf8)
-                        return ["ok": true, "content": content]
-                    } catch {
-                        return [
-                            "ok": false,
-                            "error": "Included file \"\(relPath)\" was not found."
-                        ]
-                    }
-                }
-            }
-
-            let computeBoundsBlock: @convention(block) (String, String) -> String = { queriesJSON, fontDefsJSON in
-                autoreleasepool {
-                    func encodeErrorJSON(_ message: String) -> String {
-                        let payload: [String: Any] = [
-                            "fonts": NSNull(),
-                            "warnings": [],
-                            "error": message
-                        ]
-                        if let data = try? JSONSerialization.data(withJSONObject: payload),
-                           let str = String(data: data, encoding: .utf8) {
-                            return str
-                        }
-                        return "{\"fonts\":null,\"warnings\":[]}"
-                    }
-
-                    guard let qData = queriesJSON.data(using: .utf8),
-                          let queries = try? JSONDecoder().decode([FontBoundsQuery].self, from: qData) else {
-                        return encodeErrorJSON("Invalid font bounds query payload.")
-                    }
-                    var fontDefs: [String: FontDefinitionInput]?
-                    if let fData = fontDefsJSON.data(using: .utf8),
-                       fontDefsJSON != "null" {
-                        fontDefs = try? JSONDecoder().decode([String: FontDefinitionInput].self, from: fData)
-                    }
-                    do {
-                        let bounds = try NativeFontBoundsService.shared.computeBounds(
-                            queries: queries,
-                            fontDefinitions: fontDefs,
-                            projectRoot: normalizedRoot,
-                            engineRoot: resolvedEngineRoot
-                        )
-                        let encoded = try JSONEncoder().encode(bounds)
-                        return String(data: encoded, encoding: .utf8) ?? encodeErrorJSON("Failed to encode font bounds response.")
-                    } catch {
-                        return encodeErrorJSON(error.localizedDescription)
-                    }
-                }
-            }
-
             let onSuccessBlock: @convention(block) (String) -> Void = { jsonString in
                 autoreleasepool {
                     if let data = jsonString.data(using: .utf8) {
@@ -544,114 +473,27 @@ actor WoodblockJSEngine {
                     return
                 }
 
+                let readFileBlock = Self.makeReadFileBlock(
+                    normalizedRoot: normalizedRoot,
+                    canonicalOverrides: canonicalOverrides
+                )
+                let computeBoundsBlock = Self.makeComputeBoundsBlock(
+                    normalizedRoot: normalizedRoot,
+                    resolvedEngineRoot: resolvedEngineRoot
+                )
+                let checkMissingGlyphsBlock = Self.makeCheckMissingGlyphsBlock(
+                    normalizedRoot: normalizedRoot,
+                    resolvedEngineRoot: resolvedEngineRoot
+                )
                 host.setObject(readFileBlock as Any, forKeyedSubscript: "readFile" as NSString)
                 host.setObject(computeBoundsBlock as Any, forKeyedSubscript: "computeBounds" as NSString)
-
-                let checkMissingGlyphsBlock: @convention(block) (String, String) -> String = { queriesJSON, fontDefsJSON in
-                    autoreleasepool {
-                        guard let qData = queriesJSON.data(using: .utf8),
-                              let queries = try? JSONDecoder().decode([String: String].self, from: qData),
-                              !queries.isEmpty else {
-                            return "{}"
-                        }
-                        var fontDefs: [String: FontDefinitionInput] = [:]
-                        if let fData = fontDefsJSON.data(using: .utf8),
-                           fontDefsJSON != "null",
-                           let decoded = try? JSONDecoder().decode([String: FontDefinitionInput].self, from: fData) {
-                            fontDefs = decoded
-                        }
-
-                        var missingByFont: [String: String] = [:]
-                        for (name, chars) in queries {
-                            let ctFont: CTFont?
-                            var subScalars: [Unicode.Scalar: Unicode.Scalar] = [:]
-
-                            if let def = fontDefs[name], let installedName = def.installed, !installedName.isEmpty {
-                                // Use strict matching so uninstalled fonts do not silently fall back to Helvetica.
-                                ctFont = NativeFontCatalog.resolveInstalledCTFont(named: installedName, size: 16)
-                                if let rules = def.substitutions {
-                                    for (src, dst) in rules {
-                                        if let s = src.unicodeScalars.first, let d = dst.unicodeScalars.first,
-                                           src.unicodeScalars.count == 1, dst.unicodeScalars.count == 1 {
-                                            subScalars[s] = d
-                                        }
-                                    }
-                                }
-                            } else if let (resolved, _) = try? NativeFontCatalog.shared.resolve(
-                                names: [name],
-                                definitions: fontDefs.isEmpty ? nil : fontDefs,
-                                projectRoot: normalizedRoot,
-                                engineRoot: resolvedEngineRoot
-                            ), let spec = resolved[name] {
-                                let fontURL = URL(fileURLWithPath: spec.path)
-                                ctFont = NativeFontCatalog.shared.makeCTFont(at: fontURL, index: spec.index, size: 16)
-                                for (srcKey, dstVal) in spec.substitutions {
-                                    if let srcCP = UInt32(srcKey), let s = Unicode.Scalar(srcCP),
-                                       let d = Unicode.Scalar(dstVal) {
-                                        subScalars[s] = d
-                                    }
-                                }
-                            } else {
-                                ctFont = nil
-                            }
-
-                            guard let ctFont else { continue }
-                            let charSet = CTFontCopyCharacterSet(ctFont)
-                            var missingChars = ""
-                            for ch in chars {
-                                guard let scalar = ch.unicodeScalars.first else { continue }
-                                if scalar.properties.isWhitespace
-                                    || scalar.properties.generalCategory == .control
-                                    || scalar.properties.generalCategory == .format {
-                                    continue
-                                }
-                                if CFCharacterSetIsLongCharacterMember(charSet, scalar.value) {
-                                    continue
-                                }
-                                if let targetScalar = subScalars[scalar],
-                                   CFCharacterSetIsLongCharacterMember(charSet, targetScalar.value) {
-                                    continue
-                                }
-                                missingChars.append(ch)
-                            }
-                            if !missingChars.isEmpty {
-                                missingByFont[name] = missingChars
-                            }
-                        }
-                        guard let outData = try? JSONEncoder().encode(missingByFont),
-                              let outJSON = String(data: outData, encoding: .utf8) else {
-                            return "{}"
-                        }
-                        return outJSON
-                    }
-                }
                 host.setObject(checkMissingGlyphsBlock as Any, forKeyedSubscript: "checkMissingGlyphs" as NSString)
 
                 if let streamDirectory, let svgHasherBox {
-                    let writeAssetBlock: @convention(block) (String, String) -> Bool = { filename, content in
-                        autoreleasepool {
-                            guard !filename.isEmpty,
-                                  !filename.contains("/"),
-                                  !filename.contains("\\"),
-                                  filename != ".",
-                                  filename != ".." else {
-                                return false
-                            }
-                            let data = Data(content.utf8)
-                            if filename.hasPrefix("page-"), filename.hasSuffix(".svg") {
-                                svgHasherBox.withLock { hasher in
-                                    hasher.update(data: data)
-                                    hasher.update(data: Data([0]))
-                                }
-                            }
-                            do {
-                                try data.write(to: streamDirectory.appendingPathComponent(filename), options: [])
-                                return true
-                            } catch {
-                                return false
-                            }
-                        }
-                    }
+                    let writeAssetBlock = Self.makeWriteAssetBlock(
+                        streamDirectory: streamDirectory,
+                        svgHasherBox: svgHasherBox
+                    )
                     host.setObject(writeAssetBlock as Any, forKeyedSubscript: "writeRenderAsset" as NSString)
                 }
 
@@ -661,5 +503,221 @@ actor WoodblockJSEngine {
         let digest = svgHasherBox?.withLock { Data($0.finalize()) }
         scheduleDeferredGC()
         return (resultData, digest)
+    }
+
+    private static func makeReadFileBlock(
+        normalizedRoot: URL?,
+        canonicalOverrides: [URL: String]
+    ) -> @convention(block) (String) -> [String: Any] {
+        { relPath in
+            autoreleasepool {
+                guard let root = normalizedRoot else {
+                    return [
+                        "ok": false,
+                        "error": "Included file \"\(relPath)\" could not be loaded without a project folder."
+                    ]
+                }
+                let candidate = root.appendingPathComponent(relPath).resolvingSymlinksInPath().standardizedFileURL
+                let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+                guard candidate.path.hasPrefix(rootPrefix) || candidate.path == root.path else {
+                    return [
+                        "ok": false,
+                        "error": "Included file \"\(relPath)\" escapes the project folder."
+                    ]
+                }
+                let canonicalCandidate = ProjectFileService.canonicalURL(candidate)
+                if let overrideContent = canonicalOverrides[canonicalCandidate] {
+                    return ["ok": true, "content": overrideContent]
+                }
+                do {
+                    let content = try String(contentsOf: candidate, encoding: .utf8)
+                    return ["ok": true, "content": content]
+                } catch {
+                    return [
+                        "ok": false,
+                        "error": "Included file \"\(relPath)\" was not found."
+                    ]
+                }
+            }
+        }
+    }
+
+    private static func makeComputeBoundsBlock(
+        normalizedRoot: URL?,
+        resolvedEngineRoot: URL?
+    ) -> @convention(block) (String, String) -> String {
+        { queriesJSON, fontDefsJSON in
+            autoreleasepool {
+                func encodeErrorJSON(_ message: String) -> String {
+                    let payload: [String: Any] = [
+                        "fonts": NSNull(),
+                        "warnings": [],
+                        "error": message
+                    ]
+                    if let data = try? JSONSerialization.data(withJSONObject: payload),
+                       let str = String(data: data, encoding: .utf8) {
+                        return str
+                    }
+                    return "{\"fonts\":null,\"warnings\":[]}"
+                }
+
+                guard let qData = queriesJSON.data(using: .utf8),
+                      let queries = try? JSONDecoder().decode([FontBoundsQuery].self, from: qData) else {
+                    return encodeErrorJSON("Invalid font bounds query payload.")
+                }
+                var fontDefs: [String: FontDefinitionInput]?
+                if let fData = fontDefsJSON.data(using: .utf8),
+                   fontDefsJSON != "null" {
+                    fontDefs = try? JSONDecoder().decode([String: FontDefinitionInput].self, from: fData)
+                }
+                do {
+                    let bounds = try NativeFontBoundsService.shared.computeBounds(
+                        queries: queries,
+                        fontDefinitions: fontDefs,
+                        projectRoot: normalizedRoot,
+                        engineRoot: resolvedEngineRoot
+                    )
+                    let encoded = try JSONEncoder().encode(bounds)
+                    return String(data: encoded, encoding: .utf8) ?? encodeErrorJSON("Failed to encode font bounds response.")
+                } catch {
+                    return encodeErrorJSON(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private static func makeCheckMissingGlyphsBlock(
+        normalizedRoot: URL?,
+        resolvedEngineRoot: URL?
+    ) -> @convention(block) (String, String) -> String {
+        { queriesJSON, fontDefsJSON in
+            autoreleasepool {
+                guard let qData = queriesJSON.data(using: .utf8),
+                      let queries = try? JSONDecoder().decode([String: String].self, from: qData),
+                      !queries.isEmpty else {
+                    return "{}"
+                }
+                var fontDefs: [String: FontDefinitionInput] = [:]
+                if let fData = fontDefsJSON.data(using: .utf8),
+                   fontDefsJSON != "null",
+                   let decoded = try? JSONDecoder().decode([String: FontDefinitionInput].self, from: fData) {
+                    fontDefs = decoded
+                }
+
+                var missingByFont: [String: String] = [:]
+                for (name, chars) in queries {
+                    guard let (ctFont, subScalars) = resolveFontForMissingGlyphCheck(
+                        name: name,
+                        fontDefs: fontDefs,
+                        normalizedRoot: normalizedRoot,
+                        resolvedEngineRoot: resolvedEngineRoot
+                    ) else { continue }
+
+                    let charSet = CTFontCopyCharacterSet(ctFont)
+                    var missingChars = ""
+                    for ch in chars {
+                        guard let scalar = ch.unicodeScalars.first else { continue }
+                        if scalar.properties.isWhitespace
+                            || scalar.properties.generalCategory == .control
+                            || scalar.properties.generalCategory == .format {
+                            continue
+                        }
+                        if CFCharacterSetIsLongCharacterMember(charSet, scalar.value) {
+                            continue
+                        }
+                        if let targetScalar = subScalars[scalar],
+                           CFCharacterSetIsLongCharacterMember(charSet, targetScalar.value) {
+                            continue
+                        }
+                        missingChars.append(ch)
+                    }
+                    if !missingChars.isEmpty {
+                        missingByFont[name] = missingChars
+                    }
+                }
+                guard let outData = try? JSONEncoder().encode(missingByFont),
+                      let outJSON = String(data: outData, encoding: .utf8) else {
+                    return "{}"
+                }
+                return outJSON
+            }
+        }
+    }
+
+    private static func resolveFontForMissingGlyphCheck(
+        name: String,
+        fontDefs: [String: FontDefinitionInput],
+        normalizedRoot: URL?,
+        resolvedEngineRoot: URL?
+    ) -> (CTFont, [Unicode.Scalar: Unicode.Scalar])? {
+        var subScalars: [Unicode.Scalar: Unicode.Scalar] = [:]
+
+        if let def = fontDefs[name], let installedName = def.installed, !installedName.isEmpty {
+            // Use strict matching so uninstalled fonts do not silently fall back to Helvetica.
+            guard let ctFont = NativeFontCatalog.resolveInstalledCTFont(named: installedName, size: 16) else {
+                return nil
+            }
+            if let rules = def.substitutions {
+                for (src, dst) in rules {
+                    if let s = src.unicodeScalars.first, let d = dst.unicodeScalars.first,
+                       src.unicodeScalars.count == 1, dst.unicodeScalars.count == 1 {
+                        subScalars[s] = d
+                    }
+                }
+            }
+            return (ctFont, subScalars)
+        }
+
+        if let (resolved, _) = try? NativeFontCatalog.shared.resolve(
+            names: [name],
+            definitions: fontDefs.isEmpty ? nil : fontDefs,
+            projectRoot: normalizedRoot,
+            engineRoot: resolvedEngineRoot
+        ), let spec = resolved[name],
+           let ctFont = NativeFontCatalog.shared.makeCTFont(
+               at: URL(fileURLWithPath: spec.path),
+               index: spec.index,
+               size: 16
+           ) {
+            for (srcKey, dstVal) in spec.substitutions {
+                if let srcCP = UInt32(srcKey), let s = Unicode.Scalar(srcCP),
+                   let d = Unicode.Scalar(dstVal) {
+                    subScalars[s] = d
+                }
+            }
+            return (ctFont, subScalars)
+        }
+
+        return nil
+    }
+
+    private static func makeWriteAssetBlock(
+        streamDirectory: URL,
+        svgHasherBox: OSAllocatedUnfairLock<SHA256>
+    ) -> @convention(block) (String, String) -> Bool {
+        { filename, content in
+            autoreleasepool {
+                guard !filename.isEmpty,
+                      !filename.contains("/"),
+                      !filename.contains("\\"),
+                      filename != ".",
+                      filename != ".." else {
+                    return false
+                }
+                let data = Data(content.utf8)
+                if filename.hasPrefix("page-"), filename.hasSuffix(".svg") {
+                    svgHasherBox.withLock { hasher in
+                        hasher.update(data: data)
+                        hasher.update(data: Data([0]))
+                    }
+                }
+                do {
+                    try data.write(to: streamDirectory.appendingPathComponent(filename), options: [])
+                    return true
+                } catch {
+                    return false
+                }
+            }
+        }
     }
 }

@@ -4,7 +4,7 @@ import Foundation
 enum CtexOutlineParser {
     static func extractOutline(from text: String) -> [OutlineItem] {
         var items: [OutlineItem] = []
-        let lines = text.components(separatedBy: .newlines)
+        let lines = CtexTextUtilities.splitLines(text)
 
         for (index, rawLine) in lines.enumerated() {
             let clean = CtexTextUtilities.stripLineComment(rawLine)
@@ -109,6 +109,7 @@ enum CtexOutlineParser {
                 }
                 depth += 1
             } else if ch == "}" {
+                guard depth > 0 else { return nil }
                 depth -= 1
                 if depth == 0, let start = contentStart {
                     return String(text[start..<cursor])
@@ -166,96 +167,108 @@ enum CtexCJKVMetrics {
             .joined(separator: "\n")
 
         let scalars = stripped.unicodeScalars
-        var i = scalars.startIndex
+        var cursor = scalars.startIndex
         let end = scalars.endIndex
         var count = 0
 
-        func skipBalancedGroup(open: Unicode.Scalar, close: Unicode.Scalar) {
-            guard i < end, scalars[i] == open else { return }
-            var depth = 1
-            var escaped = false
-            i = scalars.index(after: i)
-            while i < end, depth > 0 {
-                let s = scalars[i]
-                if escaped {
-                    escaped = false
-                } else if s == "\\" {
-                    escaped = true
-                } else if s == open {
-                    depth += 1
-                } else if s == close {
-                    depth -= 1
-                }
-                i = scalars.index(after: i)
-            }
-        }
-
-        func skipHorizontalAndNewlineWhitespace() {
-            while i < end, CharacterSet.whitespacesAndNewlines.contains(scalars[i]) {
-                i = scalars.index(after: i)
-            }
-        }
-
-        while i < end {
-            let s = scalars[i]
-            if s == "\\" {
-                let next = scalars.index(after: i)
-                guard next < end else { break }
-                let first = scalars[next]
-                let isCmdStart = (first >= "A" && first <= "Z")
-                    || (first >= "a" && first <= "z")
-                    || first == "@"
-                if isCmdStart {
-                    var cmdEnd = scalars.index(after: next)
-                    while cmdEnd < end {
-                        let c = scalars[cmdEnd]
-                        let isCmdChar = (c >= "A" && c <= "Z")
-                            || (c >= "a" && c <= "z")
-                            || (c >= "0" && c <= "9")
-                            || c == "@"
-                        if !isCmdChar { break }
-                        cmdEnd = scalars.index(after: cmdEnd)
-                    }
-                    let cmdName = String(scalars[next..<cmdEnd])
-                    i = cmdEnd
-
-                    if nonBodyDirectiveCommands.contains(cmdName) {
-                        while true {
-                            let saved = i
-                            skipHorizontalAndNewlineWhitespace()
-                            if i < end, scalars[i] == "[" {
-                                skipBalancedGroup(open: "[", close: "]")
-                            } else if i < end, scalars[i] == "{" {
-                                skipBalancedGroup(open: "{", close: "}")
-                            } else {
-                                i = saved
-                                break
-                            }
-                        }
-                    } else {
-                        while true {
-                            let saved = i
-                            skipHorizontalAndNewlineWhitespace()
-                            if i < end, scalars[i] == "[" {
-                                skipBalancedGroup(open: "[", close: "]")
-                            } else {
-                                i = saved
-                                break
-                            }
-                        }
-                    }
-                } else {
-                    i = scalars.index(after: next)
-                }
+        while cursor < end {
+            let scalar = scalars[cursor]
+            if scalar == "\\" {
+                skipCommandAndArguments(in: scalars, cursor: &cursor)
             } else {
-                if isCJKVScalar(s) {
+                if isCJKVScalar(scalar) {
                     count += 1
                 }
-                i = scalars.index(after: i)
+                cursor = scalars.index(after: cursor)
             }
         }
 
         return count
+    }
+
+    private static func skipCommandAndArguments(
+        in scalars: String.UnicodeScalarView,
+        cursor: inout String.UnicodeScalarView.Index
+    ) {
+        let end = scalars.endIndex
+        let next = scalars.index(after: cursor)
+        guard next < end else {
+            cursor = end
+            return
+        }
+
+        let first = scalars[next]
+        let isCmdStart = (first >= "A" && first <= "Z")
+            || (first >= "a" && first <= "z")
+            || first == "@"
+        guard isCmdStart else {
+            cursor = scalars.index(after: next)
+            return
+        }
+
+        var cmdEnd = scalars.index(after: next)
+        while cmdEnd < end {
+            let c = scalars[cmdEnd]
+            let isCmdChar = (c >= "A" && c <= "Z")
+                || (c >= "a" && c <= "z")
+                || (c >= "0" && c <= "9")
+                || c == "@"
+            if !isCmdChar { break }
+            cmdEnd = scalars.index(after: cmdEnd)
+        }
+
+        let cmdName = String(scalars[next..<cmdEnd])
+        cursor = cmdEnd
+        let skipBraceGroups = nonBodyDirectiveCommands.contains(cmdName)
+
+        while true {
+            let saved = cursor
+            skipWhitespace(in: scalars, cursor: &cursor)
+            if cursor < end, scalars[cursor] == "[" {
+                skipBalancedGroup(in: scalars, cursor: &cursor, open: "[", close: "]")
+            } else if skipBraceGroups, cursor < end, scalars[cursor] == "{" {
+                skipBalancedGroup(in: scalars, cursor: &cursor, open: "{", close: "}")
+            } else {
+                cursor = saved
+                break
+            }
+        }
+    }
+
+    private static func skipBalancedGroup(
+        in scalars: String.UnicodeScalarView,
+        cursor: inout String.UnicodeScalarView.Index,
+        open: Unicode.Scalar,
+        close: Unicode.Scalar
+    ) {
+        let end = scalars.endIndex
+        guard cursor < end, scalars[cursor] == open else { return }
+        var depth = 1
+        var escaped = false
+        cursor = scalars.index(after: cursor)
+        while cursor < end, depth > 0 {
+            let s = scalars[cursor]
+            if escaped {
+                escaped = false
+            } else if s == "\\" {
+                escaped = true
+            } else if s == open {
+                depth += 1
+            } else if s == close {
+                depth -= 1
+            }
+            cursor = scalars.index(after: cursor)
+        }
+    }
+
+    private static func skipWhitespace(
+        in scalars: String.UnicodeScalarView,
+        cursor: inout String.UnicodeScalarView.Index
+    ) {
+        let end = scalars.endIndex
+        while cursor < end, CharacterSet.whitespacesAndNewlines.contains(scalars[cursor]) {
+            cursor = scalars.index(after: cursor)
+        }
     }
 }
 
@@ -268,6 +281,16 @@ enum CtexProjectScanner {
     ]
 
     static func scanDirectory(at url: URL) -> [ProjectFileNode] {
+        var visited = Set<URL>()
+        return scanDirectory(at: url, visitedCanonicalDirs: &visited)
+    }
+
+    private static func scanDirectory(at url: URL, visitedCanonicalDirs: inout Set<URL>) -> [ProjectFileNode] {
+        let canonical = ProjectFileService.canonicalURL(url)
+        guard visitedCanonicalDirs.insert(canonical).inserted else {
+            return []
+        }
+
         let fm = FileManager.default
         guard let entries = try? fm.contentsOfDirectory(
             at: url,
@@ -289,7 +312,7 @@ enum CtexProjectScanner {
             }
             .compactMap { item -> ProjectFileNode? in
                 if item.isDirectory {
-                    let children = scanDirectory(at: item.url)
+                    let children = scanDirectory(at: item.url, visitedCanonicalDirs: &visitedCanonicalDirs)
                     return ProjectFileNode(id: item.url, name: item.url.lastPathComponent, url: item.url, isDirectory: true, children: children)
                 }
                 let ext = item.url.pathExtension.lowercased()

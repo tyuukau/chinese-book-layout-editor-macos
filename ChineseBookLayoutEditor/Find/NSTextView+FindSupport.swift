@@ -24,14 +24,7 @@ extension NSTextView {
     }
 
     func updateBackgroundColor(_ color: NSColor, ranges: [NSRange]) {
-        guard let textStorage else { return }
-        let fullRange = NSRange(location: 0, length: textStorage.length)
-        for layoutManager in textStorage.layoutManagers {
-            layoutManager.removeTemporaryAttribute(.backgroundColor, forCharacterRange: fullRange)
-            for range in ranges where range.location != NSNotFound && NSMaxRange(range) <= fullRange.length {
-                layoutManager.addTemporaryAttribute(.backgroundColor, value: color, forCharacterRange: range)
-            }
-        }
+        updateBackgroundColors(ranges.map { ValueRange(value: color, range: $0) })
     }
 
     func updateBackgroundColors(_ colors: [ValueRange<NSColor>]) {
@@ -71,11 +64,12 @@ extension NSTextView {
         guard isEditable, !strings.isEmpty, let textStorage else { return false }
 
         let undoRanges = (rangesForUserTextChange ?? self.selectedRanges).map(\.rangeValue)
-        setSelectedRangesWithUndo(undoRanges)
 
         guard shouldChangeText(inRanges: ranges as [NSValue], replacementStrings: strings) else {
             return false
         }
+
+        setSelectedRangesWithUndo(undoRanges)
 
         if let actionName {
             undoManager?.setActionName(actionName)

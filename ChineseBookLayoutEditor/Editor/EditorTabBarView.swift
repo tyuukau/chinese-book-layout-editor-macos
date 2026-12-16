@@ -192,6 +192,23 @@ final class EditorTabBarView: NSView {
         clipsToBounds = true
         layer?.masksToBounds = true
 
+        configureScrollStrip()
+
+        if style == .standard {
+            setupStandardTrailingChrome()
+        } else {
+            NSLayoutConstraint.activate([
+                scrollView.topAnchor.constraint(equalTo: topAnchor),
+                scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
+                scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
+                scrollView.trailingAnchor.constraint(equalTo: trailingAnchor)
+            ])
+        }
+
+        observeScrollNotifications()
+    }
+
+    private func configureScrollStrip() {
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.wantsLayer = true
         scrollView.clipsToBounds = true
@@ -225,73 +242,68 @@ final class EditorTabBarView: NSView {
 
         scrollView.documentView = documentView
         addSubview(scrollView)
+    }
 
-        if style == .standard {
-            let trailingContainer = NSView()
-            trailingContainer.translatesAutoresizingMaskIntoConstraints = false
+    private func setupStandardTrailingChrome() {
+        let trailingContainer = NSView()
+        trailingContainer.translatesAutoresizingMaskIntoConstraints = false
 
-            let sep = NSView()
-            sep.wantsLayer = true
-            sep.layer?.backgroundColor = Self.dividerColor.cgColor
-            sep.translatesAutoresizingMaskIntoConstraints = false
-            trailingContainer.addSubview(sep)
-            self.trailingSeparator = sep
+        let sep = NSView()
+        sep.wantsLayer = true
+        sep.layer?.backgroundColor = Self.dividerColor.cgColor
+        sep.translatesAutoresizingMaskIntoConstraints = false
+        trailingContainer.addSubview(sep)
+        self.trailingSeparator = sep
 
-            let image = NSImage(systemSymbolName: "ellipsis.circle", accessibilityDescription: "Tab Actions")
-            let button = NSButton(image: image ?? NSImage(), target: self, action: #selector(showTabActionsMenu(_:)))
-            button.bezelStyle = .accessoryBar
-            button.isBordered = true
-            button.showsBorderOnlyWhileMouseInside = true
-            button.imagePosition = .imageOnly
-            button.controlSize = .small
-            button.toolTip = "Tab Actions"
-            button.translatesAutoresizingMaskIntoConstraints = false
-            trailingContainer.addSubview(button)
-            self.tabActionsButton = button
+        let image = NSImage(systemSymbolName: "ellipsis.circle", accessibilityDescription: "Tab Actions")
+        let button = NSButton(image: image ?? NSImage(), target: self, action: #selector(showTabActionsMenu(_:)))
+        button.bezelStyle = .accessoryBar
+        button.isBordered = true
+        button.showsBorderOnlyWhileMouseInside = true
+        button.imagePosition = .imageOnly
+        button.controlSize = .small
+        button.toolTip = "Tab Actions"
+        button.translatesAutoresizingMaskIntoConstraints = false
+        trailingContainer.addSubview(button)
+        self.tabActionsButton = button
 
-            NSLayoutConstraint.activate([
-                sep.leadingAnchor.constraint(equalTo: trailingContainer.leadingAnchor),
-                sep.centerYAnchor.constraint(equalTo: trailingContainer.centerYAnchor),
-                sep.widthAnchor.constraint(equalToConstant: 1),
-                sep.heightAnchor.constraint(equalToConstant: 14),
+        NSLayoutConstraint.activate([
+            sep.leadingAnchor.constraint(equalTo: trailingContainer.leadingAnchor),
+            sep.centerYAnchor.constraint(equalTo: trailingContainer.centerYAnchor),
+            sep.widthAnchor.constraint(equalToConstant: 1),
+            sep.heightAnchor.constraint(equalToConstant: 14),
 
-                button.leadingAnchor.constraint(equalTo: sep.trailingAnchor, constant: 4),
-                button.trailingAnchor.constraint(equalTo: trailingContainer.trailingAnchor, constant: -4),
-                button.centerYAnchor.constraint(equalTo: trailingContainer.centerYAnchor)
-            ])
+            button.leadingAnchor.constraint(equalTo: sep.trailingAnchor, constant: 4),
+            button.trailingAnchor.constraint(equalTo: trailingContainer.trailingAnchor, constant: -4),
+            button.centerYAnchor.constraint(equalTo: trailingContainer.centerYAnchor)
+        ])
 
-            addSubview(trailingContainer)
-            self.trailingActionsContainer = trailingContainer
+        addSubview(trailingContainer)
+        self.trailingActionsContainer = trailingContainer
 
-            let dividerOverlay = TabBarBottomDividerView()
-            dividerOverlay.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(dividerOverlay)
-            self.bottomDividerOverlay = dividerOverlay
+        let dividerOverlay = TabBarBottomDividerView()
+        dividerOverlay.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(dividerOverlay)
+        self.bottomDividerOverlay = dividerOverlay
 
-            NSLayoutConstraint.activate([
-                scrollView.topAnchor.constraint(equalTo: topAnchor),
-                scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
-                scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
-                scrollView.trailingAnchor.constraint(equalTo: trailingContainer.leadingAnchor),
+        NSLayoutConstraint.activate([
+            scrollView.topAnchor.constraint(equalTo: topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: trailingContainer.leadingAnchor),
 
-                trailingContainer.topAnchor.constraint(equalTo: topAnchor),
-                trailingContainer.bottomAnchor.constraint(equalTo: bottomAnchor),
-                trailingContainer.trailingAnchor.constraint(equalTo: trailingAnchor),
+            trailingContainer.topAnchor.constraint(equalTo: topAnchor),
+            trailingContainer.bottomAnchor.constraint(equalTo: bottomAnchor),
+            trailingContainer.trailingAnchor.constraint(equalTo: trailingAnchor),
 
-                dividerOverlay.leadingAnchor.constraint(equalTo: leadingAnchor),
-                dividerOverlay.trailingAnchor.constraint(equalTo: trailingAnchor),
-                dividerOverlay.bottomAnchor.constraint(equalTo: bottomAnchor),
-                dividerOverlay.heightAnchor.constraint(equalToConstant: 1)
-            ])
-        } else {
-            NSLayoutConstraint.activate([
-                scrollView.topAnchor.constraint(equalTo: topAnchor),
-                scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
-                scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
-                scrollView.trailingAnchor.constraint(equalTo: trailingAnchor)
-            ])
-        }
+            dividerOverlay.leadingAnchor.constraint(equalTo: leadingAnchor),
+            dividerOverlay.trailingAnchor.constraint(equalTo: trailingAnchor),
+            dividerOverlay.bottomAnchor.constraint(equalTo: bottomAnchor),
+            dividerOverlay.heightAnchor.constraint(equalToConstant: 1)
+        ])
+    }
 
+    private func observeScrollNotifications() {
         boundsObserver = NotificationCenter.default.addObserver(
             forName: NSView.boundsDidChangeNotification,
             object: scrollView.contentView,
@@ -536,20 +548,20 @@ final class EditorTabBarView: NSView {
     private func scrollTabIntoView(_ tabView: NSView) {
         let visible = scrollView.documentVisibleRect
         let tabFrame = tabView.frame
+        let targetX: CGFloat?
         if tabFrame.minX < visible.minX {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.15
-                scrollView.contentView.animator().setBoundsOrigin(NSPoint(x: tabFrame.minX, y: 0))
-            }
-            scrollView.reflectScrolledClipView(scrollView.contentView)
+            targetX = tabFrame.minX
         } else if tabFrame.maxX > visible.maxX {
-            let nextX = max(0, tabFrame.maxX - visible.width)
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.15
-                scrollView.contentView.animator().setBoundsOrigin(NSPoint(x: nextX, y: 0))
-            }
-            scrollView.reflectScrolledClipView(scrollView.contentView)
+            targetX = max(0, tabFrame.maxX - visible.width)
+        } else {
+            targetX = nil
         }
+        guard let targetX else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.15
+            scrollView.contentView.animator().setBoundsOrigin(NSPoint(x: targetX, y: 0))
+        }
+        scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
     private func updateBottomDividerCutout() {
@@ -572,46 +584,68 @@ final class EditorTabBarView: NSView {
     // MARK: - Tab Actions Menu (.standard)
 
     @objc private func showTabActionsMenu(_ sender: NSButton) {
-        menuHandlers.removeAll()
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        var nextTag = 1
-
-        func addItem(title: String, isEnabled: Bool, handler: @escaping () -> Void) {
-            let item = NSMenuItem(title: title, action: #selector(handleTabActionsMenuItem(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = nextTag
-            item.isEnabled = isEnabled
-            menuHandlers[nextTag] = handler
-            nextTag += 1
-            menu.addItem(item)
-        }
+        let builder = TabClosureMenuBuilder(
+            target: self,
+            action: #selector(handleTabActionsMenuItem(_:))
+        )
 
         let buffers = state.openBuffers
         let hasCleanBuffers = buffers.contains { !$0.isDirty }
 
-        addItem(title: "Save All", isEnabled: state.hasDirtyBuffers) { [actions] in
+        builder.addItem(title: "Save All", isEnabled: state.hasDirtyBuffers) { [actions] in
             actions.onSaveAll()
         }
-        menu.addItem(.separator())
+        builder.addSeparator()
         if let activeID = state.activeBufferID {
-            addItem(title: "Close Others", isEnabled: buffers.count > 1) { [actions] in
+            builder.addItem(title: "Close Others", isEnabled: buffers.count > 1) { [actions] in
                 actions.onCloseOthers(activeID)
             }
         }
-        addItem(title: "Close Saved", isEnabled: hasCleanBuffers) { [actions] in
+        builder.addItem(title: "Close Saved", isEnabled: hasCleanBuffers) { [actions] in
             actions.onCloseSaved()
         }
-        addItem(title: "Close All", isEnabled: !buffers.isEmpty) { [actions] in
+        builder.addItem(title: "Close All", isEnabled: !buffers.isEmpty) { [actions] in
             actions.onCloseAll()
         }
 
+        menuHandlers = builder.handlers
         let origin = NSPoint(x: 0, y: sender.isFlipped ? sender.bounds.maxY + 2 : -2)
-        menu.popUp(positioning: nil, at: origin, in: sender)
+        builder.menu.popUp(positioning: nil, at: origin, in: sender)
     }
 
     @objc private func handleTabActionsMenuItem(_ sender: NSMenuItem) {
         menuHandlers[sender.tag]?()
+    }
+}
+
+@MainActor
+private final class TabClosureMenuBuilder {
+    let menu: NSMenu
+    private(set) var handlers: [Int: () -> Void] = [:]
+    private weak var target: AnyObject?
+    private let action: Selector
+    private var nextTag = 1
+
+    init(target: AnyObject, action: Selector) {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        self.menu = menu
+        self.target = target
+        self.action = action
+    }
+
+    func addItem(title: String, isEnabled: Bool = true, handler: @escaping () -> Void) {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = target
+        item.tag = nextTag
+        item.isEnabled = isEnabled
+        handlers[nextTag] = handler
+        nextTag += 1
+        menu.addItem(item)
+    }
+
+    func addSeparator() {
+        menu.addItem(.separator())
     }
 }
 
@@ -777,24 +811,33 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
         wantsLayer = true
         translatesAutoresizingMaskIntoConstraints = false
 
-        if style == .standard && isActive {
-            if #unavailable(macOS 26.0) {
-                let blur = NSVisualEffectView()
-                blur.material = .headerView
-                blur.blendingMode = .withinWindow
-                blur.state = .followsWindowActiveState
-                blur.translatesAutoresizingMaskIntoConstraints = false
-                addSubview(blur)
-                NSLayoutConstraint.activate([
-                    blur.topAnchor.constraint(equalTo: topAnchor),
-                    blur.bottomAnchor.constraint(equalTo: bottomAnchor),
-                    blur.leadingAnchor.constraint(equalTo: leadingAnchor),
-                    blur.trailingAnchor.constraint(equalTo: trailingAnchor)
-                ])
-                legacyBlurView = blur
-            }
-        }
+        setupLegacyBlurIfNeeded()
+        let contentStack = makeContentStack(title: title)
+        installContentStack(contentStack)
+        setupSeparators()
+        applyColors()
+    }
 
+    private func setupLegacyBlurIfNeeded() {
+        guard style == .standard && isActive else { return }
+        if #unavailable(macOS 26.0) {
+            let blur = NSVisualEffectView()
+            blur.material = .headerView
+            blur.blendingMode = .withinWindow
+            blur.state = .followsWindowActiveState
+            blur.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(blur)
+            NSLayoutConstraint.activate([
+                blur.topAnchor.constraint(equalTo: topAnchor),
+                blur.bottomAnchor.constraint(equalTo: bottomAnchor),
+                blur.leadingAnchor.constraint(equalTo: leadingAnchor),
+                blur.trailingAnchor.constraint(equalTo: trailingAnchor)
+            ])
+            legacyBlurView = blur
+        }
+    }
+
+    private func makeContentStack(title: String) -> NSStackView {
         titleLabel.stringValue = title
         titleLabel.font = .systemFont(ofSize: 11.5, weight: isActive ? .medium : .regular)
         titleLabel.textColor = isActive ? .labelColor : .secondaryLabelColor
@@ -827,7 +870,10 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
         contentStack.alignment = .centerY
         contentStack.spacing = 5
         contentStack.translatesAutoresizingMaskIntoConstraints = false
+        return contentStack
+    }
 
+    private func installContentStack(_ contentStack: NSStackView) {
         if style == .compactToolbar && isActive, #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
             glass.style = .regular
@@ -879,7 +925,9 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
                 contentStack.centerYAnchor.constraint(equalTo: centerYAnchor)
             ])
         }
+    }
 
+    private func setupSeparators() {
         if style == .standard && isActive {
             let top = makeSeparatorLine()
             addSubview(top)
@@ -937,8 +985,6 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
             ])
             trailingSeparator = trailing
         }
-
-        applyColors()
     }
 
     private func makeSeparatorLine() -> NSView {
@@ -1113,34 +1159,25 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
     // MARK: - Context Menu
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        contextMenuHandlers.removeAll()
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        var nextTag = 1
-
-        func addItem(title: String, isEnabled: Bool = true, handler: @escaping () -> Void) {
-            let item = NSMenuItem(title: title, action: #selector(handleContextMenuItem(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = nextTag
-            item.isEnabled = isEnabled
-            contextMenuHandlers[nextTag] = handler
-            nextTag += 1
-            menu.addItem(item)
-        }
+        let builder = TabClosureMenuBuilder(
+            target: self,
+            action: #selector(handleContextMenuItem(_:))
+        )
 
         let id = buffer.id
         let url = buffer.url
-        addItem(title: "Close") { [actions] in actions.onClose(id) }
-        addItem(title: "Close Others", isEnabled: canCloseOthers) { [actions] in actions.onCloseOthers(id) }
-        addItem(title: "Close Saved", isEnabled: hasCleanBuffers) { [actions] in actions.onCloseSaved() }
-        addItem(title: "Close All") { [actions] in actions.onCloseAll() }
-        menu.addItem(.separator())
-        addItem(title: "Save", isEnabled: buffer.isDirty) { [actions] in actions.onSave(id) }
-        addItem(title: "Save All", isEnabled: hasAnyDirtyBuffers) { [actions] in actions.onSaveAll() }
-        menu.addItem(.separator())
-        addItem(title: "Reveal in Finder") { [actions] in actions.onRevealInFinder(url) }
+        builder.addItem(title: "Close") { [actions] in actions.onClose(id) }
+        builder.addItem(title: "Close Others", isEnabled: canCloseOthers) { [actions] in actions.onCloseOthers(id) }
+        builder.addItem(title: "Close Saved", isEnabled: hasCleanBuffers) { [actions] in actions.onCloseSaved() }
+        builder.addItem(title: "Close All") { [actions] in actions.onCloseAll() }
+        builder.addSeparator()
+        builder.addItem(title: "Save", isEnabled: buffer.isDirty) { [actions] in actions.onSave(id) }
+        builder.addItem(title: "Save All", isEnabled: hasAnyDirtyBuffers) { [actions] in actions.onSaveAll() }
+        builder.addSeparator()
+        builder.addItem(title: "Reveal in Finder") { [actions] in actions.onRevealInFinder(url) }
 
-        return menu
+        contextMenuHandlers = builder.handlers
+        return builder.menu
     }
 
     @objc private func handleContextMenuItem(_ sender: NSMenuItem) {

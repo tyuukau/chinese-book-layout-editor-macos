@@ -15,6 +15,7 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
     var completionRequestID: UInt64 = 0
     var hoverDwellTask: Task<Void, Never>?
     var hoverRequestID: UInt64 = 0
+    var fontSetupTask: Task<Void, Never>?
     var isApplyingCompletion = false
     private var isSwitchingBuffer = false
     private var undoManagersByBufferID: [UUID: UndoManager] = [:]
@@ -42,6 +43,7 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
     isolated deinit {
         completionTask?.cancel()
         hoverDwellTask?.cancel()
+        fontSetupTask?.cancel()
         completionController.dismiss()
         hoverController.dismiss()
         if let scrollBoundsObserver {
@@ -279,13 +281,15 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
 
     func applyEditorSettings() {
         let settings = AppSettings.shared
-        textView.editorFont = settings.resolvedEditorFont
-        textView.lineHeightMultiple = settings.editorLineHeight
-        textView.usesAntialias = settings.editorAntialias
-        textView.usesLigatures = settings.editorLigatures
-        textView.tabWidth = settings.editorTabWidth
-        textView.highlightsCurrentLines = settings.highlightsCurrentLine
-        textView.wrapsLines = settings.editorLineWrap
+        textView.updateTypography(
+            font: settings.resolvedEditorFont,
+            lineHeightMultiple: settings.editorLineHeight,
+            usesAntialias: settings.editorAntialias,
+            usesLigatures: settings.editorLigatures,
+            tabWidth: settings.editorTabWidth,
+            highlightsCurrentLines: settings.highlightsCurrentLine,
+            wrapsLines: settings.editorLineWrap
+        )
         scrollView.rulersVisible = settings.showsLineNumbers
         lineNumberView?.updateThickness()
     }
@@ -522,15 +526,18 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
         lineNumberView?.needsDisplay = true
     }
 
+    private func relocateCaretIfHiddenByFold() {
+        let sel = textView.selectedRange()
+        if sel.length == 0, let fold = foldingState.foldedRange(containing: sel.location) {
+            textView.setSelectedRange(NSRange(location: fold.range.location, length: 0))
+        }
+    }
+
     func toggleFold(atLine line: Int) {
         let wasFolded = foldingState.isFolded(atLine: line)
         guard let invalidated = foldingState.toggleFold(atLine: line) else { return }
-        // If folding hid the current caret, move caret to the fold anchor so it stays visible.
         if !wasFolded {
-            let sel = textView.selectedRange()
-            if sel.length == 0, let fold = foldingState.foldedRange(containing: sel.location) {
-                textView.setSelectedRange(NSRange(location: fold.range.location, length: 0))
-            }
+            relocateCaretIfHiddenByFold()
         }
         applyFoldingInvalidation(invalidated)
     }
@@ -541,10 +548,7 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
               let invalidated = foldingState.fold(atLine: region.startLine) else {
             return
         }
-        let sel = textView.selectedRange()
-        if sel.length == 0, let fold = foldingState.foldedRange(containing: sel.location) {
-            textView.setSelectedRange(NSRange(location: fold.range.location, length: 0))
-        }
+        relocateCaretIfHiddenByFold()
         applyFoldingInvalidation(invalidated)
     }
 
@@ -559,10 +563,7 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
 
     func foldAll() {
         guard let invalidated = foldingState.foldAll() else { return }
-        let sel = textView.selectedRange()
-        if sel.length == 0, let fold = foldingState.foldedRange(containing: sel.location) {
-            textView.setSelectedRange(NSRange(location: fold.range.location, length: 0))
-        }
+        relocateCaretIfHiddenByFold()
         applyFoldingInvalidation(invalidated)
     }
 
@@ -631,26 +632,11 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
     }
 
     func updateCursorPosition() {
-        let string = textView.string
-        let selected = textView.selectedRange()
-        let utf16 = string.utf16
-        let clampedUTF16 = min(selected.location, utf16.count)
-        var line = 1
-        var lastNewlineOffset = -1
-        var offset = 0
-        for unit in utf16 {
-            if offset >= clampedUTF16 { break }
-            if unit == 0x0A {
-                line += 1
-                lastNewlineOffset = offset
-            }
-            offset += 1
-        }
-        let lineStartUTF16 = lastNewlineOffset + 1
-        let startIdx = utf16.index(utf16.startIndex, offsetBy: lineStartUTF16)
-        let caretIdx = utf16.index(utf16.startIndex, offsetBy: clampedUTF16)
-        let colCount = string[startIdx..<caretIdx].count
-        document.state.cursorLine = line
-        document.state.cursorColumn = colCount + 1
+        let pos = CtexTextUtilities.lineAndColumn(
+            in: textView.string,
+            atUTF16Offset: textView.selectedRange().location
+        )
+        document.state.cursorLine = pos.line
+        document.state.cursorColumn = pos.column
     }
 }

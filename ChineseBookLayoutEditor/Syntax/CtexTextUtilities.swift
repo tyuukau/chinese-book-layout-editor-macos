@@ -24,10 +24,40 @@ enum CtexTextUtilities {
         return result
     }
 
+    /// Splits `text` into lines normalizing `\r\n` and `\r` to `\n` so CRLF files never double-count lines.
+    static func splitLines(_ text: String) -> [String] {
+        text.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .components(separatedBy: "\n")
+    }
+
     /// Strips unescaped `% ...` line comments from every line in `text`.
     static func stripAllComments(from text: String) -> String {
-        text.components(separatedBy: .newlines)
+        splitLines(text)
             .map(stripLineComment)
             .joined(separator: "\n")
+    }
+
+    /// Computes 1-based line number and 1-based Character column at a UTF-16 offset,
+    /// handling `\n`, `\r\n`, and `\r` consistently via `NSString.lineRange(for:)`.
+    static func lineAndColumn(in text: String, atUTF16Offset offset: Int) -> (line: Int, column: Int) {
+        let nsText = text as NSString
+        let clamped = max(0, min(offset, nsText.length))
+        var line = 1
+        var lineStart = 0
+        while lineStart < clamped {
+            let lineRange = nsText.lineRange(for: NSRange(location: lineStart, length: 0))
+            if NSMaxRange(lineRange) <= clamped {
+                line += 1
+                lineStart = NSMaxRange(lineRange)
+            } else {
+                break
+            }
+        }
+        let utf16 = text.utf16
+        let startIdx = utf16.index(utf16.startIndex, offsetBy: lineStart)
+        let caretIdx = utf16.index(utf16.startIndex, offsetBy: clamped)
+        let colCount = text[startIdx..<caretIdx].count
+        return (line, colCount + 1)
     }
 }

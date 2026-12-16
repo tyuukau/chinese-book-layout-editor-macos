@@ -303,76 +303,92 @@ final class MainSplitViewController: NSSplitViewController {
     func jumpToInspectorItem(_ item: GlyphInspectorItem) {
         let activePath = activeRelativeFilePath()
         let targetFile = item.file ?? activePath
+        switchToProjectFileIfNeeded(relativePath: targetFile, activePath: activePath)
 
-        if let targetFile, targetFile != activePath, let root = document.state.projectRootURL {
-            let targetURL = root.appendingPathComponent(targetFile).standardizedFileURL
-            if FileManager.default.fileExists(atPath: targetURL.path) {
-                try? document.switchToProjectFile(at: targetURL)
-            }
-        }
-
-        if let line = item.line, line > 0 {
-            let syncTarget = PreviewSyncTarget(
-                file: item.file,
-                line: line,
-                charIndex: item.charIndex
-            )
-            previewViewController.highlightTargets(
-                [syncTarget],
-                activeFile: targetFile,
-                showOverlay: true
-            )
+        guard let line = item.line, line > 0 else {
             if let pageIndex = item.pageIndex {
                 document.state.currentPage = pageIndex + 1
+                document.state.requestedScrollPage = pageIndex + 1
             }
+            return
+        }
 
-            let expectedBufferID = document.state.activeBufferID
-            let docText = document.state.text
-            let fallbackLine = item.effectiveDisplayLine ?? line
-            let targetChar = item.character
-
-            goToSourceTask?.cancel()
-            goToSourceTask = Task { @MainActor [weak self] in
-                guard let self else { return }
-                let resolvedRange = try? await WoodblockJSEngine.shared.findSourceRange(
-                    docText: docText,
-                    sources: [syncTarget]
-                )
-                guard !Task.isCancelled,
-                      self.document.state.activeBufferID == expectedBufferID,
-                      self.document.state.text == docText else {
-                    return
-                }
-
-                let finalRange = resolvedRange ?? Self.characterRange(
-                    of: targetChar,
-                    onLine: fallbackLine,
-                    in: docText
-                )
-
-                if let range = finalRange {
-                    let textView = self.textEditorViewController.textView
-                    if let lineRectInTextView = self.textEditorViewController.selectAndRevealRange(range) {
-                        textView.showFindIndicator(for: range)
-                        let hostView = self.view
-                        let lineRectInHost = textView.convert(lineRectInTextView, to: hostView)
-                        let editorFrameInHost = self.textEditorViewController.view.convert(
-                            self.textEditorViewController.view.bounds,
-                            to: hostView
-                        )
-                        GoToSourceIndicatorView.show(
-                            in: hostView,
-                            editorFrameInHost: editorFrameInHost,
-                            lineRectInHost: lineRectInHost
-                        )
-                    }
-                } else {
-                    self.textEditorViewController.jumpTo(line: fallbackLine)
-                }
-            }
-        } else if let pageIndex = item.pageIndex {
+        let syncTarget = PreviewSyncTarget(
+            file: item.file,
+            line: line,
+            charIndex: item.charIndex
+        )
+        previewViewController.highlightTargets(
+            [syncTarget],
+            activeFile: targetFile,
+            showOverlay: true
+        )
+        if let pageIndex = item.pageIndex {
             document.state.currentPage = pageIndex + 1
-            document.state.requestedScrollPage = pageIndex + 1
+        }
+
+        revealInspectorSourceLocation(
+            syncTarget: syncTarget,
+            targetChar: item.character,
+            fallbackLine: item.effectiveDisplayLine ?? line
+        )
+    }
+
+    private func switchToProjectFileIfNeeded(relativePath: String?, activePath: String?) {
+        guard let relativePath, relativePath != activePath, let root = document.state.projectRootURL else {
+            return
+        }
+        let targetURL = root.appendingPathComponent(relativePath).standardizedFileURL
+        if FileManager.default.fileExists(atPath: targetURL.path) {
+            try? document.switchToProjectFile(at: targetURL)
+        }
+    }
+
+    private func revealInspectorSourceLocation(
+        syncTarget: PreviewSyncTarget,
+        targetChar: String,
+        fallbackLine: Int
+    ) {
+        let expectedBufferID = document.state.activeBufferID
+        let docText = document.state.text
+
+        goToSourceTask?.cancel()
+        goToSourceTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let resolvedRange = try? await WoodblockJSEngine.shared.findSourceRange(
+                docText: docText,
+                sources: [syncTarget]
+            )
+            guard !Task.isCancelled,
+                  self.document.state.activeBufferID == expectedBufferID,
+                  self.document.state.text == docText else {
+                return
+            }
+
+            let finalRange = resolvedRange ?? Self.characterRange(
+                of: targetChar,
+                onLine: fallbackLine,
+                in: docText
+            )
+
+            guard let range = finalRange else {
+                self.textEditorViewController.jumpTo(line: fallbackLine)
+                return
+            }
+            let textView = self.textEditorViewController.textView
+            guard let lineRectInTextView = self.textEditorViewController.selectAndRevealRange(range) else { return }
+            textView.showFindIndicator(for: range)
+            let hostView = self.view
+            let lineRectInHost = textView.convert(lineRectInTextView, to: hostView)
+            let editorFrameInHost = self.textEditorViewController.view.convert(
+                self.textEditorViewController.view.bounds,
+                to: hostView
+            )
+            GoToSourceIndicatorView.show(
+                in: hostView,
+                editorFrameInHost: editorFrameInHost,
+                lineRectInHost: lineRectInHost
+            )
         }
     }
 

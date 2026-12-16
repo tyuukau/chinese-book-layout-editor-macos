@@ -348,14 +348,17 @@ private enum AnnotationSVGLoader {
     }
 
     private static func padSVGViewBox(_ svg: String, fraction: Double) -> String {
-        guard let attrRange = svg.range(of: #"viewBox="([^"]+)""#, options: .regularExpression) else {
+        guard let attrRange = svg.range(of: #"viewBox\s*=\s*(?:"([^"]+)"|'([^']+)')"#, options: .regularExpression) else {
             return svg
         }
         let attr = String(svg[attrRange])
-        let inner = attr
-            .replacingOccurrences(of: "viewBox=\"", with: "")
-            .replacingOccurrences(of: "\"", with: "")
-        let nums = inner.split(whereSeparator: { $0.isWhitespace }).compactMap { Double($0) }
+        guard let firstQuote = attr.firstIndex(where: { $0 == "\"" || $0 == "'" }),
+              let lastQuote = attr.lastIndex(where: { $0 == "\"" || $0 == "'" }),
+              firstQuote < lastQuote else {
+            return svg
+        }
+        let inner = attr[attr.index(after: firstQuote)..<lastQuote]
+        let nums = inner.split(whereSeparator: { $0.isWhitespace || $0 == "," }).compactMap { Double($0) }
         guard nums.count == 4 else { return svg }
 
         let pad = max(nums[2], nums[3]) * fraction

@@ -146,33 +146,6 @@ final class SidebarViewController: NSViewController, NSSplitViewDelegate {
     }
 
     private func setupFilesAndOutlineSplitView() {
-        let actions = ProjectFileActions(
-            onNewFile: { [weak self] dir in
-                self?.createUntitledFile(in: dir)
-            },
-            onNewFolder: { [weak self] dir in
-                self?.createUntitledFolder(in: dir)
-            },
-            onRename: { [weak self] url in
-                self?.promptRename(itemAt: url)
-            },
-            onMove: { [weak self] url in
-                self?.promptMove(itemAt: url)
-            },
-            onMoveToDirectory: { [weak self] url, targetDir in
-                self?.performMove(itemAt: url, toDirectory: targetDir)
-            },
-            onDuplicate: { [weak self] url in
-                self?.performDuplicate(itemAt: url)
-            },
-            onTrash: { [weak self] url in
-                self?.promptTrash(itemAt: url)
-            },
-            onRevealInFinder: { [weak self] url in
-                self?.revealInFinder(url: url)
-            }
-        )
-
         let filesController = ProjectFilesOutlineViewController(
             onOpenFile: { [weak self] url in
                 self?.openProjectFile(url, line: nil)
@@ -180,7 +153,7 @@ final class SidebarViewController: NSViewController, NSSplitViewDelegate {
             onSelectNode: { [weak self] url in
                 self?.selectedNodeURL = url
             },
-            actions: actions
+            actions: makeProjectFileActions()
         )
         filesController.onCreateNewFile = { [weak self] in
             self?.handleNewFileButton(nil)
@@ -199,41 +172,13 @@ final class SidebarViewController: NSViewController, NSSplitViewDelegate {
         addChild(outlineController)
         self.documentOutlineController = outlineController
 
-        // Files pane
-        let filesPane = NSView()
-        filesPane.translatesAutoresizingMaskIntoConstraints = false
-
-        let filesScrollView = filesController.view
-        filesScrollView.translatesAutoresizingMaskIntoConstraints = false
-
         let filesEmpty = SidebarEmptyStateView(
             symbolName: "folder.badge.questionmark",
             title: "No Project Folder",
             description: "Open a .ctex project folder (⇧⌘O) or a file inside a project."
         )
         self.filesEmptyStateView = filesEmpty
-
-        filesPane.addSubview(filesScrollView)
-        filesPane.addSubview(filesEmpty)
-
-        NSLayoutConstraint.activate([
-            filesScrollView.topAnchor.constraint(equalTo: filesPane.topAnchor),
-            filesScrollView.leadingAnchor.constraint(equalTo: filesPane.leadingAnchor),
-            filesScrollView.trailingAnchor.constraint(equalTo: filesPane.trailingAnchor),
-            filesScrollView.bottomAnchor.constraint(equalTo: filesPane.bottomAnchor),
-
-            filesEmpty.topAnchor.constraint(equalTo: filesPane.topAnchor, constant: 34),
-            filesEmpty.leadingAnchor.constraint(equalTo: filesPane.leadingAnchor),
-            filesEmpty.trailingAnchor.constraint(equalTo: filesPane.trailingAnchor),
-            filesEmpty.bottomAnchor.constraint(equalTo: filesPane.bottomAnchor)
-        ])
-
-        // Outline pane
-        let outlinePane = NSView()
-        outlinePane.translatesAutoresizingMaskIntoConstraints = false
-
-        let outlineScrollView = outlineController.view
-        outlineScrollView.translatesAutoresizingMaskIntoConstraints = false
+        let filesPane = makeSidebarPane(contentView: filesController.view, emptyView: filesEmpty)
 
         let outlineEmpty = SidebarEmptyStateView(
             symbolName: "list.bullet.rectangle",
@@ -241,21 +186,7 @@ final class SidebarViewController: NSViewController, NSSplitViewDelegate {
             description: "Add \\title, \\juan, \\chapter, or \\section commands to see structure."
         )
         self.outlineEmptyStateView = outlineEmpty
-
-        outlinePane.addSubview(outlineScrollView)
-        outlinePane.addSubview(outlineEmpty)
-
-        NSLayoutConstraint.activate([
-            outlineScrollView.topAnchor.constraint(equalTo: outlinePane.topAnchor),
-            outlineScrollView.leadingAnchor.constraint(equalTo: outlinePane.leadingAnchor),
-            outlineScrollView.trailingAnchor.constraint(equalTo: outlinePane.trailingAnchor),
-            outlineScrollView.bottomAnchor.constraint(equalTo: outlinePane.bottomAnchor),
-
-            outlineEmpty.topAnchor.constraint(equalTo: outlinePane.topAnchor, constant: 34),
-            outlineEmpty.leadingAnchor.constraint(equalTo: outlinePane.leadingAnchor),
-            outlineEmpty.trailingAnchor.constraint(equalTo: outlinePane.trailingAnchor),
-            outlineEmpty.bottomAnchor.constraint(equalTo: outlinePane.bottomAnchor)
-        ])
+        let outlinePane = makeSidebarPane(contentView: outlineController.view, emptyView: outlineEmpty)
 
         let splitView = NSSplitView()
         splitView.translatesAutoresizingMaskIntoConstraints = false
@@ -265,6 +196,40 @@ final class SidebarViewController: NSViewController, NSSplitViewDelegate {
         splitView.addArrangedSubview(filesPane)
         splitView.addArrangedSubview(outlinePane)
         self.filesOutlineSplitView = splitView
+    }
+
+    private func makeProjectFileActions() -> ProjectFileActions {
+        ProjectFileActions(
+            onNewFile: { [weak self] dir in self?.createUntitledFile(in: dir) },
+            onNewFolder: { [weak self] dir in self?.createUntitledFolder(in: dir) },
+            onRename: { [weak self] url in self?.promptRename(itemAt: url) },
+            onMove: { [weak self] url in self?.promptMove(itemAt: url) },
+            onMoveToDirectory: { [weak self] url, targetDir in self?.performMove(itemAt: url, toDirectory: targetDir) },
+            onDuplicate: { [weak self] url in self?.performDuplicate(itemAt: url) },
+            onTrash: { [weak self] url in self?.promptTrash(itemAt: url) },
+            onRevealInFinder: { [weak self] url in self?.revealInFinder(url: url) }
+        )
+    }
+
+    private func makeSidebarPane(contentView: NSView, emptyView: NSView) -> NSView {
+        let pane = NSView()
+        pane.translatesAutoresizingMaskIntoConstraints = false
+        contentView.translatesAutoresizingMaskIntoConstraints = false
+        pane.addSubview(contentView)
+        pane.addSubview(emptyView)
+
+        NSLayoutConstraint.activate([
+            contentView.topAnchor.constraint(equalTo: pane.topAnchor),
+            contentView.leadingAnchor.constraint(equalTo: pane.leadingAnchor),
+            contentView.trailingAnchor.constraint(equalTo: pane.trailingAnchor),
+            contentView.bottomAnchor.constraint(equalTo: pane.bottomAnchor),
+
+            emptyView.topAnchor.constraint(equalTo: pane.topAnchor, constant: 34),
+            emptyView.leadingAnchor.constraint(equalTo: pane.leadingAnchor),
+            emptyView.trailingAnchor.constraint(equalTo: pane.trailingAnchor),
+            emptyView.bottomAnchor.constraint(equalTo: pane.bottomAnchor)
+        ])
+        return pane
     }
 
     @objc private func handleTabSegmentChanged(_ sender: NSSegmentedControl) {
@@ -287,67 +252,8 @@ final class SidebarViewController: NSViewController, NSSplitViewDelegate {
         if segmentedControl?.selectedSegment != tab.rawValue {
             segmentedControl?.selectedSegment = tab.rawValue
         }
-        guard let container = contentContainer else { return }
-
-        let nextView: NSView
-        switch tab {
-        case .files:
-            guard let split = filesOutlineSplitView else { return }
-            nextView = split
-        case .search:
-            let controller = searchHostingController ?? {
-                let hc = NSHostingController(rootView: makeSearchView())
-                hc.sizingOptions = []
-                hc.safeAreaRegions = []
-                addChild(hc)
-                self.searchHostingController = hc
-                return hc
-            }()
-            nextView = controller.view
-        case .problems:
-            let controller = problemsHostingController ?? {
-                let hc = NSHostingController(
-                    rootView: SidebarProblemsView(
-                        state: document.state,
-                        onOpenFileAtLine: { [weak self] url, line in
-                            self?.openProjectFile(url, line: line)
-                        },
-                        onJumpToLine: { [weak self] line in
-                            self?.jumpToLine(line)
-                        }
-                    )
-                )
-                hc.sizingOptions = []
-                hc.safeAreaRegions = []
-                addChild(hc)
-                self.problemsHostingController = hc
-                return hc
-            }()
-            nextView = controller.view
-        case .character:
-            let controller = inspectorHostingController ?? {
-                let hc = NSHostingController(
-                    rootView: CharacterInspectorView(
-                        state: document.state,
-                        onOpenFileAtLine: { [weak self] url, line in
-                            self?.openProjectFile(url, line: line)
-                        },
-                        onJumpToLine: { [weak self] line in
-                            self?.jumpToLine(line)
-                        },
-                        onSelectItem: { [weak self] item in
-                            self?.onSelectInspectorItem?(item)
-                        }
-                    )
-                )
-                hc.sizingOptions = []
-                hc.safeAreaRegions = []
-                addChild(hc)
-                self.inspectorHostingController = hc
-                return hc
-            }()
-            nextView = controller.view
-        }
+        guard let container = contentContainer,
+              let nextView = contentView(for: tab) else { return }
 
         if activeContentView === nextView { return }
         activeContentView?.removeFromSuperview()
@@ -361,6 +267,46 @@ final class SidebarViewController: NSViewController, NSSplitViewDelegate {
             nextView.bottomAnchor.constraint(equalTo: container.bottomAnchor)
         ])
         activeContentView = nextView
+    }
+
+    private func contentView(for tab: SidebarTab) -> NSView? {
+        switch tab {
+        case .files:
+            return filesOutlineSplitView
+        case .search:
+            let controller = searchHostingController ?? attachHostingController(makeSearchView())
+            searchHostingController = controller
+            return controller.view
+        case .problems:
+            let controller = problemsHostingController ?? attachHostingController(
+                SidebarProblemsView(
+                    state: document.state,
+                    onOpenFileAtLine: { [weak self] url, line in self?.openProjectFile(url, line: line) },
+                    onJumpToLine: { [weak self] line in self?.jumpToLine(line) }
+                )
+            )
+            problemsHostingController = controller
+            return controller.view
+        case .character:
+            let controller = inspectorHostingController ?? attachHostingController(
+                CharacterInspectorView(
+                    state: document.state,
+                    onOpenFileAtLine: { [weak self] url, line in self?.openProjectFile(url, line: line) },
+                    onJumpToLine: { [weak self] line in self?.jumpToLine(line) },
+                    onSelectItem: { [weak self] item in self?.onSelectInspectorItem?(item) }
+                )
+            )
+            inspectorHostingController = controller
+            return controller.view
+        }
+    }
+
+    private func attachHostingController<Content: View>(_ rootView: Content) -> NSHostingController<Content> {
+        let controller = NSHostingController(rootView: rootView)
+        controller.sizingOptions = []
+        controller.safeAreaRegions = []
+        addChild(controller)
+        return controller
     }
 
     private func makeSearchView() -> SidebarSearchView {
@@ -588,54 +534,18 @@ final class SidebarViewController: NSViewController, NSSplitViewDelegate {
         var totalReplacedFiles = 0
 
         for group in groups {
+            let replacedCount: Int
             if group.isCurrentBuffer {
-                let text = document.state.text
-                let textFind = TextFind(for: text, pattern: pattern, lineEnding: FindLineEnding.detect(in: text))
-                var count = 0
-                if let result = try? textFind.replaceAll(with: replacement, using: { _, _ in count += 1 }),
-                   !result.replacementItems.isEmpty,
-                   onReplaceInActiveBuffer?(
-                       result.replacementItems.map(\.value),
-                       result.replacementItems.map(\.range),
-                       "Replace All in Project"
-                   ) == true
-                {
-                    totalReplacedMatches += count
-                    totalReplacedFiles += 1
-                }
-                continue
-            }
-
-            guard let url = group.fileURL else { continue }
-            let isOpenTab = document.state.buffer(for: url) != nil
-            let currentText: String
-            if let openBuffer = document.state.buffer(for: url) {
-                currentText = openBuffer.content
-            } else if let diskText = try? String(contentsOf: url, encoding: .utf8) {
-                currentText = diskText
+                replacedCount = replaceAllInActiveBuffer(pattern: pattern, replacement: replacement)
+            } else if let url = group.fileURL {
+                replacedCount = replaceAllInProjectFile(at: url, pattern: pattern, replacement: replacement)
             } else {
-                continue
+                replacedCount = 0
             }
 
-            let textFind = TextFind(for: currentText, pattern: pattern, lineEnding: FindLineEnding.detect(in: currentText))
-            var count = 0
-            guard let result = try? textFind.replaceAll(with: replacement, using: { _, _ in count += 1 }),
-                  let fullReplacement = result.replacementItems.first,
-                  count > 0
-            else { continue }
-
-            if isOpenTab {
-                document.state.updateOpenBufferContent(for: url, newContent: fullReplacement.value)
-                totalReplacedMatches += count
+            if replacedCount > 0 {
+                totalReplacedMatches += replacedCount
                 totalReplacedFiles += 1
-            } else {
-                do {
-                    try fullReplacement.value.write(to: url, atomically: true, encoding: .utf8)
-                    totalReplacedMatches += count
-                    totalReplacedFiles += 1
-                } catch {
-                    NSApp.presentError(error)
-                }
             }
         }
 
@@ -643,6 +553,53 @@ final class SidebarViewController: NSViewController, NSSplitViewDelegate {
             document.state.recomputeMetrics(refreshDiskCache: true)
         }
         return ProjectReplaceSummary(matchCount: totalReplacedMatches, fileCount: totalReplacedFiles)
+    }
+
+    private func replaceAllInActiveBuffer(pattern: TextFind.Pattern, replacement: String) -> Int {
+        let text = document.state.text
+        let textFind = TextFind(for: text, pattern: pattern, lineEnding: FindLineEnding.detect(in: text))
+        var count = 0
+        guard let result = try? textFind.replaceAll(with: replacement, using: { _, _ in count += 1 }),
+              !result.replacementItems.isEmpty,
+              onReplaceInActiveBuffer?(
+                  result.replacementItems.map(\.value),
+                  result.replacementItems.map(\.range),
+                  "Replace All in Project"
+              ) == true
+        else { return 0 }
+        return count
+    }
+
+    private func replaceAllInProjectFile(at url: URL, pattern: TextFind.Pattern, replacement: String) -> Int {
+        let isOpenTab = document.state.buffer(for: url) != nil
+        let currentText: String
+        if let openBuffer = document.state.buffer(for: url) {
+            currentText = openBuffer.content
+        } else if let diskText = try? String(contentsOf: url, encoding: .utf8) {
+            currentText = diskText
+        } else {
+            return 0
+        }
+
+        let textFind = TextFind(for: currentText, pattern: pattern, lineEnding: FindLineEnding.detect(in: currentText))
+        var count = 0
+        guard let result = try? textFind.replaceAll(with: replacement, using: { _, _ in count += 1 }),
+              let fullReplacement = result.replacementItems.first,
+              count > 0
+        else { return 0 }
+
+        if isOpenTab {
+            document.state.updateOpenBufferContent(for: url, newContent: fullReplacement.value)
+            return count
+        }
+
+        do {
+            try fullReplacement.value.write(to: url, atomically: true, encoding: .utf8)
+            return count
+        } catch {
+            NSApp.presentError(error)
+            return 0
+        }
     }
 
     private func confirmDiskReplace(matchCount: Int, fileCount: Int) -> Bool {

@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class DocumentController: NSDocumentController {
-    private var suppressedRecentFileURL: URL?
+    private var suppressedRecentFileURLs: Set<URL> = []
 
     override var defaultType: String? {
         "com.tyuukau.ctex"
@@ -17,7 +17,7 @@ final class DocumentController: NSDocumentController {
     override func noteNewRecentDocumentURL(_ url: URL) {
         super.noteNewRecentDocumentURL(url)
         let canonical = ProjectFileService.canonicalURL(url)
-        if let suppressed = suppressedRecentFileURL, suppressed == canonical {
+        if suppressedRecentFileURLs.contains(canonical) {
             return
         }
         var isDirectory: ObjCBool = false
@@ -125,14 +125,15 @@ final class DocumentController: NSDocumentController {
             return
         }
 
-        suppressedRecentFileURL = ProjectFileService.canonicalURL(targetURL)
+        let canonicalTargetURL = ProjectFileService.canonicalURL(targetURL)
+        suppressedRecentFileURLs.insert(canonicalTargetURL)
         openDocument(withContentsOf: targetURL, display: true) { [weak self] document, _, error in
             Task { @MainActor in
-                self?.suppressedRecentFileURL = nil
+                self?.suppressedRecentFileURLs.remove(canonicalTargetURL)
                 if let ctexDoc = document as? CtexDocument {
                     ctexDoc.state.setProjectRoot(folderURL)
                     RecentItemsStore.shared.recordFolder(folderURL)
-                    WelcomeWindowController.shared.dismiss()
+                    WelcomeWindowController.dismissIfLoaded()
                     completion?(true)
                 } else {
                     if let error {
@@ -180,9 +181,15 @@ final class DocumentController: NSDocumentController {
             return nil
         }
 
+        var candidates: [URL] = []
         for case let fileURL as URL in enumerator where fileURL.pathExtension.lowercased() == "ctex" {
-            return fileURL
+            let isRegular = (try? fileURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) ?? false
+            if isRegular {
+                candidates.append(fileURL)
+            }
         }
-        return nil
+        return candidates.min {
+            $0.path.localizedStandardCompare($1.path) == .orderedAscending
+        }
     }
 }

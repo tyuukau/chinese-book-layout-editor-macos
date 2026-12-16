@@ -1,6 +1,7 @@
 import AppKit
 import CoreText
 import Foundation
+import os
 
 struct PreviewPageMetric: Identifiable, Hashable, Sendable {
     let index: Int
@@ -163,127 +164,128 @@ enum RawJSONExtractor {
         let keyBytes = Array(targetKey.utf8)
         return data.withUnsafeBytes { rawBuffer -> Data? in
             guard let base = rawBuffer.bindMemory(to: UInt8.self).baseAddress else { return nil }
-            let count = rawBuffer.count
-            var i = 0
+            var scanner = JSONByteScanner(base: base, count: rawBuffer.count)
+            return scanner.extractValue(forKeyBytes: keyBytes)
+        }
+    }
 
-            func skipWhitespace() {
-                while i < count {
-                    switch base[i] {
-                    case 0x20, 0x09, 0x0A, 0x0D:
-                        i += 1
-                    default:
-                        return
-                    }
+    private struct JSONByteScanner {
+        let base: UnsafePointer<UInt8>
+        let count: Int
+        var index: Int = 0
+
+        mutating func skipWhitespace() {
+            while index < count {
+                switch base[index] {
+                case 0x20, 0x09, 0x0A, 0x0D:
+                    index += 1
+                default:
+                    return
                 }
             }
+        }
 
-            func scanString() -> (start: Int, end: Int)? {
-                guard i < count, base[i] == 0x22 else { return nil } // "
-                i += 1
-                let contentStart = i
-                while i < count {
-                    let b = base[i]
-                    if b == 0x5C { // \
-                        i += 2
+        mutating func scanString() -> (start: Int, end: Int)? {
+            guard index < count, base[index] == 0x22 else { return nil } // "
+            index += 1
+            let contentStart = index
+            while index < count {
+                let b = base[index]
+                if b == 0x5C { // \
+                    index += 2
+                    continue
+                }
+                if b == 0x22 { // "
+                    let contentEnd = index
+                    index += 1
+                    return (contentStart, contentEnd)
+                }
+                index += 1
+            }
+            return nil
+        }
+
+        mutating func scanValue() -> (start: Int, end: Int)? {
+            skipWhitespace()
+            guard index < count else { return nil }
+            let start = index
+            let first = base[index]
+            if first == 0x7B || first == 0x5B { // { or [
+                var depth = 0
+                while index < count {
+                    let b = base[index]
+                    if b == 0x22 {
+                        guard scanString() != nil else { return nil }
                         continue
                     }
-                    if b == 0x22 { // "
-                        let contentEnd = i
-                        i += 1
-                        return (contentStart, contentEnd)
+                    if b == 0x7B || b == 0x5B {
+                        depth += 1
+                    } else if b == 0x7D || b == 0x5D {
+                        depth -= 1
+                        if depth == 0 {
+                            index += 1
+                            return (start, index)
+                        }
                     }
-                    i += 1
+                    index += 1
                 }
                 return nil
-            }
-
-            func scanValue() -> (start: Int, end: Int)? {
-                skipWhitespace()
-                guard i < count else { return nil }
-                let start = i
-                let first = base[i]
-                if first == 0x7B || first == 0x5B { // { or [
-                    var depth = 0
-                    while i < count {
-                        let b = base[i]
-                        if b == 0x22 { // "
-                            guard scanString() != nil else { return nil }
-                            continue
-                        }
-                        if b == 0x7B || b == 0x5B {
-                            depth += 1
-                        } else if b == 0x7D || b == 0x5D {
-                            depth -= 1
-                            if depth == 0 {
-                                i += 1
-                                return (start, i)
-                            }
-                        }
-                        i += 1
-                    }
-                    return nil
-                } else if first == 0x22 { // "
-                    guard scanString() != nil else { return nil }
-                    return (start, i)
-                } else {
-                    while i < count {
-                        let b = base[i]
-                        if b == 0x2C || b == 0x7D || b == 0x5D || b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D {
-                            break
-                        }
-                        i += 1
-                    }
-                    return i > start ? (start, i) : nil
-                }
-            }
-
-            skipWhitespace()
-            guard i < count, base[i] == 0x7B else { return nil } // {
-            i += 1
-
-            while i < count {
-                skipWhitespace()
-                if i < count, base[i] == 0x7D { // }
-                    return nil
-                }
-                guard let keyRange = scanString() else { return nil }
-                let keyLen = keyRange.end - keyRange.start
-                var isMatch = (keyLen == keyBytes.count)
-                if isMatch {
-                    for offset in 0..<keyLen where base[keyRange.start + offset] != keyBytes[offset] {
-                        isMatch = false
+            } else if first == 0x22 { // "
+                guard scanString() != nil else { return nil }
+                return (start, index)
+            } else {
+                while index < count {
+                    let b = base[index]
+                    if b == 0x2C || b == 0x7D || b == 0x5D || b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D {
                         break
                     }
+                    index += 1
                 }
+                return index > start ? (start, index) : nil
+            }
+        }
+
+        func matches(range: (start: Int, end: Int), bytes: [UInt8]) -> Bool {
+            let len = range.end - range.start
+            guard len == bytes.count else { return false }
+            for offset in 0..<len where base[range.start + offset] != bytes[offset] {
+                return false
+            }
+            return true
+        }
+
+        func isNullLiteral(_ range: (start: Int, end: Int)) -> Bool {
+            range.end - range.start == 4
+                && base[range.start] == 0x6E     // n
+                && base[range.start + 1] == 0x75 // u
+                && base[range.start + 2] == 0x6C // l
+                && base[range.start + 3] == 0x6C // l
+        }
+
+        mutating func extractValue(forKeyBytes keyBytes: [UInt8]) -> Data? {
+            skipWhitespace()
+            guard index < count, base[index] == 0x7B else { return nil } // {
+            index += 1
+
+            while index < count {
+                skipWhitespace()
+                if index < count, base[index] == 0x7D { return nil } // }
+                guard let keyRange = scanString() else { return nil }
+                let isMatch = matches(range: keyRange, bytes: keyBytes)
 
                 skipWhitespace()
-                guard i < count, base[i] == 0x3A else { return nil } // :
-                i += 1
+                guard index < count, base[index] == 0x3A else { return nil } // :
+                index += 1
 
                 guard let valueRange = scanValue() else { return nil }
                 if isMatch {
-                    let len = valueRange.end - valueRange.start
-                    // Treat JSON `null` as absent
-                    if len == 4,
-                       base[valueRange.start] == 0x6E,     // n
-                       base[valueRange.start + 1] == 0x75, // u
-                       base[valueRange.start + 2] == 0x6C, // l
-                       base[valueRange.start + 3] == 0x6C  // l
-                    {
-                        return nil
-                    }
-                    return Data(bytes: base.advanced(by: valueRange.start), count: len)
+                    if isNullLiteral(valueRange) { return nil }
+                    return Data(bytes: base.advanced(by: valueRange.start), count: valueRange.end - valueRange.start)
                 }
 
                 skipWhitespace()
-                guard i < count else { return nil }
-                if base[i] == 0x2C { // ,
-                    i += 1
-                } else if base[i] == 0x7D { // }
-                    return nil
-                } else {
-                    return nil
-                }
+                guard index < count, base[index] == 0x2C else { return nil } // ,
+                index += 1
             }
             return nil
         }
@@ -499,35 +501,16 @@ struct NodePreviewRenderService: PreviewRenderService {
     ) async throws -> PreviewRenderOutput {
         let startTime = CFAbsoluteTimeGetCurrent()
 
-        if let fileURL = activeFileURL {
-            let ext = fileURL.pathExtension.lowercased()
-            if ext == "svg" {
-                let page = try Self.renderSVGAsset(svgText: ctexSource)
-                let durationMs = (CFAbsoluteTimeGetCurrent() - startTime) * 1000.0
-                return PreviewRenderOutput(pages: [page], renderDurationMs: durationMs)
-            }
-            if CtexDocumentState.rasterImageExtensions.contains(ext) {
-                let page = try Self.renderRasterImageAsset(at: fileURL, fileExtension: ext)
-                let durationMs = (CFAbsoluteTimeGetCurrent() - startTime) * 1000.0
-                return PreviewRenderOutput(pages: [page], renderDurationMs: durationMs)
-            }
-            if ext != "ctex" {
-                let durationMs = (CFAbsoluteTimeGetCurrent() - startTime) * 1000.0
-                return PreviewRenderOutput(pages: [], renderDurationMs: durationMs)
-            }
+        if let directOutput = try renderDirectAssetIfApplicable(
+            ctexSource: ctexSource,
+            activeFileURL: activeFileURL,
+            startTime: startTime
+        ) {
+            return directOutput
         }
 
         let engineRoot = CtexDiagnosticsService.resolveEngineRootURL()
-
-        let relActive = relativePath(for: activeFileURL, root: projectRoot) ?? "main.ctex"
-        let entryPath: String = {
-            if let root = projectRoot,
-               FileManager.default.fileExists(atPath: root.appendingPathComponent("main.ctex").path) {
-                return "main.ctex"
-            }
-            return relActive
-        }()
-
+        let (relActive, entryPath) = resolveEntryPath(activeFileURL: activeFileURL, projectRoot: projectRoot)
         let payload = RenderInputPayload(
             hasProjectRoot: projectRoot != nil,
             entryPath: entryPath,
@@ -538,76 +521,119 @@ struct NodePreviewRenderService: PreviewRenderService {
         )
 
         if let streamDirectory {
-            let (decoded, baseSVGsDigest) = try await runJSRenderStreamed(
+            return try await renderStreamedOutput(
+                payload: payload,
                 projectRoot: projectRoot,
                 engineRoot: engineRoot,
-                payload: payload,
                 fileOverrides: fileOverrides,
-                outputDirectory: streamDirectory
-            )
-            if let errorMessage = decoded.error, !errorMessage.isEmpty {
-                throw PreviewRenderError.renderFailed(errorMessage)
-            }
-            let metrics = (decoded.pageMetrics ?? []).map { raw in
-                PreviewPageMetric(
-                    index: raw.index,
-                    width: raw.width,
-                    height: raw.height,
-                    hasDebugOverlay: raw.hasDebugOverlay ?? false
-                )
-            }
-            let fontFaceCSS = buildFontFaceCSS(from: decoded.fonts ?? [])
-            let inspectorItems = (decoded.inspectorItems ?? []).map { raw in
-                GlyphInspectorItem(
-                    kind: raw.kind == "substitution" ? .substitution : .missing,
-                    character: raw.character,
-                    displayCharacter: raw.displayCharacter,
-                    codePoint: raw.codePoint,
-                    targetCodePoint: raw.targetCodePoint,
-                    font: raw.font,
-                    pageIndex: raw.pageIndex,
-                    pageLabel: raw.pageLabel,
-                    file: raw.file,
-                    line: raw.line,
-                    displayLine: raw.displayLine,
-                    charIndex: raw.charIndex
-                )
-            }
-            let durationMs = (CFAbsoluteTimeGetCurrent() - startTime) * 1000.0
-            return PreviewRenderOutput(
-                pages: [],
-                pageMetrics: metrics,
-                fontFaceCSS: fontFaceCSS,
-                renderDurationMs: durationMs,
-                inspectorItems: inspectorItems,
-                streamedDirectory: streamDirectory,
-                baseSVGsDigest: baseSVGsDigest
+                streamDirectory: streamDirectory,
+                startTime: startTime
             )
         }
+        return try await renderInMemoryOutput(
+            payload: payload,
+            projectRoot: projectRoot,
+            engineRoot: engineRoot,
+            fileOverrides: fileOverrides,
+            startTime: startTime
+        )
+    }
 
+    private func renderDirectAssetIfApplicable(
+        ctexSource: String,
+        activeFileURL: URL?,
+        startTime: CFAbsoluteTime
+    ) throws -> PreviewRenderOutput? {
+        guard let fileURL = activeFileURL else { return nil }
+        let ext = fileURL.pathExtension.lowercased()
+        if ext == "svg" {
+            let page = try Self.renderSVGAsset(svgText: ctexSource)
+            return PreviewRenderOutput(pages: [page], renderDurationMs: (CFAbsoluteTimeGetCurrent() - startTime) * 1000.0)
+        }
+        if CtexDocumentState.rasterImageExtensions.contains(ext) {
+            let page = try Self.renderRasterImageAsset(at: fileURL, fileExtension: ext)
+            return PreviewRenderOutput(pages: [page], renderDurationMs: (CFAbsoluteTimeGetCurrent() - startTime) * 1000.0)
+        }
+        if ext != "ctex" {
+            return PreviewRenderOutput(pages: [], renderDurationMs: (CFAbsoluteTimeGetCurrent() - startTime) * 1000.0)
+        }
+        return nil
+    }
+
+    private func renderStreamedOutput(
+        payload: RenderInputPayload,
+        projectRoot: URL?,
+        engineRoot: URL?,
+        fileOverrides: [URL: String],
+        streamDirectory: URL,
+        startTime: CFAbsoluteTime
+    ) async throws -> PreviewRenderOutput {
+        let (decoded, baseSVGsDigest) = try await runJSRenderStreamed(
+            projectRoot: projectRoot,
+            engineRoot: engineRoot,
+            payload: payload,
+            fileOverrides: fileOverrides,
+            outputDirectory: streamDirectory
+        )
+        if let errorMessage = decoded.error, !errorMessage.isEmpty {
+            throw PreviewRenderError.renderFailed(errorMessage)
+        }
+        let metrics = (decoded.pageMetrics ?? []).map {
+            PreviewPageMetric(
+                index: $0.index,
+                width: $0.width,
+                height: $0.height,
+                hasDebugOverlay: $0.hasDebugOverlay ?? false
+            )
+        }
+        return PreviewRenderOutput(
+            pages: [],
+            pageMetrics: metrics,
+            fontFaceCSS: buildFontFaceCSS(from: decoded.fonts ?? []),
+            renderDurationMs: (CFAbsoluteTimeGetCurrent() - startTime) * 1000.0,
+            inspectorItems: Self.mapInspectorItems(decoded.inspectorItems),
+            streamedDirectory: streamDirectory,
+            baseSVGsDigest: baseSVGsDigest
+        )
+    }
+
+    private func renderInMemoryOutput(
+        payload: RenderInputPayload,
+        projectRoot: URL?,
+        engineRoot: URL?,
+        fileOverrides: [URL: String],
+        startTime: CFAbsoluteTime
+    ) async throws -> PreviewRenderOutput {
         let (decoded, _, syncGeometryJSON, selectionModelJSON) = try await runJSRender(
             projectRoot: projectRoot,
             engineRoot: engineRoot,
             payload: payload,
             fileOverrides: fileOverrides
         )
-
         if let errorMessage = decoded.error, !errorMessage.isEmpty {
             throw PreviewRenderError.renderFailed(errorMessage)
         }
-
-        let pages = (decoded.pages ?? []).map { raw in
+        let pages = (decoded.pages ?? []).map {
             PreviewPageSVG(
-                index: raw.index,
-                width: raw.width,
-                height: raw.height,
-                svg: raw.svg,
-                debugOverlaySvg: raw.debugOverlaySvg ?? ""
+                index: $0.index,
+                width: $0.width,
+                height: $0.height,
+                svg: $0.svg,
+                debugOverlaySvg: $0.debugOverlaySvg ?? ""
             )
         }
+        return PreviewRenderOutput(
+            pages: pages,
+            fontFaceCSS: buildFontFaceCSS(from: decoded.fonts ?? []),
+            renderDurationMs: (CFAbsoluteTimeGetCurrent() - startTime) * 1000.0,
+            inspectorItems: Self.mapInspectorItems(decoded.inspectorItems),
+            syncGeometryJSON: syncGeometryJSON,
+            selectionModelJSON: selectionModelJSON
+        )
+    }
 
-        let fontFaceCSS = buildFontFaceCSS(from: decoded.fonts ?? [])
-        let inspectorItems = (decoded.inspectorItems ?? []).map { raw in
+    private static func mapInspectorItems(_ rawItems: [RenderOutputPayload.RawInspectorItem]?) -> [GlyphInspectorItem] {
+        (rawItems ?? []).map { raw in
             GlyphInspectorItem(
                 kind: raw.kind == "substitution" ? .substitution : .missing,
                 character: raw.character,
@@ -623,16 +649,6 @@ struct NodePreviewRenderService: PreviewRenderService {
                 charIndex: raw.charIndex
             )
         }
-
-        let durationMs = (CFAbsoluteTimeGetCurrent() - startTime) * 1000.0
-        return PreviewRenderOutput(
-            pages: pages,
-            fontFaceCSS: fontFaceCSS,
-            renderDurationMs: durationMs,
-            inspectorItems: inspectorItems,
-            syncGeometryJSON: syncGeometryJSON,
-            selectionModelJSON: selectionModelJSON
-        )
     }
 
     static func renderSVGAsset(svgText: String) throws -> PreviewPageSVG {
@@ -771,11 +787,12 @@ struct NodePreviewRenderService: PreviewRenderService {
                 }
             }
             let srcList = localNames
-                .map { "local(\"\($0.replacingOccurrences(of: "\"", with: "\\\""))\")" }
+                .map { "local(\"\(Self.escapeCSSString($0))\")" }
                 .joined(separator: ", ")
+            let escapedFamily = Self.escapeCSSString(mapping.browserFamily)
             rules.append("""
             @font-face {
-              font-family: "\(mapping.browserFamily)";
+              font-family: "\(escapedFamily)";
               src: \(srcList);
               font-weight: 400;
               font-style: normal;
@@ -783,6 +800,12 @@ struct NodePreviewRenderService: PreviewRenderService {
             """)
         }
         return rules.joined(separator: "\n")
+    }
+
+    private static func escapeCSSString(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
     }
 
     func exportPDF(
@@ -797,20 +820,18 @@ struct NodePreviewRenderService: PreviewRenderService {
             throw NativeRenderWorkerError.workerBinaryNotFound(engineRoot?.path ?? "Woodblock.app/Contents/Helpers")
         }
 
-        let relActive = relativePath(for: activeFileURL, root: projectRoot) ?? "main.ctex"
-        let entryPath: String = {
-            if let root = projectRoot,
-               FileManager.default.fileExists(atPath: root.appendingPathComponent("main.ctex").path) {
-                return "main.ctex"
-            }
-            return relActive
-        }()
+        let (relActive, entryPath) = resolveEntryPath(activeFileURL: activeFileURL, projectRoot: projectRoot)
 
-        let entryURL = (projectRoot ?? URL(fileURLWithPath: "/")).appendingPathComponent(entryPath)
-        let entryOverride = fileOverrides[ProjectFileService.canonicalURL(entryURL)]
-        let entryText = entryPath == relActive
-            ? ctexSource
-            : (entryOverride ?? (try? String(contentsOf: entryURL, encoding: .utf8)) ?? ctexSource)
+        let entryText: String
+        if entryPath == relActive {
+            entryText = ctexSource
+        } else if let projectRoot {
+            let entryURL = projectRoot.appendingPathComponent(entryPath)
+            let entryOverride = fileOverrides[ProjectFileService.canonicalURL(entryURL)]
+            entryText = entryOverride ?? (try? String(contentsOf: entryURL, encoding: .utf8)) ?? ctexSource
+        } else {
+            entryText = ctexSource
+        }
 
         // PDF export always renders the project entry (main.ctex when present)
         let payload = RenderInputPayload(
@@ -845,28 +866,60 @@ struct NodePreviewRenderService: PreviewRenderService {
         )
     }
 
+    private static let logger = Logger(subsystem: "com.tyuukau.ChineseBookLayoutEditor", category: "PreviewRenderService")
+
+    private struct SceneFontHeader: Decodable {
+        let fonts: [String]?
+        let fontDefinitions: [String: FontDefinitionInput]?
+    }
+
     private func resolveFontsForScene(
         sceneData: Data,
         projectRoot: URL?,
         engineRoot: URL?
     ) throws -> [String: ResolvedFontSpec] {
-        guard let sceneDict = try JSONSerialization.jsonObject(with: sceneData) as? [String: Any] else {
-            throw PreviewRenderError.renderFailed("Invalid scene object.")
+        let header: SceneFontHeader
+        do {
+            header = try JSONDecoder().decode(SceneFontHeader.self, from: sceneData)
+        } catch {
+            throw PreviewRenderError.renderFailed("Invalid scene object: \(error.localizedDescription)")
         }
-        let fontNames = (sceneDict["fonts"] as? [String]) ?? []
-        var fontDefinitions: [String: FontDefinitionInput]?
-        if let rawDefs = sceneDict["fontDefinitions"],
-           JSONSerialization.isValidJSONObject(rawDefs) {
-            let data = try JSONSerialization.data(withJSONObject: rawDefs)
-            fontDefinitions = try JSONDecoder().decode([String: FontDefinitionInput].self, from: data)
-        }
-        let (resolved, _) = try NativeFontCatalog.shared.resolve(
-            names: fontNames,
-            definitions: fontDefinitions,
+        let (resolved, warnings) = try NativeFontCatalog.shared.resolve(
+            names: header.fonts ?? [],
+            definitions: header.fontDefinitions,
             projectRoot: projectRoot,
             engineRoot: engineRoot
         )
+        for warning in warnings {
+            Self.logger.warning("Font catalog warning: \(String(describing: warning), privacy: .public)")
+        }
         return resolved
+    }
+
+    private func resolveEntryPath(activeFileURL: URL?, projectRoot: URL?) -> (relActive: String, entryPath: String) {
+        let relActive = relativePath(for: activeFileURL, root: projectRoot) ?? "main.ctex"
+        if let root = projectRoot,
+           FileManager.default.fileExists(atPath: root.appendingPathComponent("main.ctex").path) {
+            return (relActive, "main.ctex")
+        }
+        return (relActive, relActive)
+    }
+
+    private func encodeRenderPayload(_ payload: RenderInputPayload) throws -> String {
+        let inputData = try JSONEncoder().encode(payload)
+        guard let payloadJSON = String(data: inputData, encoding: .utf8) else {
+            throw PreviewRenderError.renderFailed("Failed to encode render payload.")
+        }
+        return payloadJSON
+    }
+
+    private func decodeRenderOutput(_ outputData: Data) throws -> RenderOutputPayload {
+        do {
+            return try JSONDecoder().decode(RenderOutputPayload.self, from: outputData)
+        } catch {
+            let raw = String(data: outputData, encoding: .utf8)?.prefix(300) ?? ""
+            throw PreviewRenderError.renderFailed("Invalid preview output: \(raw)")
+        }
     }
 
     private func runJSRenderStreamed(
@@ -876,11 +929,7 @@ struct NodePreviewRenderService: PreviewRenderService {
         fileOverrides: [URL: String] = [:],
         outputDirectory: URL
     ) async throws -> (RenderOutputPayload, Data) {
-        let inputData = try JSONEncoder().encode(payload)
-        guard let payloadJSON = String(data: inputData, encoding: .utf8) else {
-            throw PreviewRenderError.renderFailed("Failed to encode render payload.")
-        }
-
+        let payloadJSON = try encodeRenderPayload(payload)
         let (outputData, baseSVGsDigest): (Data, Data)
         do {
             (outputData, baseSVGsDigest) = try await WoodblockJSEngine.shared.renderStreamed(
@@ -893,14 +942,7 @@ struct NodePreviewRenderService: PreviewRenderService {
         } catch {
             throw PreviewRenderError.renderFailed(error.localizedDescription)
         }
-
-        do {
-            let decoded = try JSONDecoder().decode(RenderOutputPayload.self, from: outputData)
-            return (decoded, baseSVGsDigest)
-        } catch {
-            let raw = String(data: outputData, encoding: .utf8)?.prefix(300) ?? ""
-            throw PreviewRenderError.renderFailed("Invalid preview output: \(raw)")
-        }
+        return (try decodeRenderOutput(outputData), baseSVGsDigest)
     }
 
     private func runJSRender(
@@ -909,11 +951,7 @@ struct NodePreviewRenderService: PreviewRenderService {
         payload: RenderInputPayload,
         fileOverrides: [URL: String] = [:]
     ) async throws -> (RenderOutputPayload, Data?, Data, Data) {
-        let inputData = try JSONEncoder().encode(payload)
-        guard let payloadJSON = String(data: inputData, encoding: .utf8) else {
-            throw PreviewRenderError.renderFailed("Failed to encode render payload.")
-        }
-
+        let payloadJSON = try encodeRenderPayload(payload)
         let outputData: Data
         do {
             outputData = try await WoodblockJSEngine.shared.render(
@@ -926,27 +964,18 @@ struct NodePreviewRenderService: PreviewRenderService {
             throw PreviewRenderError.renderFailed(error.localizedDescription)
         }
 
-        do {
-            let decoded = try JSONDecoder().decode(RenderOutputPayload.self, from: outputData)
-            var sceneData: Data?
-            var syncGeometryJSON = PreviewRenderOutput.emptyJSONArray
-            var selectionModelJSON = PreviewRenderOutput.emptyJSONArray
-            if payload.sceneOnly == true {
-                if let rawObj = try? JSONSerialization.jsonObject(with: outputData) as? [String: Any],
-                   let sceneObj = rawObj["scene"],
-                   JSONSerialization.isValidJSONObject(sceneObj) {
-                    sceneData = try? JSONSerialization.data(withJSONObject: sceneObj)
-                }
-            } else {
-                syncGeometryJSON = RawJSONExtractor.extractValue(forKey: "syncGeometry", in: outputData)
-                    ?? PreviewRenderOutput.emptyJSONArray
-                selectionModelJSON = RawJSONExtractor.extractValue(forKey: "selectionModel", in: outputData)
-                    ?? PreviewRenderOutput.emptyJSONArray
-            }
-            return (decoded, sceneData, syncGeometryJSON, selectionModelJSON)
-        } catch {
-            let raw = String(data: outputData, encoding: .utf8)?.prefix(300) ?? ""
-            throw PreviewRenderError.renderFailed("Invalid preview output: \(raw)")
+        let decoded = try decodeRenderOutput(outputData)
+        var sceneData: Data?
+        var syncGeometryJSON = PreviewRenderOutput.emptyJSONArray
+        var selectionModelJSON = PreviewRenderOutput.emptyJSONArray
+        if payload.sceneOnly == true {
+            sceneData = RawJSONExtractor.extractValue(forKey: "scene", in: outputData)
+        } else {
+            syncGeometryJSON = RawJSONExtractor.extractValue(forKey: "syncGeometry", in: outputData)
+                ?? PreviewRenderOutput.emptyJSONArray
+            selectionModelJSON = RawJSONExtractor.extractValue(forKey: "selectionModel", in: outputData)
+                ?? PreviewRenderOutput.emptyJSONArray
         }
+        return (decoded, sceneData, syncGeometryJSON, selectionModelJSON)
     }
 }

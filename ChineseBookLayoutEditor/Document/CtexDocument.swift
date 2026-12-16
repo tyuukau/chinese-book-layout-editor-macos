@@ -107,6 +107,7 @@ final class CtexDocumentState {
     }
     @ObservationIgnored private var diskCJKVCountCache: [URL: CachedFileCJKVCount] = [:]
     @ObservationIgnored private var diskMetricsTask: Task<Void, Never>?
+    @ObservationIgnored private var glyphInspectorGeneration: UInt64 = 0
 
     var previewZoom: Double = AppSettings.shared.defaultPreviewZoom
     var currentPage: Int = 1
@@ -237,7 +238,11 @@ final class CtexDocumentState {
         }
         if openBuffers[idx].content != newContent {
             openBuffers[idx].content = newContent
-            recomputeMetrics()
+            if openBuffers[idx].id == activeBufferID {
+                updateText(newContent)
+            } else {
+                recomputeMetrics()
+            }
         }
         return true
     }
@@ -317,6 +322,8 @@ final class CtexDocumentState {
 
     func scheduleGlyphInspector(debounceMs: UInt64 = 150) {
         glyphInspectorTask?.cancel()
+        glyphInspectorGeneration &+= 1
+        let expectedGeneration = glyphInspectorGeneration
         guard isActiveFileCtex else {
             glyphInspectorItems = []
             return
@@ -330,20 +337,34 @@ final class CtexDocumentState {
                 try? await Task.sleep(nanoseconds: debounceMs * 1_000_000)
             }
             guard !Task.isCancelled else { return }
-            let items = await Task.detached(priority: .utility) {
-                GlyphInspectorAnalyzer.analyze(
-                    text: snapshotText,
-                    fileURL: snapshotFile,
-                    projectRootURL: snapshotRoot,
-                    fileOverrides: snapshotOverrides
-                )
-            }.value
+            let items = await Self.analyzeGlyphsOffMain(
+                text: snapshotText,
+                fileURL: snapshotFile,
+                projectRootURL: snapshotRoot,
+                fileOverrides: snapshotOverrides
+            )
             guard !Task.isCancelled,
                   let self,
+                  self.glyphInspectorGeneration == expectedGeneration,
                   self.text == snapshotText,
                   self.fileURL == snapshotFile else { return }
             self.glyphInspectorItems = items
         }
+    }
+
+    private nonisolated static func analyzeGlyphsOffMain(
+        text: String,
+        fileURL: URL?,
+        projectRootURL: URL?,
+        fileOverrides: [URL: String]
+    ) async -> [GlyphInspectorItem] {
+        guard !Task.isCancelled else { return [] }
+        return GlyphInspectorAnalyzer.analyze(
+            text: text,
+            fileURL: fileURL,
+            projectRootURL: projectRootURL,
+            fileOverrides: fileOverrides
+        )
     }
 
     func scheduleProjectDiskMetricsRefresh() {
@@ -354,36 +375,53 @@ final class CtexDocumentState {
         let snapshotRoot = projectRootURL
 
         diskMetricsTask = Task { @MainActor [weak self] in
-            let updatedCache = await Task.detached(priority: .utility) { () -> [URL: CachedFileCJKVCount] in
-                var seen = Set<URL>()
-                var result: [URL: CachedFileCJKVCount] = [:]
-                for canonicalURL in urls {
-                    guard !Task.isCancelled else { return result }
-                    guard seen.insert(canonicalURL).inserted else { continue }
-                    let values = try? canonicalURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-                    let fileSize = Int64(values?.fileSize ?? -1)
-                    let modDate = values?.contentModificationDate
-                    if let cached = existingCache[canonicalURL],
-                       cached.fileSize == fileSize,
-                       cached.modificationDate == modDate {
-                        result[canonicalURL] = cached
-                        continue
-                    }
-                    if let content = try? String(contentsOf: canonicalURL, encoding: .utf8) {
-                        result[canonicalURL] = CachedFileCJKVCount(
-                            fileSize: fileSize,
-                            modificationDate: modDate,
-                            count: Self.countCJKVCharacters(in: content)
-                        )
-                    }
-                }
-                return result
-            }.value
+            let updatedCache = await Self.refreshDiskCJKVCountsOffMain(
+                urls: urls,
+                existingCache: existingCache
+            )
 
             guard !Task.isCancelled, let self, self.projectRootURL == snapshotRoot else { return }
             self.diskCJKVCountCache = updatedCache
             self.recomputeMetrics(refreshDiskCache: false)
         }
+    }
+
+    private nonisolated static func readCachedDiskCJKVCount(
+        for canonicalURL: URL,
+        existingCache: [URL: CachedFileCJKVCount]
+    ) -> CachedFileCJKVCount? {
+        let values = try? canonicalURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        let fileSize = Int64(values?.fileSize ?? -1)
+        let modDate = values?.contentModificationDate
+        if let cached = existingCache[canonicalURL],
+           cached.fileSize == fileSize,
+           cached.modificationDate == modDate {
+            return cached
+        }
+        guard let content = try? String(contentsOf: canonicalURL, encoding: .utf8) else {
+            return nil
+        }
+        return CachedFileCJKVCount(
+            fileSize: fileSize,
+            modificationDate: modDate,
+            count: Self.countCJKVCharacters(in: content)
+        )
+    }
+
+    private nonisolated static func refreshDiskCJKVCountsOffMain(
+        urls: [URL],
+        existingCache: [URL: CachedFileCJKVCount]
+    ) async -> [URL: CachedFileCJKVCount] {
+        var seen = Set<URL>()
+        var result: [URL: CachedFileCJKVCount] = [:]
+        for canonicalURL in urls {
+            guard !Task.isCancelled else { return result }
+            guard seen.insert(canonicalURL).inserted else { continue }
+            if let entry = readCachedDiskCJKVCount(for: canonicalURL, existingCache: existingCache) {
+                result[canonicalURL] = entry
+            }
+        }
+        return result
     }
 
     func applySceneInspectorItems(_ items: [GlyphInspectorItem]) {
@@ -420,56 +458,44 @@ final class CtexDocumentState {
         scheduleProjectDiskMetricsRefresh()
     }
 
-    func projectSVGFiles() -> [ProjectSVGFile] {
+    private func collectProjectFiles(withExtension ext: String) -> [(node: ProjectFileNode, relativePath: String)] {
         guard let root = projectRootURL?.standardizedFileURL else { return [] }
         let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
-        var out: [ProjectSVGFile] = []
+        var out: [(node: ProjectFileNode, relativePath: String)] = []
 
         func collect(from nodes: [ProjectFileNode]) {
             for node in nodes {
                 if node.isDirectory {
                     collect(from: node.children ?? [])
-                } else if node.url.pathExtension.lowercased() == "svg" {
+                } else if node.url.pathExtension.lowercased() == ext {
                     let stdPath = node.url.standardizedFileURL.path
                     let relPath = stdPath.hasPrefix(rootPrefix)
                         ? String(stdPath.dropFirst(rootPrefix.count))
                         : node.name
-                    out.append(ProjectSVGFile(name: node.name, relativePath: relPath, url: node.url))
+                    out.append((node, relPath))
                 }
             }
         }
 
         collect(from: projectFiles)
-        return out.sorted {
-            $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending
-        }
+        return out
+    }
+
+    func projectSVGFiles() -> [ProjectSVGFile] {
+        collectProjectFiles(withExtension: "svg")
+            .map { ProjectSVGFile(name: $0.node.name, relativePath: $0.relativePath, url: $0.node.url) }
+            .sorted {
+                $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending
+            }
     }
 
     func projectCtexFileURLs() -> [URL] {
-        guard let root = projectRootURL?.standardizedFileURL else {
+        guard projectRootURL != nil else {
             if let fileURL, fileURL.pathExtension.lowercased() == "ctex" {
                 return [fileURL]
             }
             return []
         }
-        let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
-        var entries: [(url: URL, relPath: String)] = []
-
-        func collect(from nodes: [ProjectFileNode]) {
-            for node in nodes {
-                if node.isDirectory {
-                    collect(from: node.children ?? [])
-                } else if node.url.pathExtension.lowercased() == "ctex" {
-                    let stdPath = node.url.standardizedFileURL.path
-                    let relPath = stdPath.hasPrefix(rootPrefix)
-                        ? String(stdPath.dropFirst(rootPrefix.count))
-                        : node.name
-                    entries.append((node.url, relPath))
-                }
-            }
-        }
-
-        collect(from: projectFiles)
 
         func priority(for relPath: String) -> Int {
             if relPath.hasSuffix("fonts.ctex") { return 0 }
@@ -477,12 +503,14 @@ final class CtexDocumentState {
             return 2
         }
 
-        return entries.sorted { lhs, rhs in
-            let lp = priority(for: lhs.relPath)
-            let rp = priority(for: rhs.relPath)
-            if lp != rp { return lp < rp }
-            return lhs.relPath.localizedStandardCompare(rhs.relPath) == .orderedAscending
-        }.map(\.url)
+        return collectProjectFiles(withExtension: "ctex")
+            .sorted { lhs, rhs in
+                let lp = priority(for: lhs.relativePath)
+                let rp = priority(for: rhs.relativePath)
+                if lp != rp { return lp < rp }
+                return lhs.relativePath.localizedStandardCompare(rhs.relativePath) == .orderedAscending
+            }
+            .map(\.node.url)
     }
 
     func invalidateDiskCJKVCount(for url: URL) {
@@ -552,25 +580,12 @@ final class CtexDocumentState {
         if !refresh, let cached = diskCJKVCountCache[canonicalURL] {
             return cached.count
         }
-        let values = try? canonicalURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-        let fileSize = Int64(values?.fileSize ?? -1)
-        let modDate = values?.contentModificationDate
-        if let cached = diskCJKVCountCache[canonicalURL],
-           cached.fileSize == fileSize,
-           cached.modificationDate == modDate {
-            return cached.count
-        }
-        guard let content = try? String(contentsOf: canonicalURL, encoding: .utf8) else {
+        guard let entry = Self.readCachedDiskCJKVCount(for: canonicalURL, existingCache: diskCJKVCountCache) else {
             diskCJKVCountCache.removeValue(forKey: canonicalURL)
             return 0
         }
-        let count = Self.countCJKVCharacters(in: content)
-        diskCJKVCountCache[canonicalURL] = CachedFileCJKVCount(
-            fileSize: fileSize,
-            modificationDate: modDate,
-            count: count
-        )
-        return count
+        diskCJKVCountCache[canonicalURL] = entry
+        return entry.count
     }
 
     private func recomputeOutline() {
@@ -582,6 +597,10 @@ final class CtexDocumentState {
     }
 
     func recomputeProblems() {
+        guard isActiveFileCtex else {
+            problems = []
+            return
+        }
         problems = CtexDiagnosticsService.quickDiagnose(
             text: text,
             fileURL: fileURL,
@@ -669,18 +688,23 @@ final class CtexDocument: NSDocument {
         return data
     }
 
+    @MainActor
+    private func upsertOpenBuffer(for url: URL, content: String) {
+        let canonical = ProjectFileService.canonicalURL(url)
+        if let idx = state.openBuffers.firstIndex(where: { $0.canonicalURL == canonical }) {
+            state.openBuffers[idx].url = url
+            state.openBuffers[idx].content = content
+            state.openBuffers[idx].savedContent = content
+            state.activeBufferID = state.openBuffers[idx].id
+        } else {
+            state.ensureOpenBuffer(url: url, content: content, savedContent: content)
+        }
+    }
+
     override func write(to url: URL, ofType typeName: String) throws {
         try super.write(to: url, ofType: typeName)
         runOnMainActor {
-            let canonical = ProjectFileService.canonicalURL(url)
-            if let idx = state.openBuffers.firstIndex(where: { $0.canonicalURL == canonical }) {
-                state.openBuffers[idx].url = url
-                state.openBuffers[idx].content = state.text
-                state.openBuffers[idx].savedContent = state.text
-                state.activeBufferID = state.openBuffers[idx].id
-            } else {
-                state.ensureOpenBuffer(url: url, content: state.text, savedContent: state.text)
-            }
+            upsertOpenBuffer(for: url, content: state.text)
             state.fileURL = url
             if state.projectRootURL == nil {
                 state.inferProjectRootIfNeeded(from: url)
@@ -703,15 +727,7 @@ final class CtexDocument: NSDocument {
             state.fileURL = url
             if let url {
                 state.inferProjectRootIfNeeded(from: url)
-                let canonical = ProjectFileService.canonicalURL(url)
-                if let idx = state.openBuffers.firstIndex(where: { $0.canonicalURL == canonical }) {
-                    state.openBuffers[idx].url = url
-                    state.openBuffers[idx].content = content
-                    state.openBuffers[idx].savedContent = content
-                    state.activeBufferID = state.openBuffers[idx].id
-                } else {
-                    state.ensureOpenBuffer(url: url, content: content, savedContent: content)
-                }
+                upsertOpenBuffer(for: url, content: content)
             }
             state.updateText(content)
             state.scheduleProjectDiskMetricsRefresh()
@@ -785,6 +801,7 @@ final class CtexDocument: NSDocument {
         }
     }
 
+    @MainActor
     private func revertOpenBufferFromDisk(id: UUID) {
         guard let idx = state.openBuffers.firstIndex(where: { $0.id == id }) else { return }
         let targetURL = state.openBuffers[idx].url
@@ -925,11 +942,18 @@ final class CtexDocument: NSDocument {
             return
         }
 
+        let textUnchanged = (state.text == buffer.content)
         fileURL = buffer.url
         state.activeBufferID = buffer.id
         state.fileURL = buffer.url
-        state.updateText(buffer.content)
-        state.recomputeMetrics()
+        if textUnchanged {
+            state.recomputeMetrics()
+            state.recomputeProblems()
+            state.scheduleDiagnostics()
+            state.recomputeGlyphInspector()
+        } else {
+            state.updateText(buffer.content)
+        }
         replaceTextStorageContent(with: buffer.content)
         syntaxController.highlightAll()
         syncChangeCount()
@@ -1141,27 +1165,34 @@ final class CtexDocument: NSDocument {
         )
         if !affectedIDs.isEmpty {
             closeBuffers(ids: affectedIDs)
-            if state.openBuffers.isEmpty,
-               let fallback = firstFallbackCtexURL(in: state.projectFiles) {
-                try? switchToProjectFile(at: fallback)
+            if state.openBuffers.isEmpty {
+                openFallbackProjectCtexIfAvailable(clearIfUnavailable: false)
             }
         } else if let activeURL = state.fileURL ?? fileURL,
                   ProjectFileService.isSameOrDescendant(activeURL, of: trashedURL) {
             fileURL = nil
             state.fileURL = nil
             updateChangeCount(.changeCleared)
-
-            if let fallback = firstFallbackCtexURL(in: state.projectFiles) {
-                try? switchToProjectFile(at: fallback)
-            } else {
-                state.updateText("")
-                replaceTextStorageContent(with: "")
-                syntaxController.highlightAll()
-            }
+            openFallbackProjectCtexIfAvailable(clearIfUnavailable: true)
         }
 
         state.recomputeGlyphInspector()
         state.scheduleDiagnostics()
+    }
+
+    @MainActor
+    private func openFallbackProjectCtexIfAvailable(clearIfUnavailable: Bool) {
+        if let fallback = firstFallbackCtexURL(in: state.projectFiles) {
+            do {
+                try switchToProjectFile(at: fallback)
+            } catch {
+                NSApp.presentError(error)
+            }
+        } else if clearIfUnavailable {
+            state.updateText("")
+            replaceTextStorageContent(with: "")
+            syntaxController.highlightAll()
+        }
     }
 
     @MainActor

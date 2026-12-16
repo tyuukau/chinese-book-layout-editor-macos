@@ -167,107 +167,127 @@ enum CtexFoldDetector {
 
         // 1. \begin{env} ... \end{env}
         if let envName = startLine.beginEnvName {
-            let beginPrefix = "\\begin{\(envName)}"
-            let endPrefix = "\\end{\(envName)}"
-            var depth = 1
-            if startIdx + 1 < lines.count {
-                for nextIdx in (startIdx + 1)..<lines.count {
-                    let nextTrimmed = lines[nextIdx].trimmed
-                    if nextTrimmed.hasPrefix(beginPrefix) {
-                        depth += 1
-                    } else if nextTrimmed.hasPrefix(endPrefix) {
-                        depth -= 1
-                        if depth == 0 {
-                            let endIdx = nextIdx > startIdx + 1 ? nextIdx - 1 : nextIdx
-                            let to = lines[endIdx].contentEnd
-                            if to > startLine.contentEnd {
-                                return FoldableRegion(
-                                    kind: .environment(envName),
-                                    startLine: startLine.number,
-                                    endLine: lines[endIdx].number,
-                                    foldRange: NSRange(location: startLine.contentEnd, length: to - startLine.contentEnd)
-                                )
-                            }
-                            return nil
-                        }
-                    }
-                }
-            }
-            return nil
+            return detectEnvironmentRegion(envName: envName, startingAtIndex: startIdx, in: lines)
         }
 
         // 2. \juan / \section / \subsection
         if let level = startLine.headingLevel {
-            var endIdx = lines.count - 1
-            if startIdx + 1 < lines.count {
-                for nextIdx in (startIdx + 1)..<lines.count {
-                    if let nextLevel = lines[nextIdx].headingLevel, nextLevel <= level {
-                        endIdx = nextIdx - 1
-                        break
-                    }
-                }
-            }
-            while endIdx > startIdx && lines[endIdx].isBlank {
-                endIdx -= 1
-            }
-            if endIdx > startIdx {
-                let to = lines[endIdx].contentEnd
-                if to > startLine.contentEnd {
+            return detectHeadingRegion(level: level, startingAtIndex: startIdx, in: lines)
+        }
+
+        // 3. Multi-line unclosed `[` or `{` delimiter
+        if let opener = findUnclosedDelimiter(in: startLine.utf16) {
+            return detectDelimiterRegion(opener: opener, startingAtIndex: startIdx, in: lines)
+        }
+
+        return nil
+    }
+
+    private static func detectEnvironmentRegion(
+        envName: String,
+        startingAtIndex startIdx: Int,
+        in lines: [LineInfo]
+    ) -> FoldableRegion? {
+        let startLine = lines[startIdx]
+        let beginPrefix = "\\begin{\(envName)}"
+        let endPrefix = "\\end{\(envName)}"
+        var depth = 1
+        guard startIdx + 1 < lines.count else { return nil }
+
+        for nextIdx in (startIdx + 1)..<lines.count {
+            let nextTrimmed = lines[nextIdx].trimmed
+            if nextTrimmed.hasPrefix(beginPrefix) {
+                depth += 1
+            } else if nextTrimmed.hasPrefix(endPrefix) {
+                depth -= 1
+                if depth == 0 {
+                    let endIdx = nextIdx > startIdx + 1 ? nextIdx - 1 : nextIdx
+                    let to = lines[endIdx].contentEnd
+                    guard to > startLine.contentEnd else { return nil }
                     return FoldableRegion(
-                        kind: .heading(level: level),
+                        kind: .environment(envName),
                         startLine: startLine.number,
                         endLine: lines[endIdx].number,
                         foldRange: NSRange(location: startLine.contentEnd, length: to - startLine.contentEnd)
                     )
                 }
             }
-            return nil
         }
+        return nil
+    }
 
-        // 3. Multi-line unclosed `[` or `{` delimiter
-        if let opener = findUnclosedDelimiter(in: startLine.utf16) {
-            let openCh = opener.ch
-            let closeCh: UInt16 = (openCh == 0x5B) ? 0x5D : 0x7D // ] or }
-            let from = startLine.from + opener.index + 1
-            var depth = 0
-
-            for idx in startIdx..<lines.count {
-                let line = lines[idx]
-                let startCol = (idx == startIdx) ? opener.index : 0
-                let units = line.utf16
-                var col = startCol
-                while col < units.count {
-                    let ch = units[col]
-                    if ch == 0x5C { // \
-                        col = nextUTF16IndexAfterEscape(in: units, from: col)
-                        continue
-                    }
-                    if ch == 0x25 { // %
-                        break
-                    }
-                    if ch == openCh {
-                        depth += 1
-                    } else if ch == closeCh {
-                        depth -= 1
-                        if depth == 0 {
-                            if idx == startIdx { return nil }
-                            let to = line.from + col
-                            if to > from {
-                                return FoldableRegion(
-                                    kind: .delimiter(openCh == 0x5B ? "[" : "{"),
-                                    startLine: startLine.number,
-                                    endLine: line.number,
-                                    foldRange: NSRange(location: from, length: to - from)
-                                )
-                            }
-                            return nil
-                        }
-                    }
-                    col += 1
+    private static func detectHeadingRegion(
+        level: Int,
+        startingAtIndex startIdx: Int,
+        in lines: [LineInfo]
+    ) -> FoldableRegion? {
+        let startLine = lines[startIdx]
+        var endIdx = lines.count - 1
+        if startIdx + 1 < lines.count {
+            for nextIdx in (startIdx + 1)..<lines.count {
+                if let nextLevel = lines[nextIdx].headingLevel, nextLevel <= level {
+                    endIdx = nextIdx - 1
+                    break
                 }
             }
         }
+        while endIdx > startIdx && lines[endIdx].isBlank {
+            endIdx -= 1
+        }
+        guard endIdx > startIdx else { return nil }
+        let to = lines[endIdx].contentEnd
+        guard to > startLine.contentEnd else { return nil }
+        return FoldableRegion(
+            kind: .heading(level: level),
+            startLine: startLine.number,
+            endLine: lines[endIdx].number,
+            foldRange: NSRange(location: startLine.contentEnd, length: to - startLine.contentEnd)
+        )
+    }
 
+    private static func detectDelimiterRegion(
+        opener: (ch: UInt16, index: Int),
+        startingAtIndex startIdx: Int,
+        in lines: [LineInfo]
+    ) -> FoldableRegion? {
+        let startLine = lines[startIdx]
+        let openCh = opener.ch
+        let closeCh: UInt16 = (openCh == 0x5B) ? 0x5D : 0x7D // ] or }
+        let from = startLine.from + opener.index + 1
+        var depth = 0
+
+        for idx in startIdx..<lines.count {
+            let line = lines[idx]
+            let units = line.utf16
+            var col = (idx == startIdx) ? opener.index : 0
+            while col < units.count {
+                let ch = units[col]
+                if ch == 0x5C { // \
+                    col = nextUTF16IndexAfterEscape(in: units, from: col)
+                    continue
+                }
+                if ch == 0x25 { // %
+                    break
+                }
+                if ch == openCh {
+                    depth += 1
+                } else if ch == closeCh {
+                    depth -= 1
+                    if depth == 0 {
+                        guard idx != startIdx else { return nil }
+                        let to = line.from + col
+                        guard to > from else { return nil }
+                        return FoldableRegion(
+                            kind: .delimiter(openCh == 0x5B ? "[" : "{"),
+                            startLine: startLine.number,
+                            endLine: line.number,
+                            foldRange: NSRange(location: from, length: to - from)
+                        )
+                    }
+                }
+                col += 1
+            }
+        }
         return nil
     }
 
@@ -609,32 +629,47 @@ final class CodeFoldingState {
     func adjustForEdit(range editRange: NSRange, changeInLength delta: Int) {
         guard !activeFolds.isEmpty else { return }
         hasPendingEditAdjustment = true
+        let (shiftedActive, removedFromActive) = Self.shiftFolds(
+            activeFolds,
+            editRange: editRange,
+            delta: delta
+        )
+        let (shiftedEffective, removedFromEffective) = Self.shiftFolds(
+            effectiveFoldedRanges,
+            editRange: editRange,
+            delta: delta
+        )
+        activeFolds = shiftedActive
+        effectiveFoldedRanges = shiftedEffective
+        foldedStartLines.subtract(removedFromActive.union(removedFromEffective))
+    }
+
+    private static func shiftFolds(
+        _ folds: [FoldedRange],
+        editRange: NSRange,
+        delta: Int
+    ) -> (adjusted: [FoldedRange], removedStartLines: Set<Int>) {
         let editEnd = NSMaxRange(editRange)
-
-        func shift(_ folds: [FoldedRange]) -> [FoldedRange] {
-            var adjusted: [FoldedRange] = []
-            adjusted.reserveCapacity(folds.count)
-            for fold in folds {
-                let foldStart = fold.range.location
-                let foldEnd = NSMaxRange(fold.range)
-                if editEnd <= foldStart {
-                    let shiftedLoc = max(0, foldStart + delta)
-                    adjusted.append(FoldedRange(
-                        startLine: fold.startLine,
-                        endLine: fold.endLine,
-                        range: NSRange(location: shiftedLoc, length: fold.range.length)
-                    ))
-                } else if editRange.location >= foldEnd {
-                    adjusted.append(fold)
-                } else {
-                    foldedStartLines.remove(fold.startLine)
-                }
+        var adjusted: [FoldedRange] = []
+        adjusted.reserveCapacity(folds.count)
+        var removedStartLines: Set<Int> = []
+        for fold in folds {
+            let foldStart = fold.range.location
+            let foldEnd = NSMaxRange(fold.range)
+            if editEnd <= foldStart {
+                let shiftedLoc = max(0, foldStart + delta)
+                adjusted.append(FoldedRange(
+                    startLine: fold.startLine,
+                    endLine: fold.endLine,
+                    range: NSRange(location: shiftedLoc, length: fold.range.length)
+                ))
+            } else if editRange.location >= foldEnd {
+                adjusted.append(fold)
+            } else {
+                removedStartLines.insert(fold.startLine)
             }
-            return adjusted
         }
-
-        activeFolds = shift(activeFolds)
-        effectiveFoldedRanges = shift(effectiveFoldedRanges)
+        return (adjusted, removedStartLines)
     }
 
     /// Adjusts a zero-length caret selection so arrow-key navigation skips cleanly over folded ranges.

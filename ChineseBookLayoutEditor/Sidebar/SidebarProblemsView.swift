@@ -167,8 +167,9 @@ struct SidebarProblemsView: View {
         if let relativeFile = problem.file,
            let root = state.projectRootURL {
             let targetURL = root.appendingPathComponent(relativeFile).standardizedFileURL
-            if FileManager.default.fileExists(atPath: targetURL.path),
-               targetURL != state.fileURL?.standardizedFileURL {
+            if ProjectFileService.isInsideProject(targetURL, projectRoot: root),
+               FileManager.default.fileExists(atPath: targetURL.path),
+               ProjectFileService.canonicalURL(targetURL) != state.fileURL.map(ProjectFileService.canonicalURL) {
                 onOpenFileAtLine(targetURL, line)
                 return
             }

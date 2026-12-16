@@ -226,66 +226,12 @@ struct CharacterInspectorView: View {
             handleSelection(item)
         } label: {
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 5) {
-                    Text(item.kind == .missing ? "miss" : "sub")
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(item.kind == .missing ? Color.red : Color.orange)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(
-                            Capsule()
-                                .fill((item.kind == .missing ? Color.red : Color.orange).opacity(0.14))
-                        )
-
-                    if !item.font.isEmpty {
-                        Text("[\(item.font)]")
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-
-                    if groupBy == .character, let file = item.file, !file.isEmpty {
-                        Text(file)
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-
-                    Spacer(minLength: 4)
-
-                    if let pageLabel = item.pageLabel {
-                        Text(pageLabel)
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-
-                    if let line = displayLine, line > 0 {
-                        Text("Ln \(line)")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                inspectorRowHeader(for: item, displayLine: displayLine)
 
                 if groupBy == .file {
                     itemDetailView(for: item)
                 } else if item.kind == .substitution {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text("→")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.secondary)
-                        Text("「\(item.displayCharacter)」")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        if let targetCP = item.targetCodePoint {
-                            Text(targetCP)
-                                .font(.system(size: 10.5, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                    }
+                    substitutionTargetRow(for: item)
                 }
             }
             .padding(.leading, 18)
@@ -302,6 +248,66 @@ struct CharacterInspectorView: View {
         .disabled(!isClickable)
         .onHover { hovering in
             hoveredItemID = hovering ? item.id : (hoveredItemID == item.id ? nil : hoveredItemID)
+        }
+    }
+
+    private func inspectorRowHeader(for item: GlyphInspectorItem, displayLine: Int?) -> some View {
+        let badgeColor: Color = item.kind == .missing ? .red : .orange
+        return HStack(spacing: 5) {
+            Text(item.kind == .missing ? "miss" : "sub")
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundStyle(badgeColor)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(Capsule().fill(badgeColor.opacity(0.14)))
+
+            if !item.font.isEmpty {
+                Text("[\(item.font)]")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            if groupBy == .character, let file = item.file, !file.isEmpty {
+                Text(file)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+
+            Spacer(minLength: 4)
+
+            if let pageLabel = item.pageLabel {
+                Text(pageLabel)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+
+            if let line = displayLine, line > 0 {
+                Text("Ln \(line)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func substitutionTargetRow(for item: GlyphInspectorItem) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text("→")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+            Text("「\(item.displayCharacter)」")
+                .font(.system(size: 12))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            if let targetCP = item.targetCodePoint {
+                Text(targetCP)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
         }
     }
 

@@ -190,26 +190,26 @@ final class EditorToolsBarView: NSView, NSPopoverDelegate {
         let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
         let image = NSImage(systemSymbolName: systemImage, accessibilityDescription: toolTip)?
             .withSymbolConfiguration(config)
-        let button = NSButton(image: image ?? NSImage(), target: self, action: action)
-        button.bezelStyle = .accessoryBarAction
-        button.controlSize = .small
-        button.isBordered = true
-        button.showsBorderOnlyWhileMouseInside = true
-        button.contentTintColor = .labelColor
-        button.imagePosition = .imageOnly
-        button.toolTip = toolTip
-        button.setContentHuggingPriority(.required, for: .horizontal)
-        button.setContentCompressionResistancePriority(.required, for: .horizontal)
-        return button
+        return makeBarButton(image: image ?? NSImage(), toolTip: toolTip, action: action)
     }
 
     private func makePopoverButton(kind: EditorPopoverKind, systemImage: String, toolTip: String) -> NSButton {
-        let button = NSButton(
+        makeBarButton(
             image: Self.makeMenuIconImage(systemImage: systemImage, accessibilityDescription: toolTip),
-            target: self,
-            action: #selector(handlePopoverButton(_:))
+            toolTip: toolTip,
+            action: #selector(handlePopoverButton(_:)),
+            tag: kind.rawValue
         )
-        button.tag = kind.rawValue
+    }
+
+    private func makeBarButton(
+        image: NSImage,
+        toolTip: String,
+        action: Selector,
+        tag: Int = 0
+    ) -> NSButton {
+        let button = NSButton(image: image, target: self, action: action)
+        button.tag = tag
         button.bezelStyle = .accessoryBarAction
         button.controlSize = .small
         button.isBordered = true
@@ -305,44 +305,11 @@ final class EditorToolsBarView: NSView, NSPopoverDelegate {
     private func makePopoverContentController(for kind: EditorPopoverKind) -> NSViewController {
         switch kind {
         case .structure:
-            return makeHostingController(
-                CommandPopoverView(
-                    title: "Structure",
-                    items: [
-                        CommandPopoverItem(title: "Juan", code: "\\juan{}") { [weak self] in self?.onInsertSnippet("\\juan{}", 1) },
-                        CommandPopoverItem(title: "Section", code: "\\section{}") { [weak self] in self?.onInsertSnippet("\\section{}", 1) },
-                        CommandPopoverItem(title: "Subsection", code: "\\subsection{}") { [weak self] in self?.onInsertSnippet("\\subsection{}", 1) },
-                        CommandPopoverItem(title: "Juan opening", code: "juanopening") { [weak self] in self?.onInsertSnippet("\\begin{juanopening}\n\n\\end{juanopening}", 19) },
-                        CommandPopoverItem(title: "Include file", code: "\\include{}") { [weak self] in self?.onInsertSnippet("\\include{}", 1) }
-                    ],
-                    onDismiss: { [weak self] in self?.closePopover() }
-                )
-            )
+            return makeCommandPopover(title: "Structure", items: structureItems())
         case .columns:
-            return makeHostingController(
-                CommandPopoverView(
-                    title: "Columns",
-                    items: [
-                        CommandPopoverItem(title: "Dual col", code: "\\dcol{}") { [weak self] in self?.onWrapSelection("\\dcol{", "}") },
-                        CommandPopoverItem(title: "Dual col (flow)", code: "\\dcol[.flow]{}") { [weak self] in self?.onWrapSelection("\\dcol[.flow]{", "}") },
-                        CommandPopoverItem(title: "Half col (right)", code: "\\rcol{}") { [weak self] in self?.onWrapSelection("\\rcol{", "}") },
-                        CommandPopoverItem(title: "Half col (left)", code: "\\lcol{}") { [weak self] in self?.onWrapSelection("\\lcol{", "}") }
-                    ],
-                    onDismiss: { [weak self] in self?.closePopover() }
-                )
-            )
+            return makeCommandPopover(title: "Columns", items: columnItems())
         case .scopes:
-            return makeHostingController(
-                CommandPopoverView(
-                    title: "Scopes & Layout",
-                    items: [
-                        CommandPopoverItem(title: "Brace scope", code: "{ ... }") { [weak self] in self?.onWrapSelection("{", "}") },
-                        CommandPopoverItem(title: "Paragraph layout", code: "\\parlayout[...]") { [weak self] in self?.onInsertSnippet("\\parlayout[indent:1;]", 1) },
-                        CommandPopoverItem(title: "Text style", code: "\\text[...]") { [weak self] in self?.onInsertSnippet("\\text[full[normal[size:25];];]", 1) }
-                    ],
-                    onDismiss: { [weak self] in self?.closePopover() }
-                )
-            )
+            return makeCommandPopover(title: "Scopes & Layout", items: scopeItems())
         case .annotation:
             return makeHostingController(
                 AnnotationPickerPopoverView(
@@ -353,25 +320,7 @@ final class EditorToolsBarView: NSView, NSPopoverDelegate {
                 )
             )
         case .flow:
-            return makeHostingController(
-                CommandPopoverView(
-                    title: "Elevation & Flow",
-                    items: [
-                        CommandPopoverItem(title: "平抬", code: "\\tai") { [weak self] in self?.onInsertSnippet("\\tai", 0) },
-                        CommandPopoverItem(title: "單抬", code: "\\tai[1]") { [weak self] in self?.onInsertSnippet("\\tai[1]", 0) },
-                        CommandPopoverItem(title: "雙抬", code: "\\tai[2]") { [weak self] in self?.onInsertSnippet("\\tai[2]", 0) },
-                        CommandPopoverItem(title: "三抬", code: "\\tai[3]") { [weak self] in self?.onInsertSnippet("\\tai[3]", 0) },
-                        CommandPopoverItem(title: "挪抬", code: "\\nuotai") { [weak self] in self?.onInsertSnippet("\\nuotai", 0) },
-                        .divider,
-                        CommandPopoverItem(title: "Pushup", code: "\\pushup[1]") { [weak self] in self?.onInsertSnippet("\\pushup[1]", 0) },
-                        CommandPopoverItem(title: "New column", code: "\\newline") { [weak self] in self?.onInsertSnippet("\\newline", 0) },
-                        CommandPopoverItem(title: "Last column", code: "\\lastcol") { [weak self] in self?.onInsertSnippet("\\lastcol", 0) },
-                        CommandPopoverItem(title: "New page", code: "\\newpage") { [weak self] in self?.onInsertSnippet("\\newpage", 0) },
-                        CommandPopoverItem(title: "New folio", code: "\\newfolio") { [weak self] in self?.onInsertSnippet("\\newfolio", 0) }
-                    ],
-                    onDismiss: { [weak self] in self?.closePopover() }
-                )
-            )
+            return makeCommandPopover(title: "Elevation & Flow", items: flowItems())
         case .image:
             return makeHostingController(
                 ImagePickerPopoverView(
@@ -397,6 +346,59 @@ final class EditorToolsBarView: NSView, NSPopoverDelegate {
                 fixedSize: FontSetupPickerPopoverView.popoverSize
             )
         }
+    }
+
+    private func makeCommandPopover(title: String, items: [CommandPopoverItem]) -> NSViewController {
+        makeHostingController(
+            CommandPopoverView(
+                title: title,
+                items: items,
+                onDismiss: { [weak self] in self?.closePopover() }
+            )
+        )
+    }
+
+    private func structureItems() -> [CommandPopoverItem] {
+        [
+            CommandPopoverItem(title: "Juan", code: "\\juan{}") { [weak self] in self?.onInsertSnippet("\\juan{}", 1) },
+            CommandPopoverItem(title: "Section", code: "\\section{}") { [weak self] in self?.onInsertSnippet("\\section{}", 1) },
+            CommandPopoverItem(title: "Subsection", code: "\\subsection{}") { [weak self] in self?.onInsertSnippet("\\subsection{}", 1) },
+            CommandPopoverItem(title: "Juan opening", code: "juanopening") { [weak self] in self?.onInsertSnippet("\\begin{juanopening}\n\n\\end{juanopening}", 19) },
+            CommandPopoverItem(title: "Include file", code: "\\include{}") { [weak self] in self?.onInsertSnippet("\\include{}", 1) }
+        ]
+    }
+
+    private func columnItems() -> [CommandPopoverItem] {
+        [
+            CommandPopoverItem(title: "Dual col", code: "\\dcol{}") { [weak self] in self?.onWrapSelection("\\dcol{", "}") },
+            CommandPopoverItem(title: "Dual col (flow)", code: "\\dcol[.flow]{}") { [weak self] in self?.onWrapSelection("\\dcol[.flow]{", "}") },
+            CommandPopoverItem(title: "Half col (right)", code: "\\rcol{}") { [weak self] in self?.onWrapSelection("\\rcol{", "}") },
+            CommandPopoverItem(title: "Half col (left)", code: "\\lcol{}") { [weak self] in self?.onWrapSelection("\\lcol{", "}") }
+        ]
+    }
+
+    private func scopeItems() -> [CommandPopoverItem] {
+        [
+            CommandPopoverItem(title: "Brace scope", code: "{ ... }") { [weak self] in self?.onWrapSelection("{", "}") },
+            CommandPopoverItem(title: "Paragraph layout", code: "\\parlayout[...]") { [weak self] in self?.onInsertSnippet("\\parlayout[indent:1;]", 1) },
+            CommandPopoverItem(title: "Text style", code: "\\text[...]") { [weak self] in self?.onInsertSnippet("\\text[full[normal[size:25];];]", 1) }
+        ]
+    }
+
+    private func flowItems() -> [CommandPopoverItem] {
+        [
+            CommandPopoverItem(title: "平抬", code: "\\tai") { [weak self] in self?.onInsertSnippet("\\tai", 0) },
+            CommandPopoverItem(title: "單抬", code: "\\tai[1]") { [weak self] in self?.onInsertSnippet("\\tai[1]", 0) },
+            CommandPopoverItem(title: "雙抬", code: "\\tai[2]") { [weak self] in self?.onInsertSnippet("\\tai[2]", 0) },
+            CommandPopoverItem(title: "三抬", code: "\\tai[3]") { [weak self] in self?.onInsertSnippet("\\tai[3]", 0) },
+            CommandPopoverItem(title: "挪抬", code: "\\nuotai") { [weak self] in self?.onInsertSnippet("\\nuotai", 0) },
+            .divider,
+            CommandPopoverItem(title: "Pushup", code: "\\pushup[1]") { [weak self] in self?.onInsertSnippet("\\pushup[1]", 0) },
+            CommandPopoverItem(title: "New column", code: "\\newline") { [weak self] in self?.onInsertSnippet("\\newline", 0) },
+            CommandPopoverItem(title: "Last column", code: "\\lastcol") { [weak self] in self?.onInsertSnippet("\\lastcol", 0) },
+            CommandPopoverItem(title: "New page", code: "\\newpage") { [weak self] in self?.onInsertSnippet("\\newpage", 0) },
+            CommandPopoverItem(title: "New folio", code: "\\newfolio") { [weak self] in self?.onInsertSnippet("\\newfolio", 0) }
+        ]
     }
 
     private func makeHostingController<Content: View>(

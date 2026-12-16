@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Observation
+import os
 
 struct ThemeState: Equatable, Sendable {
     var name: String
@@ -46,10 +47,6 @@ final class ThemeManager {
         loadAvailableThemes()
     }
 
-    nonisolated static func isDark(name: String) -> Bool {
-        name.hasSuffix("(Dark)")
-    }
-
     func reloadThemes() {
         cachedThemes.removeAll()
         loadAvailableThemes()
@@ -83,10 +80,6 @@ final class ThemeManager {
         return ThemeState(name: name, isBundled: isBundled, isCustomized: isCustomized)
     }
 
-    func isBundled(name: String) -> Bool {
-        bundledThemeNames.contains(name)
-    }
-
     func userThemeFileURL(for name: String) -> URL? {
         guard let url = userThemeURL(for: name),
               FileManager.default.fileExists(atPath: url.path) else {
@@ -95,36 +88,56 @@ final class ThemeManager {
         return url
     }
 
+    private static let logger = Logger(subsystem: "com.tyuukau.ChineseBookLayoutEditor", category: "ThemeManager")
+
     func theme(named name: String) -> Theme {
         if let cached = cachedThemes[name] {
             return cached
         }
         if let userURL = userThemeURL(for: name),
-           let data = try? Data(contentsOf: userURL),
-           let decoded = try? JSONDecoder().decode(Theme.self, from: data) {
-            cachedThemes[name] = decoded
-            return decoded
+           FileManager.default.fileExists(atPath: userURL.path) {
+            do {
+                let data = try Data(contentsOf: userURL)
+                let decoded = try JSONDecoder().decode(Theme.self, from: data)
+                cachedThemes[name] = decoded
+                return decoded
+            } catch {
+                Self.logger.error("Failed to load user theme '\(name, privacy: .public)': \(error.localizedDescription, privacy: .public)")
+            }
         }
-        if let bundledURL = bundledThemeURL(for: name),
-           let data = try? Data(contentsOf: bundledURL),
-           let decoded = try? JSONDecoder().decode(Theme.self, from: data) {
-            cachedThemes[name] = decoded
-            return decoded
+        if let bundledURL = bundledThemeURL(for: name) {
+            do {
+                let data = try Data(contentsOf: bundledURL)
+                let decoded = try JSONDecoder().decode(Theme.self, from: data)
+                cachedThemes[name] = decoded
+                return decoded
+            } catch {
+                Self.logger.error("Failed to load bundled theme '\(name, privacy: .public)': \(error.localizedDescription, privacy: .public)")
+            }
         }
         return Theme()
     }
 
     func save(theme: Theme, name: String) throws {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.contains("/"),
+              !trimmed.contains("\\"),
+              !trimmed.contains(":"),
+              trimmed != ".",
+              trimmed != ".." else {
+            throw ThemeManagerError.invalidName(name)
+        }
         guard let dir = userThemesDirectoryURL() else { return }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let url = dir.appendingPathComponent("\(name).theme")
+        let url = dir.appendingPathComponent("\(trimmed).theme")
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(theme)
         try data.write(to: url, options: .atomic)
-        cachedThemes[name] = theme
-        if !themeNames.contains(name) {
-            themeNames.append(name)
+        cachedThemes[trimmed] = theme
+        if !themeNames.contains(trimmed) {
+            themeNames.append(trimmed)
             themeNames.sort { $0.localizedStandardCompare($1) == .orderedAscending }
         }
         revision += 1
@@ -211,7 +224,7 @@ final class ThemeManager {
         let targetName: String
         if overwrite {
             targetName = baseName
-        } else if themeNames.contains(baseName) {
+        } else if themeNames.contains(where: { $0.caseInsensitiveCompare(baseName) == .orderedSame }) {
             throw ThemeManagerError.duplicateName(baseName)
         } else {
             targetName = baseName

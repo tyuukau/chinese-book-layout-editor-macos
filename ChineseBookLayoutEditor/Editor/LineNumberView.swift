@@ -5,6 +5,7 @@ import CoreText
 final class LineNumberView: NSRulerView {
     private struct DrawingInfo: Equatable {
         var fontSize: CGFloat
+        var highContrast: Bool
         var charWidth: CGFloat
         var normalFont: CGFont
         var boldFont: CGFont
@@ -13,13 +14,15 @@ final class LineNumberView: NSRulerView {
 
         static func == (lhs: DrawingInfo, rhs: DrawingInfo) -> Bool {
             lhs.fontSize == rhs.fontSize
+                && lhs.highContrast == rhs.highContrast
                 && lhs.charWidth == rhs.charWidth
                 && lhs.normalDigitGlyphs == rhs.normalDigitGlyphs
                 && lhs.boldDigitGlyphs == rhs.boldDigitGlyphs
         }
 
-        init(normalNSFont: NSFont, boldNSFont: NSFont) {
+        init(normalNSFont: NSFont, boldNSFont: NSFont, highContrast: Bool) {
             self.fontSize = normalNSFont.pointSize
+            self.highContrast = highContrast
             self.normalFont = CTFontCopyGraphicsFont(normalNSFont, nil)
             self.boldFont = CTFontCopyGraphicsFont(boldNSFont, nil)
             self.normalDigitGlyphs = Self.digitGlyphs(for: normalNSFont)
@@ -47,8 +50,9 @@ final class LineNumberView: NSRulerView {
 
     private weak var observedTextView: NSTextView?
     nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
-    private var dragStartLineLocation: Int?
+    private var dragStartLineRange: NSRange?
     private var cachedDrawingInfo: DrawingInfo?
+    private var cachedLineCounter: (text: String, counter: LineCounter)?
     private var gutterTrackingArea: NSTrackingArea?
     private var isHoveringGutter = false
     private var visibleChevronHitTargets: [(lineNumber: Int, rect: NSRect)] = []
@@ -91,6 +95,7 @@ final class LineNumberView: NSRulerView {
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.cachedLineCounter = nil
                 self?.updateThickness()
                 self?.needsDisplay = true
             }
@@ -181,6 +186,17 @@ final class LineNumberView: NSRulerView {
         drawHashMarksAndLabels(in: dirtyRect)
     }
 
+    private struct LineDrawingContext {
+        let relativeOriginY: CGFloat
+        let uniformBaseline: CGFloat
+        let info: DrawingInfo
+        let baseColor: NSColor
+        let normalColor: NSColor
+        let activeColor: NSColor
+        let activeLineLocation: Int
+        let cgContext: CGContext
+    }
+
     override func drawHashMarksAndLabels(in rect: NSRect) {
         guard let textView = observedTextView,
               let layoutManager = textView.layoutManager,
@@ -199,26 +215,15 @@ final class LineNumberView: NSRulerView {
         bgColor.setFill()
         clippedRect.fill()
 
-        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        guard let cgContext = NSGraphicsContext.current?.cgContext else { return }
 
-        let relativeOriginY = convert(.zero, from: textView).y + textView.textContainerOrigin.y
         let nsText = textView.string as NSString
-        let baseColor = theme?.text.color ?? .secondaryLabelColor
-        let highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        let normalColor = baseColor.withAlphaComponent(highContrast ? 0.6 : 0.4)
-        let activeColor = baseColor
-        let info = currentDrawingInfo()
-        let editorFont = textView.font ?? NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-        let uniformBaseline = (layoutManager as? LayoutManager)?.baselineOffset
-            ?? layoutManager.defaultBaselineOffset(for: editorFont)
-
-        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-        context.setFont(info.normalFont)
-        context.setFontSize(info.fontSize)
-        context.setFillColor(normalColor.cgColor)
-
-        let selectedRange = textView.selectedRange()
-        let activeLineRange = nsText.lineRange(for: NSRange(location: min(selectedRange.location, nsText.length), length: 0))
+        let drawContext = makeLineDrawingContext(
+            for: textView,
+            layoutManager: layoutManager,
+            nsText: nsText,
+            cgContext: cgContext
+        )
 
         let visibleRect = scrollView.contentView.bounds
         let visibleGlyphRange = layoutManager.glyphRange(forBoundingRect: visibleRect, in: textContainer)
@@ -231,67 +236,126 @@ final class LineNumberView: NSRulerView {
 
         while charIndex <= maxVisibleChar && charIndex < nsText.length {
             let lineRange = nsText.lineRange(for: NSRange(location: charIndex, length: 0))
-            if foldingState?.isLineHidden(lineNumber) == true {
-                charIndex = NSMaxRange(lineRange)
-                lineNumber += 1
-                continue
-            }
-            let glyphRange = layoutManager.glyphRange(forCharacterRange: lineRange, actualCharacterRange: nil)
-            if glyphRange.location != NSNotFound && glyphRange.location < layoutManager.numberOfGlyphs {
-                let lineRect = layoutManager.lineFragmentRect(forGlyphAt: glyphRange.location, effectiveRange: nil, withoutAdditionalLayout: true)
-                if !lineRect.isEmpty {
-                    let baselineY = relativeOriginY + lineRect.minY + uniformBaseline
-                    let isActive = lineRange.location == activeLineRange.location
-                    drawLineNumber(
-                        lineNumber,
-                        baselineY: baselineY,
-                        isActive: isActive,
-                        info: info,
-                        normalColor: normalColor,
-                        activeColor: activeColor,
-                        in: context
-                    )
-
-                    if foldingState?.foldableRegion(atLine: lineNumber) != nil {
-                        let isFolded = foldingState?.isFolded(atLine: lineNumber) == true
-                        let chevronCenterY = relativeOriginY + lineRect.midY
-                        drawFoldChevron(
-                            isFolded: isFolded,
-                            centerY: chevronCenterY,
-                            baseColor: baseColor,
-                            activeColor: activeColor,
-                            in: context
-                        )
-                        let hitRect = NSRect(
-                            x: bounds.maxX - foldGutterWidth - 2,
-                            y: relativeOriginY + lineRect.minY,
-                            width: foldGutterWidth + 2,
-                            height: lineRect.height
-                        )
-                        visibleChevronHitTargets.append((lineNumber: lineNumber, rect: hitRect))
-                    }
-                }
+            if foldingState?.isLineHidden(lineNumber) != true {
+                drawLineRow(
+                    lineNumber: lineNumber,
+                    lineRange: lineRange,
+                    layoutManager: layoutManager,
+                    context: drawContext
+                )
             }
             charIndex = NSMaxRange(lineRange)
             lineNumber += 1
         }
 
-        if nsText.length == 0 || (nsText.length > 0 && nsText.character(at: nsText.length - 1) == 10) {
-            let extraRect = layoutManager.extraLineFragmentRect
-            if !extraRect.isEmpty {
-                let isActive = activeLineRange.location == nsText.length
-                let baselineY = relativeOriginY + extraRect.minY + uniformBaseline
-                drawLineNumber(
-                    lineNumber,
-                    baselineY: baselineY,
-                    isActive: isActive,
-                    info: info,
-                    normalColor: normalColor,
-                    activeColor: activeColor,
-                    in: context
-                )
-            }
+        drawTrailingExtraLineIfNeeded(
+            lineNumber: lineNumber,
+            nsText: nsText,
+            layoutManager: layoutManager,
+            context: drawContext
+        )
+    }
+
+    private func makeLineDrawingContext(
+        for textView: NSTextView,
+        layoutManager: NSLayoutManager,
+        nsText: NSString,
+        cgContext: CGContext
+    ) -> LineDrawingContext {
+        let baseColor = theme?.text.color ?? .secondaryLabelColor
+        let highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let normalColor = baseColor.withAlphaComponent(highContrast ? 0.6 : 0.4)
+        let info = currentDrawingInfo()
+        let editorFont = textView.font ?? NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        let uniformBaseline = (layoutManager as? LayoutManager)?.baselineOffset
+            ?? layoutManager.defaultBaselineOffset(for: editorFont)
+
+        cgContext.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        cgContext.setFont(info.normalFont)
+        cgContext.setFontSize(info.fontSize)
+        cgContext.setFillColor(normalColor.cgColor)
+
+        let selectedRange = textView.selectedRange()
+        let activeLineRange = nsText.lineRange(for: NSRange(location: min(selectedRange.location, nsText.length), length: 0))
+
+        return LineDrawingContext(
+            relativeOriginY: convert(.zero, from: textView).y + textView.textContainerOrigin.y,
+            uniformBaseline: uniformBaseline,
+            info: info,
+            baseColor: baseColor,
+            normalColor: normalColor,
+            activeColor: baseColor,
+            activeLineLocation: activeLineRange.location,
+            cgContext: cgContext
+        )
+    }
+
+    private func drawLineRow(
+        lineNumber: Int,
+        lineRange: NSRange,
+        layoutManager: NSLayoutManager,
+        context: LineDrawingContext
+    ) {
+        let glyphRange = layoutManager.glyphRange(forCharacterRange: lineRange, actualCharacterRange: nil)
+        guard glyphRange.location != NSNotFound, glyphRange.location < layoutManager.numberOfGlyphs else { return }
+        let lineRect = layoutManager.lineFragmentRect(forGlyphAt: glyphRange.location, effectiveRange: nil, withoutAdditionalLayout: true)
+        guard !lineRect.isEmpty else { return }
+
+        let baselineY = context.relativeOriginY + lineRect.minY + context.uniformBaseline
+        let isActive = lineRange.location == context.activeLineLocation
+        drawLineNumber(
+            lineNumber,
+            baselineY: baselineY,
+            isActive: isActive,
+            info: context.info,
+            normalColor: context.normalColor,
+            activeColor: context.activeColor,
+            in: context.cgContext
+        )
+
+        if foldingState?.foldableRegion(atLine: lineNumber) != nil {
+            let isFolded = foldingState?.isFolded(atLine: lineNumber) == true
+            let chevronCenterY = context.relativeOriginY + lineRect.midY
+            drawFoldChevron(
+                isFolded: isFolded,
+                centerY: chevronCenterY,
+                baseColor: context.baseColor,
+                activeColor: context.activeColor,
+                in: context.cgContext
+            )
+            let hitRect = NSRect(
+                x: bounds.maxX - foldGutterWidth - 2,
+                y: context.relativeOriginY + lineRect.minY,
+                width: foldGutterWidth + 2,
+                height: lineRect.height
+            )
+            visibleChevronHitTargets.append((lineNumber: lineNumber, rect: hitRect))
         }
+    }
+
+    private func drawTrailingExtraLineIfNeeded(
+        lineNumber: Int,
+        nsText: NSString,
+        layoutManager: NSLayoutManager,
+        context: LineDrawingContext
+    ) {
+        guard nsText.length == 0 || (nsText.length > 0 && nsText.character(at: nsText.length - 1) == 10) else {
+            return
+        }
+        let extraRect = layoutManager.extraLineFragmentRect
+        guard !extraRect.isEmpty else { return }
+
+        let isActive = context.activeLineLocation == nsText.length
+        let baselineY = context.relativeOriginY + extraRect.minY + context.uniformBaseline
+        drawLineNumber(
+            lineNumber,
+            baselineY: baselineY,
+            isActive: isActive,
+            info: context.info,
+            normalColor: context.normalColor,
+            activeColor: context.activeColor,
+            in: context.cgContext
+        )
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -315,22 +379,22 @@ final class LineNumberView: NSRulerView {
         }
 
         guard let lineRange = lineRange(atRulerY: point.y) else { return }
-        dragStartLineLocation = lineRange.location
+        dragStartLineRange = lineRange
         textView.setSelectedRange(lineRange)
         window?.makeFirstResponder(textView)
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let textView = observedTextView, let startLoc = dragStartLineLocation else { return }
+        guard let textView = observedTextView, let startRange = dragStartLineRange else { return }
         let point = convert(event.locationInWindow, from: nil)
         guard let currentLineRange = lineRange(atRulerY: point.y) else { return }
-        let start = min(startLoc, currentLineRange.location)
-        let end = max(startLoc, NSMaxRange(currentLineRange))
+        let start = min(startRange.location, currentLineRange.location)
+        let end = max(NSMaxRange(startRange), NSMaxRange(currentLineRange))
         textView.setSelectedRange(NSRange(location: start, length: end - start))
     }
 
     override func mouseUp(with event: NSEvent) {
-        dragStartLineLocation = nil
+        dragStartLineRange = nil
     }
 
     private func lineRange(atRulerY y: CGFloat) -> NSRange? {
@@ -339,11 +403,17 @@ final class LineNumberView: NSRulerView {
               let textContainer = textView.textContainer
         else { return nil }
 
+        let nsText = textView.string as NSString
+        guard nsText.length > 0, layoutManager.numberOfGlyphs > 0 else {
+            return NSRange(location: 0, length: 0)
+        }
         let relativeOriginY = convert(.zero, from: textView).y + textView.textContainerOrigin.y
         let textY = max(0, y - relativeOriginY)
         let glyphIndex = layoutManager.glyphIndex(for: NSPoint(x: 0, y: textY), in: textContainer)
+        guard glyphIndex < layoutManager.numberOfGlyphs else {
+            return nsText.lineRange(for: NSRange(location: nsText.length, length: 0))
+        }
         let charIndex = layoutManager.characterIndexForGlyph(at: glyphIndex)
-        let nsText = textView.string as NSString
         guard charIndex <= nsText.length else { return nil }
         return nsText.lineRange(for: NSRange(location: min(charIndex, nsText.length), length: 0))
     }
@@ -425,12 +495,16 @@ final class LineNumberView: NSRulerView {
 
     private func currentDrawingInfo() -> DrawingInfo {
         let size = observedTextView?.font?.pointSize ?? 13
-        if let cached = cachedDrawingInfo, abs(cached.fontSize - size) < 0.01 {
+        let highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        if let cached = cachedDrawingInfo,
+           abs(cached.fontSize - size) < 0.01,
+           cached.highContrast == highContrast {
             return cached
         }
         let info = DrawingInfo(
             normalNSFont: lineNumberFont(bold: false),
-            boldNSFont: lineNumberFont(bold: true)
+            boldNSFont: lineNumberFont(bold: true),
+            highContrast: highContrast
         )
         cachedDrawingInfo = info
         return info
@@ -439,18 +513,16 @@ final class LineNumberView: NSRulerView {
     private func lineNumberAt(index: Int, in nsText: NSString) -> Int {
         guard index > 0 else { return 1 }
         let clamped = min(index, nsText.length)
-        var count = 1
-        var cursor = 0
-        while cursor < clamped {
-            let lineRange = nsText.lineRange(for: NSRange(location: cursor, length: 0))
-            if NSMaxRange(lineRange) <= clamped {
-                count += 1
-                cursor = NSMaxRange(lineRange)
-            } else {
-                break
-            }
+        let string = nsText as String
+        let counter: LineCounter
+        if let cached = cachedLineCounter, cached.text == string {
+            counter = cached.counter
+        } else {
+            let built = LineCounter(string: string)
+            cachedLineCounter = (string, built)
+            counter = built
         }
-        return count
+        return counter.lineNumber(at: clamped)
     }
 
     private func lineNumberFont(bold: Bool) -> NSFont {

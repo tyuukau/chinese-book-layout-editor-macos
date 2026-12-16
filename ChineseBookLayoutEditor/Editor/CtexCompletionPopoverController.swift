@@ -84,16 +84,41 @@ private struct CtexCompletionListView: View {
         }
     }
 
-    private func kindBadge(for kind: String, theme: Theme) -> some View {
-        let (letter, nsTint): (String, NSColor) = switch kind {
-        case "keyword": ("K", theme.keywords.color)
-        case "property": ("P", theme.attributes.color)
-        case "enum": ("E", theme.types.color)
-        case "variable": ("V", theme.variables.color)
-        case "function": ("F", theme.commands.color)
-        case "file": ("D", theme.strings.color)
-        default: ("C", theme.text.color)
+    private enum CompletionKind: String {
+        case keyword
+        case property
+        case `enum`
+        case variable
+        case function
+        case file
+
+        var badgeLetter: String {
+            switch self {
+            case .keyword: "K"
+            case .property: "P"
+            case .enum: "E"
+            case .variable: "V"
+            case .function: "F"
+            case .file: "D"
+            }
         }
+
+        func tintColor(in theme: Theme) -> NSColor {
+            switch self {
+            case .keyword: theme.keywords.color
+            case .property: theme.attributes.color
+            case .enum: theme.types.color
+            case .variable: theme.variables.color
+            case .function: theme.commands.color
+            case .file: theme.strings.color
+            }
+        }
+    }
+
+    private func kindBadge(for kind: String, theme: Theme) -> some View {
+        let parsed = CompletionKind(rawValue: kind)
+        let letter = parsed?.badgeLetter ?? "C"
+        let nsTint = parsed?.tintColor(in: theme) ?? theme.text.color
         let tint = Color(nsColor: nsTint)
 
         return Text(letter)
@@ -185,7 +210,7 @@ final class CtexCompletionPopoverController {
     func moveSelection(by delta: Int) {
         guard !model.items.isEmpty else { return }
         let count = model.items.count
-        model.selectedIndex = (model.selectedIndex + delta + count) % count
+        model.selectedIndex = ((model.selectedIndex + delta) % count + count) % count
     }
 
     func commitSelected() -> Bool {

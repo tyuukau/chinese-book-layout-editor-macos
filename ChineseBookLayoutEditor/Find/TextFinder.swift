@@ -118,12 +118,14 @@ final class TextFinder {
     private var textVersion = 0
 
     private nonisolated(unsafe) var findTask: Task<Void, any Error>?
+    private nonisolated(unsafe) var batchTask: Task<Void, Never>?
     private nonisolated(unsafe) var highlightResignObserver: (any NSObjectProtocol)?
     private nonisolated(unsafe) var findAllHighlightObserver: (any NSObjectProtocol)?
     private nonisolated(unsafe) var textChangeObserver: (any NSObjectProtocol)?
 
     deinit {
         findTask?.cancel()
+        batchTask?.cancel()
         if let highlightResignObserver {
             NotificationCenter.default.removeObserver(highlightResignObserver)
         }
@@ -171,7 +173,9 @@ final class TextFinder {
             findTask?.cancel()
             findTask = Task { try await find(forward: false) }
         case .replaceAll:
-            Task { await replaceAll() }
+            startBatchOperation { [weak self] in
+                await self?.replaceAll()
+            }
         case .replace:
             replace()
         case .replaceAndFind:
@@ -182,13 +186,29 @@ final class TextFinder {
             findTask?.cancel()
             findTask = Task { try await selectAllMatches() }
         case .findAll:
-            Task { await findAll(showsList: true, actionTitle: "Find All") }
+            startBatchOperation { [weak self] in
+                await self?.findAll(showsList: true, actionTitle: "Find All")
+            }
         case .setReplaceString:
             setReplaceString()
         case .highlight:
-            Task { await findAll(showsList: false, actionTitle: "Highlight All") }
+            startBatchOperation { [weak self] in
+                await self?.findAll(showsList: false, actionTitle: "Highlight All")
+            }
         case .unhighlight:
             unhighlight()
+        }
+    }
+
+    private func startBatchOperation(_ operation: @escaping @MainActor () async -> Void) {
+        guard batchTask == nil else {
+            NSSound.beep()
+            return
+        }
+        findTask?.cancel()
+        batchTask = Task { @MainActor [weak self] in
+            defer { self?.batchTask = nil }
+            await operation()
         }
     }
 
@@ -203,11 +223,7 @@ final class TextFinder {
     // MARK: Private Actions
 
     private func unhighlight() {
-        removeHighlightResignObserver()
-        if let client {
-            clearFindAllHighlights(in: client)
-            client.unhighlight(nil)
-        }
+        clearTemporaryHighlights()
     }
 
     private func replace() {
@@ -375,14 +391,7 @@ final class TextFinder {
             return cache.matches
         }
 
-        let matchResult: Result<[NSRange], CancellationError> = await Task.detached(priority: .userInitiated) {
-            do {
-                return .success(try textFind.matches)
-            } catch {
-                return .failure(CancellationError())
-            }
-        }.value
-        let matches = try matchResult.get()
+        let matches = try await Self.computeMatchesOffMain(for: textFind)
 
         guard !Task.isCancelled else { throw CancellationError() }
         guard let currentClient = self.client,
@@ -396,7 +405,16 @@ final class TextFinder {
         return matches
     }
 
-    private func selectAndReveal(_ range: NSRange, in client: NSTextView) {
+    private nonisolated static func computeMatchesOffMain(for textFind: TextFind) async throws(CancellationError) -> [NSRange] {
+        guard !Task.isCancelled else { throw CancellationError() }
+        do {
+            return try textFind.matches
+        } catch {
+            throw CancellationError()
+        }
+    }
+
+    static func selectAndReveal(_ range: NSRange, in client: NSTextView) {
         if let editorTextView = client as? EditorTextView {
             editorTextView.onSelectMatchRange?(range)
         }
@@ -439,7 +457,7 @@ final class TextFinder {
         }
 
         if let result {
-            selectAndReveal(result.range, in: client)
+            Self.selectAndReveal(result.range, in: client)
         } else if !isIncremental {
             NSSound.beep()
         }
@@ -562,8 +580,10 @@ final class TextFinder {
     private func replaceAll() async {
         guard let (textFind, client) = prepareTextFind() else { return }
 
+        let wasEditable = client.isEditable
+        let expectedTextVersion = textVersion
         client.isEditable = false
-        defer { client.isEditable = true }
+        defer { client.isEditable = wasEditable }
 
         let replacement = settings.replacementString
         let progress = FindProgress(scope: textFind.scopeRange)
@@ -575,12 +595,16 @@ final class TextFinder {
 
         dismissProgressSheet(sheetWindow, from: client.window)
 
-        guard case .success(let (replacementItems, selectedRanges)) = result, progress.state != .cancelled else {
+        guard case .success(let (replacementItems, selectedRanges)) = result,
+              progress.state != .cancelled,
+              self.client === client,
+              textVersion == expectedTextVersion,
+              wasEditable else {
             progress.cancel()
             return
         }
 
-        client.isEditable = true
+        client.isEditable = wasEditable
 
         if !replacementItems.isEmpty {
             client.replace(

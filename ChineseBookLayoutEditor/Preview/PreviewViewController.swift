@@ -7,6 +7,8 @@ final class PreviewViewController: NSViewController {
     private let document: CtexDocument
     private let renderService: any PreviewRenderService
     private var renderTask: Task<Void, Never>?
+    private var webViewObservationTask: Task<Void, Never>?
+    private var documentObservationTask: Task<Void, Never>?
     private var renderGeneration: Int = 0
     private var lastObservedFileURL: URL?
     private var lastObservedPreviewAssetURL: URL?
@@ -36,6 +38,8 @@ final class PreviewViewController: NSViewController {
 
     isolated deinit {
         renderTask?.cancel()
+        webViewObservationTask?.cancel()
+        documentObservationTask?.cancel()
         webCoordinator?.teardown()
     }
 
@@ -48,16 +52,24 @@ final class PreviewViewController: NSViewController {
     }
 
     override func loadView() {
-        let container: NSView
+        let container = makeContainerView()
+        installWebView(in: container)
+        let placeholderView = installPlaceholderView(in: container)
+        let errorBannerView = installErrorBannerView(in: container)
+        installToolbarLayout(in: container, placeholderView: placeholderView, errorBannerView: errorBannerView)
+        self.view = container
+    }
+
+    private func makeContainerView() -> NSView {
         if #available(macOS 26.0, *) {
             let transparent = NSView()
             transparent.wantsLayer = true
-            container = transparent
-        } else {
-            container = PreviewCanvasContainerView()
+            return transparent
         }
+        return PreviewCanvasContainerView()
+    }
 
-        // 1. Direct AppKit WKWebView (full-bleed behind titlebar + accessory toolbar)
+    private func installWebView(in container: NSView) {
         let coordinator = PreviewWebViewCoordinator(
             onVisiblePageChanged: { [weak self] page in
                 guard let self else { return }
@@ -81,8 +93,9 @@ final class PreviewViewController: NSViewController {
         container.addSubview(webView)
         self.webCoordinator = coordinator
         self.webView = webView
+    }
 
-        // 2. Empty / loading / error placeholder (shown only when no pages are rendered)
+    private func installPlaceholderView(in container: NSView) -> NSView {
         let placeholderController = NSHostingController(
             rootView: PreviewPlaceholderView(state: document.state)
         )
@@ -95,8 +108,10 @@ final class PreviewViewController: NSViewController {
         placeholderView.isHidden = document.state.hasPreviewPages
         container.addSubview(placeholderView)
         self.placeholderView = placeholderView
+        return placeholderView
+    }
 
-        // 3. Compact top warning banner (shown only when pages exist AND an error occurs)
+    private func installErrorBannerView(in container: NSView) -> NSView {
         let errorBannerController = NSHostingController(
             rootView: PreviewErrorBannerView(state: document.state)
         )
@@ -108,8 +123,10 @@ final class PreviewViewController: NSViewController {
         errorBannerView.isHidden = document.state.previewErrorMessage == nil || !document.state.hasPreviewPages
         container.addSubview(errorBannerView)
         self.errorBannerView = errorBannerView
+        return errorBannerView
+    }
 
-        // 4. Floating frosted toolbar overlay (macOS 15 fallback; macOS 26+ uses NSSplitViewItemAccessoryViewController)
+    private func installToolbarLayout(in container: NSView, placeholderView: NSView, errorBannerView: NSView) {
         if #unavailable(macOS 26.0) {
             let toolbarController = NSHostingController(
                 rootView: PreviewToolbarView(state: document.state)
@@ -151,8 +168,6 @@ final class PreviewViewController: NSViewController {
                 errorBannerView.trailingAnchor.constraint(equalTo: container.trailingAnchor)
             ])
         }
-
-        self.view = container
     }
 
     @available(macOS 26.0, *)
@@ -275,8 +290,12 @@ final class PreviewViewController: NSViewController {
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.syncWebViewState()
-                self.observeWebViewState()
+                self.webViewObservationTask?.cancel()
+                self.webViewObservationTask = Task { @MainActor [weak self] in
+                    guard let self, !Task.isCancelled else { return }
+                    self.syncWebViewState()
+                    self.observeWebViewState()
+                }
             }
         }
     }
@@ -292,25 +311,29 @@ final class PreviewViewController: NSViewController {
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                let switchedFile = self.document.state.fileURL != self.lastObservedFileURL
-                    || self.document.state.previewAssetURL != self.lastObservedPreviewAssetURL
-                let debugChanged = self.document.state.previewDebugOptions != self.lastObservedDebugOptions
-                if switchedFile {
-                    self.lastObservedFileURL = self.document.state.fileURL
-                    self.lastObservedPreviewAssetURL = self.document.state.previewAssetURL
-                    self.lastObservedDebugOptions = self.document.state.previewDebugOptions
-                    self.document.state.currentPage = 1
-                    if self.document.state.isAutoPreviewEnabled || self.document.state.previewAssetURL != nil {
+                self.documentObservationTask?.cancel()
+                self.documentObservationTask = Task { @MainActor [weak self] in
+                    guard let self, !Task.isCancelled else { return }
+                    let switchedFile = self.document.state.fileURL != self.lastObservedFileURL
+                        || self.document.state.previewAssetURL != self.lastObservedPreviewAssetURL
+                    let debugChanged = self.document.state.previewDebugOptions != self.lastObservedDebugOptions
+                    if switchedFile {
+                        self.lastObservedFileURL = self.document.state.fileURL
+                        self.lastObservedPreviewAssetURL = self.document.state.previewAssetURL
+                        self.lastObservedDebugOptions = self.document.state.previewDebugOptions
+                        self.document.state.currentPage = 1
+                        if self.document.state.isAutoPreviewEnabled || self.document.state.previewAssetURL != nil {
+                            self.refreshPreview(debounceMs: 0)
+                        }
+                    } else if debugChanged {
+                        self.lastObservedDebugOptions = self.document.state.previewDebugOptions
                         self.refreshPreview(debounceMs: 0)
+                    } else if self.document.state.isAutoPreviewEnabled {
+                        let delay = UInt64(max(100, AppSettings.shared.renderDebounceMs))
+                        self.refreshPreview(debounceMs: delay)
                     }
-                } else if debugChanged {
-                    self.lastObservedDebugOptions = self.document.state.previewDebugOptions
-                    self.refreshPreview(debounceMs: 0)
-                } else if self.document.state.isAutoPreviewEnabled {
-                    let delay = UInt64(max(100, AppSettings.shared.renderDebounceMs))
-                    self.refreshPreview(debounceMs: delay)
+                    self.observeDocumentChanges()
                 }
-                self.observeDocumentChanges()
             }
         }
     }
@@ -373,37 +396,7 @@ final class PreviewViewController: NSViewController {
                     self.webCoordinator?.discardRenderDirectory(streamDirectory)
                 }
 
-                let metrics = output.pageMetrics
-                self.document.state.previewPageMetrics = metrics
-                self.document.state.totalPages = max(1, metrics.count)
-                self.document.state.currentPage = min(
-                    max(1, self.document.state.currentPage),
-                    self.document.state.totalPages
-                )
-                self.document.state.previewErrorMessage = nil
-                self.document.state.previewRevision += 1
-                self.document.state.lastRenderTimestamp = Date()
-                if previewAssetURL == nil {
-                    self.document.state.applySceneInspectorItems(output.inspectorItems)
-                }
-
-                // Hand streamed directory (or lightweight in-memory asset) to the web coordinator.
-                if !metrics.isEmpty, let webCoordinator = self.webCoordinator {
-                    let settings = AppSettings.shared
-                    let sourceKey = (self.document.state.previewAssetURL ?? self.document.state.fileURL)?.standardizedFileURL.path ?? ""
-                    webCoordinator.loadIfNeeded(
-                        output: output,
-                        highlightFillCSS: settings.resolvedPreviewHighlightFillCSS,
-                        highlightOutlineCSS: settings.resolvedPreviewHighlightOutlineCSS,
-                        zoom: self.document.state.previewZoom,
-                        revision: self.document.state.previewRevision,
-                        sourceKey: sourceKey,
-                        topInset: Double(self.effectiveTopInset)
-                    )
-                } else if let streamedDir = output.streamedDirectory {
-                    self.webCoordinator?.discardRenderDirectory(streamedDir)
-                }
-                self.syncWebViewState()
+                self.applyRenderedOutput(output, isAssetPreview: previewAssetURL != nil)
             } catch {
                 if let streamDirectory {
                     self.webCoordinator?.discardRenderDirectory(streamDirectory)
@@ -412,6 +405,36 @@ final class PreviewViewController: NSViewController {
                 self.document.state.previewErrorMessage = error.localizedDescription
             }
         }
+    }
+
+    private func applyRenderedOutput(_ output: PreviewRenderOutput, isAssetPreview: Bool) {
+        let metrics = output.pageMetrics
+        document.state.previewPageMetrics = metrics
+        document.state.totalPages = max(1, metrics.count)
+        document.state.currentPage = min(max(1, document.state.currentPage), document.state.totalPages)
+        document.state.previewErrorMessage = nil
+        document.state.previewRevision += 1
+        document.state.lastRenderTimestamp = Date()
+        if !isAssetPreview {
+            document.state.applySceneInspectorItems(output.inspectorItems)
+        }
+
+        if !metrics.isEmpty, let webCoordinator {
+            let settings = AppSettings.shared
+            let sourceKey = (document.state.previewAssetURL ?? document.state.fileURL)?.standardizedFileURL.path ?? ""
+            webCoordinator.loadIfNeeded(
+                output: output,
+                highlightFillCSS: settings.resolvedPreviewHighlightFillCSS,
+                highlightOutlineCSS: settings.resolvedPreviewHighlightOutlineCSS,
+                zoom: document.state.previewZoom,
+                revision: document.state.previewRevision,
+                sourceKey: sourceKey,
+                topInset: Double(effectiveTopInset)
+            )
+        } else if let streamedDir = output.streamedDirectory {
+            webCoordinator?.discardRenderDirectory(streamedDir)
+        }
+        syncWebViewState()
     }
 }
 

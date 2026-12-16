@@ -41,10 +41,13 @@ struct RegexHighlightParser: Sendable {
             if rule.ignoresCase {
                 options.insert(.caseInsensitive)
             }
-            guard let regex = try? NSRegularExpression(pattern: rule.pattern, options: options) else {
+            do {
+                let regex = try NSRegularExpression(pattern: rule.pattern, options: options)
+                return CompiledRule(type: rule.type, regex: regex)
+            } catch {
+                assertionFailure("Invalid syntax highlight regex pattern '\(rule.pattern)': \(error)")
                 return nil
             }
-            return CompiledRule(type: rule.type, regex: regex)
         }
     }
 
