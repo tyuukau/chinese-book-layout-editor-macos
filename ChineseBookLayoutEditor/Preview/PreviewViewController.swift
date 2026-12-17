@@ -1,20 +1,20 @@
 import AppKit
+import PDFKit
 import SwiftUI
-import WebKit
 
 @MainActor
 final class PreviewViewController: NSViewController {
     private let document: CtexDocument
     private let renderService: any PreviewRenderService
     private var renderTask: Task<Void, Never>?
-    private var webViewObservationTask: Task<Void, Never>?
+    private var previewStateObservationTask: Task<Void, Never>?
     private var documentObservationTask: Task<Void, Never>?
     private var renderGeneration: Int = 0
     private var lastObservedFileURL: URL?
     private var lastObservedPreviewAssetURL: URL?
     private var lastObservedDebugOptions: PreviewDebugOptions
-    private var webCoordinator: PreviewWebViewCoordinator?
-    private(set) var webView: ZoomablePreviewWebView!
+    private var pdfCoordinator: PreviewPDFCoordinator?
+    private(set) var pdfView: WoodblockPDFView!
     private var placeholderView: NSView?
     private var errorBannerView: NSView?
     var onGoToSource: (([PreviewSyncTarget]) -> Void)?
@@ -38,39 +38,22 @@ final class PreviewViewController: NSViewController {
 
     isolated deinit {
         renderTask?.cancel()
-        webViewObservationTask?.cancel()
+        previewStateObservationTask?.cancel()
         documentObservationTask?.cancel()
-        webCoordinator?.teardown()
-    }
-
-    private var effectiveTopInset: CGFloat {
-        if #available(macOS 26.0, *) {
-            return view.safeAreaInsets.top
-        } else {
-            return view.safeAreaInsets.top + PreviewToolbarView.height
-        }
+        pdfCoordinator?.teardown()
     }
 
     override func loadView() {
-        let container = makeContainerView()
-        installWebView(in: container)
+        let container = PreviewCanvasContainerView()
+        installPDFView(in: container)
         let placeholderView = installPlaceholderView(in: container)
         let errorBannerView = installErrorBannerView(in: container)
         installToolbarLayout(in: container, placeholderView: placeholderView, errorBannerView: errorBannerView)
         self.view = container
     }
 
-    private func makeContainerView() -> NSView {
-        if #available(macOS 26.0, *) {
-            let transparent = NSView()
-            transparent.wantsLayer = true
-            return transparent
-        }
-        return PreviewCanvasContainerView()
-    }
-
-    private func installWebView(in container: NSView) {
-        let coordinator = PreviewWebViewCoordinator(
+    private func installPDFView(in container: NSView) {
+        let coordinator = PreviewPDFCoordinator(
             onVisiblePageChanged: { [weak self] page in
                 guard let self else { return }
                 if self.document.state.currentPage != page {
@@ -87,12 +70,12 @@ final class PreviewViewController: NSViewController {
                 self?.onGoToSource?(sources)
             }
         )
-        let webView = coordinator.makeWebView()
-        webView.autoresizingMask = [.width, .height]
-        webView.frame = container.bounds
-        container.addSubview(webView)
-        self.webCoordinator = coordinator
-        self.webView = webView
+        let pdfView = coordinator.makePDFView()
+        pdfView.autoresizingMask = [.width, .height]
+        pdfView.frame = container.bounds
+        container.addSubview(pdfView)
+        self.pdfCoordinator = coordinator
+        self.pdfView = pdfView
     }
 
     private func installPlaceholderView(in container: NSView) -> NSView {
@@ -175,7 +158,7 @@ final class PreviewViewController: NSViewController {
         let accessory = NSSplitViewItemAccessoryViewController()
         accessory.automaticallyAppliesContentInsets = false
         if #available(macOS 26.1, *) {
-            accessory.preferredScrollEdgeEffectStyle = .soft
+            accessory.preferredScrollEdgeEffectStyle = .hard
         }
 
         let toolbarController = NSHostingController(
@@ -203,9 +186,9 @@ final class PreviewViewController: NSViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        syncWebViewState()
+        syncPreviewState()
         observeDocumentChanges()
-        observeWebViewState()
+        observePreviewState()
     }
 
     override func viewDidAppear() {
@@ -225,39 +208,31 @@ final class PreviewViewController: NSViewController {
         if abs(document.state.previewTopSafeAreaInset - topInset) > 0.5 {
             document.state.previewTopSafeAreaInset = topInset
         }
-        webCoordinator?.applyTopInsetIfNeeded(Double(effectiveTopInset))
     }
 
-    func rebindScrollPocketAfterUncollapse() {
-        guard #available(macOS 26.0, *), let webView else { return }
-        if webView.superview === view {
-            webView.removeFromSuperview()
-            webView.frame = view.bounds
-            view.addSubview(webView, positioned: .below, relativeTo: nil)
-        }
-        webView.obscuredContentInsets = NSEdgeInsetsZero
-        webCoordinator?.applyTopInsetIfNeeded(Double(effectiveTopInset))
+    private func applyThemeBackground() {
+        (view as? PreviewCanvasContainerView)?.applyResolvedBackgroundColor()
+        pdfView?.applyThemeBackground()
     }
 
-    private func syncWebViewState() {
+    private func syncPreviewState() {
+        applyThemeBackground()
         let state = document.state
         let hasPages = state.hasPreviewPages
         placeholderView?.isHidden = hasPages
         errorBannerView?.isHidden = state.previewErrorMessage == nil || !hasPages
 
-        guard hasPages, let webCoordinator else { return }
+        guard hasPages, let pdfCoordinator else { return }
         let settings = AppSettings.shared
-        let inset = Double(effectiveTopInset)
 
-        webCoordinator.applyZoomIfNeeded(state.previewZoom)
-        webCoordinator.applyTopInsetIfNeeded(inset)
-        webCoordinator.applyHighlightColorsIfNeeded(
-            fillCSS: settings.resolvedPreviewHighlightFillCSS,
-            outlineCSS: settings.resolvedPreviewHighlightOutlineCSS
+        pdfCoordinator.applyZoomIfNeeded(state.previewZoom)
+        pdfCoordinator.applyHighlightColors(
+            fill: settings.resolvedPreviewHighlightFillNSColor,
+            outline: settings.resolvedPreviewHighlightOutlineNSColor
         )
 
         if let targetPage = state.requestedScrollPage {
-            webCoordinator.scrollToPage(targetPage)
+            pdfCoordinator.scrollToPage(targetPage)
             DispatchQueue.main.async { [weak self] in
                 if self?.document.state.requestedScrollPage == targetPage {
                     self?.document.state.requestedScrollPage = nil
@@ -266,7 +241,7 @@ final class PreviewViewController: NSViewController {
         }
 
         if let request = state.pendingPreviewHighlight {
-            webCoordinator.applyHighlight(request)
+            pdfCoordinator.applyHighlight(request)
             DispatchQueue.main.async { [weak self] in
                 if self?.document.state.pendingPreviewHighlight?.id == request.id {
                     self?.document.state.pendingPreviewHighlight = nil
@@ -275,7 +250,7 @@ final class PreviewViewController: NSViewController {
         }
     }
 
-    private func observeWebViewState() {
+    private func observePreviewState() {
         let state = document.state
         let settings = AppSettings.shared
         withObservationTracking {
@@ -287,14 +262,16 @@ final class PreviewViewController: NSViewController {
             _ = state.pendingPreviewHighlight?.id
             _ = settings.resolvedPreviewHighlightFillCSS
             _ = settings.resolvedPreviewHighlightOutlineCSS
+            _ = settings.themeName
+            _ = ThemeManager.shared.revision
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.webViewObservationTask?.cancel()
-                self.webViewObservationTask = Task { @MainActor [weak self] in
+                self.previewStateObservationTask?.cancel()
+                self.previewStateObservationTask = Task { @MainActor [weak self] in
                     guard let self, !Task.isCancelled else { return }
-                    self.syncWebViewState()
-                    self.observeWebViewState()
+                    self.syncPreviewState()
+                    self.observePreviewState()
                 }
             }
         }
@@ -374,33 +351,28 @@ final class PreviewViewController: NSViewController {
                     self.document.state.isRenderingPreview = false
                 }
             }
-            let streamDirectory = self.webCoordinator?.makeRenderDirectory()
+
+            let outputPDFURL = self.pdfCoordinator?.makeOutputPDFURL()
+                ?? FileManager.default.temporaryDirectory.appendingPathComponent("woodblock-pdf-preview-\(UUID().uuidString).pdf")
             do {
-                let output = try await service.render(
+                let output = try await service.renderPDFPreview(
                     ctexSource: source,
                     activeFileURL: fileURL,
                     projectRoot: root,
                     debugOptions: debugOptions,
                     fileOverrides: fileOverrides,
-                    streamDirectory: streamDirectory
+                    outputURL: outputPDFURL
                 )
                 guard !Task.isCancelled, self.renderGeneration == generation else {
-                    if let streamDirectory {
-                        self.webCoordinator?.discardRenderDirectory(streamDirectory)
-                    }
+                    try? FileManager.default.removeItem(at: outputPDFURL)
                     return
                 }
-
-                // If the render didn't use the stream directory (e.g. SVG/raster asset or mock), clean it up.
-                if let streamDirectory, output.streamedDirectory != streamDirectory {
-                    self.webCoordinator?.discardRenderDirectory(streamDirectory)
+                if output.pdfURL != outputPDFURL {
+                    try? FileManager.default.removeItem(at: outputPDFURL)
                 }
-
                 self.applyRenderedOutput(output, isAssetPreview: previewAssetURL != nil)
             } catch {
-                if let streamDirectory {
-                    self.webCoordinator?.discardRenderDirectory(streamDirectory)
-                }
+                try? FileManager.default.removeItem(at: outputPDFURL)
                 guard !Task.isCancelled, self.renderGeneration == generation else { return }
                 self.document.state.previewErrorMessage = error.localizedDescription
             }
@@ -419,28 +391,25 @@ final class PreviewViewController: NSViewController {
             document.state.applySceneInspectorItems(output.inspectorItems)
         }
 
-        if !metrics.isEmpty, let webCoordinator {
+        if let pdfURL = output.pdfURL, !metrics.isEmpty, let pdfCoordinator {
             let settings = AppSettings.shared
             let sourceKey = (document.state.previewAssetURL ?? document.state.fileURL)?.standardizedFileURL.path ?? ""
-            webCoordinator.loadIfNeeded(
-                output: output,
-                highlightFillCSS: settings.resolvedPreviewHighlightFillCSS,
-                highlightOutlineCSS: settings.resolvedPreviewHighlightOutlineCSS,
+            pdfCoordinator.loadIfNeeded(
+                pdfURL: pdfURL,
+                syncGeometryJSON: output.syncGeometryJSON,
+                fillColor: settings.resolvedPreviewHighlightFillNSColor,
+                outlineColor: settings.resolvedPreviewHighlightOutlineNSColor,
                 zoom: document.state.previewZoom,
                 revision: document.state.previewRevision,
-                sourceKey: sourceKey,
-                topInset: Double(effectiveTopInset)
+                sourceKey: sourceKey
             )
-        } else if let streamedDir = output.streamedDirectory {
-            webCoordinator?.discardRenderDirectory(streamedDir)
         }
-        syncWebViewState()
+        syncPreviewState()
     }
 }
 
-/// AppKit-backed canvas container behind the transparent `WKWebView` so the Preview surround
-/// switches Light/Dark synchronously in Frame 0 alongside Sidebar and Editor without waiting
-/// on an out-of-process `WebContent` repaint.
+/// AppKit-backed canvas container matching the active Editor theme's background synchronously
+/// across Light/Dark and theme switches.
 @MainActor
 private final class PreviewCanvasContainerView: NSView {
     override init(frame frameRect: NSRect) {
@@ -470,9 +439,13 @@ private final class PreviewCanvasContainerView: NSView {
         applyResolvedBackgroundColor()
     }
 
-    private func applyResolvedBackgroundColor() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
+    func applyResolvedBackgroundColor() {
+        let appearance = effectiveAppearance
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let themeName = ThemeManager.shared.resolvedThemeName(inDarkMode: isDark)
+        let bgColor = ThemeManager.shared.theme(named: themeName).background.color
+        appearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = bgColor.cgColor
         }
     }
 }

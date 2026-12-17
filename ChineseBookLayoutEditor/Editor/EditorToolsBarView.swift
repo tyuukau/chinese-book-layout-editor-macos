@@ -21,9 +21,22 @@ final class EditorToolsBarView: NSView, NSPopoverDelegate {
     private let svgFilesProvider: () -> [ProjectSVGFile]
     private let configuredFontsProvider: @MainActor @Sendable () async -> [String: String]
     private let onSelectFont: (InstalledCJKFont) -> Void
+    private let onShowTabActions: ((NSView) -> Void)?
 
     private let popover: NSPopover
     private var activePopoverKind: EditorPopoverKind?
+    private var contentTrailingConstraint: NSLayoutConstraint?
+    private var tabActionsContainer: NSView?
+    private(set) var tabActionsButton: NSButton?
+
+    private static let tabActionsWidth: CGFloat = 32
+
+    var showsTabActionsButton: Bool = false {
+        didSet {
+            guard showsTabActionsButton != oldValue else { return }
+            updateTabActionsVisibility()
+        }
+    }
 
     init(
         onInsertSnippet: @escaping (String, Int) -> Void,
@@ -32,6 +45,7 @@ final class EditorToolsBarView: NSView, NSPopoverDelegate {
         svgFilesProvider: @escaping () -> [ProjectSVGFile],
         configuredFontsProvider: @escaping @MainActor @Sendable () async -> [String: String],
         onSelectFont: @escaping (InstalledCJKFont) -> Void,
+        onShowTabActions: ((NSView) -> Void)? = nil,
         scrollable: Bool = true
     ) {
         self.onInsertSnippet = onInsertSnippet
@@ -40,6 +54,7 @@ final class EditorToolsBarView: NSView, NSPopoverDelegate {
         self.svgFilesProvider = svgFilesProvider
         self.configuredFontsProvider = configuredFontsProvider
         self.onSelectFont = onSelectFont
+        self.onShowTabActions = onShowTabActions
 
         let popover = NSPopover()
         popover.behavior = .transient
@@ -91,20 +106,27 @@ final class EditorToolsBarView: NSView, NSPopoverDelegate {
 
             scrollView.documentView = documentContainer
             addSubview(scrollView)
+            let trailingConstraint = scrollView.trailingAnchor.constraint(equalTo: trailingAnchor)
+            self.contentTrailingConstraint = trailingConstraint
             NSLayoutConstraint.activate([
                 scrollView.topAnchor.constraint(equalTo: topAnchor),
                 scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
                 scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
-                scrollView.trailingAnchor.constraint(equalTo: trailingAnchor)
+                trailingConstraint
             ])
         } else {
             addSubview(contentStack)
+            let trailingConstraint = contentStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10)
+            self.contentTrailingConstraint = trailingConstraint
             NSLayoutConstraint.activate([
                 contentStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-                contentStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+                trailingConstraint,
                 contentStack.centerYAnchor.constraint(equalTo: centerYAnchor)
             ])
         }
+
+        setupTrailingTabActions()
+        updateTabActionsVisibility()
 
         if #unavailable(macOS 26.0) {
             let bottomDivider = NSBox()
@@ -120,6 +142,70 @@ final class EditorToolsBarView: NSView, NSPopoverDelegate {
         }
 
         heightAnchor.constraint(equalToConstant: Self.height).isActive = true
+    }
+
+    private func setupTrailingTabActions() {
+        let container = NSView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.isHidden = true
+        addSubview(container)
+
+        let separator = NSBox()
+        separator.boxType = .separator
+        separator.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(separator)
+
+        let image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: "Tab Actions")
+        let button = NSButton(
+            image: image ?? NSImage(),
+            target: self,
+            action: #selector(handleTabActionsButton(_:))
+        )
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.bezelStyle = .accessoryBar
+        button.isBordered = true
+        button.showsBorderOnlyWhileMouseInside = true
+        button.imagePosition = .imageOnly
+        button.imageScaling = .scaleNone
+        button.controlSize = .small
+        button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
+        button.toolTip = "Tab Actions"
+        button.setAccessibilityLabel("Tab Actions")
+        container.addSubview(button)
+
+        NSLayoutConstraint.activate([
+            container.topAnchor.constraint(equalTo: topAnchor),
+            container.bottomAnchor.constraint(equalTo: bottomAnchor),
+            container.trailingAnchor.constraint(equalTo: trailingAnchor),
+            container.widthAnchor.constraint(equalToConstant: Self.tabActionsWidth),
+
+            separator.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            separator.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            separator.widthAnchor.constraint(equalToConstant: 1),
+            separator.heightAnchor.constraint(equalToConstant: 14),
+
+            button.centerXAnchor.constraint(equalTo: container.centerXAnchor, constant: 1),
+            button.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            button.widthAnchor.constraint(equalToConstant: 24),
+            button.heightAnchor.constraint(equalToConstant: 20)
+        ])
+
+        self.tabActionsContainer = container
+        self.tabActionsButton = button
+    }
+
+    private func updateTabActionsVisibility() {
+        tabActionsContainer?.isHidden = !showsTabActionsButton
+        let isScrollable = contentTrailingConstraint?.firstItem is NSScrollView
+        if isScrollable {
+            contentTrailingConstraint?.constant = showsTabActionsButton ? -Self.tabActionsWidth : 0
+        } else {
+            contentTrailingConstraint?.constant = showsTabActionsButton ? -(Self.tabActionsWidth + 10) : -10
+        }
+    }
+
+    @objc private func handleTabActionsButton(_ sender: NSButton) {
+        onShowTabActions?(sender)
     }
 
     private func makeToolbarStack() -> NSStackView {

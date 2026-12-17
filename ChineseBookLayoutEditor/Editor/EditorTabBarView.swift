@@ -26,7 +26,7 @@ final class EditorTabBarView: NSView {
 
     fileprivate static let dragPasteboardType = NSPasteboard.PasteboardType("com.tyuukau.cble.editorTabID")
     fileprivate static var dividerColor: NSColor {
-        NSColor.separatorColor.withAlphaComponent(0.35)
+        NSColor.separatorColor
     }
 
     let state: CtexDocumentState
@@ -179,9 +179,6 @@ final class EditorTabBarView: NSView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            trailingSeparator?.layer?.backgroundColor = Self.dividerColor.cgColor
-        }
         bottomDividerOverlay?.needsDisplay = true
     }
 
@@ -221,6 +218,7 @@ final class EditorTabBarView: NSView {
         scrollView.hasHorizontalScroller = false
         scrollView.hasVerticalScroller = false
         scrollView.verticalScrollElasticity = .none
+        scrollView.horizontalScrollElasticity = .allowed
         scrollView.automaticallyAdjustsContentInsets = false
         scrollView.contentView.postsBoundsChangedNotifications = true
         scrollView.allowsMouseDownToMoveWindow = (style == .compactToolbar)
@@ -248,9 +246,8 @@ final class EditorTabBarView: NSView {
         let trailingContainer = NSView()
         trailingContainer.translatesAutoresizingMaskIntoConstraints = false
 
-        let sep = NSView()
-        sep.wantsLayer = true
-        sep.layer?.backgroundColor = Self.dividerColor.cgColor
+        let sep = NSBox()
+        sep.boxType = .separator
         sep.translatesAutoresizingMaskIntoConstraints = false
         trailingContainer.addSubview(sep)
         self.trailingSeparator = sep
@@ -798,11 +795,16 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
         closeButton.setHovered(closeRect.contains(pointInTab))
     }
 
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        effectiveAppearance.performAsCurrentDrawingAppearance {
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
             applyColors()
         }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
     }
 
     // MARK: - Setup & Styling
@@ -987,11 +989,11 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
         }
     }
 
-    private func makeSeparatorLine() -> NSView {
-        let view = NSView()
-        view.wantsLayer = true
-        view.translatesAutoresizingMaskIntoConstraints = false
-        return view
+    private func makeSeparatorLine() -> NSBox {
+        let box = NSBox()
+        box.boxType = .separator
+        box.translatesAutoresizingMaskIntoConstraints = false
+        return box
     }
 
     private func updateHoverAppearance() {
@@ -1034,47 +1036,44 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
     }
 
     private func applyColors() {
-        dirtyDot.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            dirtyDot.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
 
-        let sepColor = EditorTabBarView.dividerColor.cgColor
-        topSeparator?.layer?.backgroundColor = sepColor
-        leadingSeparator?.layer?.backgroundColor = sepColor
-        trailingSeparator?.layer?.backgroundColor = sepColor
-
-        guard let layer else { return }
-        if style == .compactToolbar {
-            if #available(macOS 26.0, *) {
-                layer.cornerRadius = itemHeight / 2
-            } else {
-                layer.cornerRadius = 6
-            }
-            layer.cornerCurve = .continuous
-            if isActive {
-                if glassView != nil {
-                    layer.backgroundColor = nil
+            guard let layer else { return }
+            if style == .compactToolbar {
+                if #available(macOS 26.0, *) {
+                    layer.cornerRadius = itemHeight / 2
+                } else {
+                    layer.cornerRadius = 6
+                }
+                layer.cornerCurve = .continuous
+                if isActive {
+                    if glassView != nil {
+                        layer.backgroundColor = nil
+                        layer.borderColor = nil
+                        layer.borderWidth = 0
+                    } else {
+                        layer.backgroundColor = NSColor.labelColor.withAlphaComponent(0.09).cgColor
+                        layer.borderColor = NSColor.labelColor.withAlphaComponent(0.12).cgColor
+                        layer.borderWidth = 0.5
+                    }
+                } else if isHovered {
+                    layer.backgroundColor = NSColor.labelColor.withAlphaComponent(0.05).cgColor
                     layer.borderColor = nil
                     layer.borderWidth = 0
                 } else {
-                    layer.backgroundColor = NSColor.labelColor.withAlphaComponent(0.09).cgColor
-                    layer.borderColor = NSColor.labelColor.withAlphaComponent(0.12).cgColor
-                    layer.borderWidth = 0.5
+                    layer.backgroundColor = nil
+                    layer.borderColor = nil
+                    layer.borderWidth = 0
                 }
-            } else if isHovered {
-                layer.backgroundColor = NSColor.labelColor.withAlphaComponent(0.05).cgColor
-                layer.borderColor = nil
-                layer.borderWidth = 0
             } else {
-                layer.backgroundColor = nil
-                layer.borderColor = nil
+                layer.cornerRadius = 0
                 layer.borderWidth = 0
-            }
-        } else {
-            layer.cornerRadius = 0
-            layer.borderWidth = 0
-            if !isActive && isHovered {
-                layer.backgroundColor = NSColor.labelColor.withAlphaComponent(0.05).cgColor
-            } else {
-                layer.backgroundColor = nil
+                if !isActive && isHovered {
+                    layer.backgroundColor = NSColor.labelColor.withAlphaComponent(0.05).cgColor
+                } else {
+                    layer.backgroundColor = nil
+                }
             }
         }
     }

@@ -1,4 +1,5 @@
 import AppKit
+import PDFKit
 import XCTest
 @testable import ChineseBookLayoutEditor
 
@@ -310,14 +311,13 @@ final class MultiBufferTests: XCTestCase {
         XCTAssertFalse(textVC.showsTabBarInHeader)
         let compactToolbar = try XCTUnwrap(window.toolbar)
         XCTAssertTrue(compactToolbar.items.contains { $0.itemIdentifier.rawValue == "editorTabs" })
-        XCTAssertTrue(compactToolbar.items.contains { $0.itemIdentifier.rawValue == "tabActions" })
+        XCTAssertFalse(compactToolbar.items.contains { $0.itemIdentifier.rawValue == "tabActions" })
         let immovable = wc.toolbarImmovableItemIdentifiers(compactToolbar)
         XCTAssertTrue(immovable.contains(.sidebarTrackingSeparator))
         XCTAssertTrue(immovable.contains(NSToolbarItem.Identifier("editorTabs")))
-        XCTAssertTrue(immovable.contains(NSToolbarItem.Identifier("tabActions")))
-        XCTAssertTrue(immovable.contains(.inspectorTrackingSeparator))
+        XCTAssertTrue(immovable.contains(NSToolbarItem.Identifier("previewTrackingSeparator")))
         if let sidebarIdx = compactToolbar.items.firstIndex(where: { $0.itemIdentifier == .sidebarTrackingSeparator }),
-           let previewIdx = compactToolbar.items.firstIndex(where: { $0.itemIdentifier == .inspectorTrackingSeparator }) {
+           let previewIdx = compactToolbar.items.firstIndex(where: { $0.itemIdentifier == NSToolbarItem.Identifier("previewTrackingSeparator") }) {
             XCTAssertFalse(
                 wc.toolbar(compactToolbar, itemIdentifier: NSToolbarItem.Identifier("saveDocument"), canBeInsertedAt: sidebarIdx + 1)
             )
@@ -335,6 +335,7 @@ final class MultiBufferTests: XCTestCase {
 
         XCTAssertEqual(window.titleVisibility, .hidden)
         XCTAssertFalse(textVC.showsTabBarInHeader)
+        XCTAssertEqual(textVC.toolsBarView?.showsTabActionsButton, true)
         let tabsItem = try XCTUnwrap(compactToolbar.items.first { $0.itemIdentifier.rawValue == "editorTabs" })
         let tabsView = try XCTUnwrap(tabsItem.view as? EditorTabBarView)
         window.layoutIfNeeded()
@@ -350,6 +351,7 @@ final class MultiBufferTests: XCTestCase {
         XCTAssertEqual(window.toolbarStyle, .unified)
         XCTAssertEqual(window.titleVisibility, .visible)
         XCTAssertTrue(textVC.showsTabBarInHeader)
+        XCTAssertEqual(textVC.toolsBarView?.showsTabActionsButton, false)
         let unifiedToolbar = try XCTUnwrap(window.toolbar)
         XCTAssertFalse(unifiedToolbar.items.contains { $0.itemIdentifier.rawValue == "editorTabs" })
     }
@@ -396,7 +398,7 @@ final class MultiBufferTests: XCTestCase {
         let previousStyle = AppSettings.shared.windowToolbarStyle
         defer { AppSettings.shared.windowToolbarStyle = previousStyle }
 
-        let f1 = try writeFile("main.ctex", content: "\\section{序}\n射之道，必先正其身，然後發矢。")
+        let f1 = try writeFile("main.ctex", content: "\\section{序}\n射之道，必先正其身，然後發矢。\n\\newpage\n\\section{二}\n次頁正文。\n\\newpage\n\\section{三}\n三頁正文。")
         let doc = CtexDocument()
         let wc = DocumentWindowController(document: doc)
         let window = try XCTUnwrap(wc.window)
@@ -407,10 +409,10 @@ final class MultiBufferTests: XCTestCase {
         try doc.switchToProjectFile(at: f1)
 
         let splitVC = try XCTUnwrap(window.contentViewController as? MainSplitViewController)
-        XCTAssertEqual(splitVC.previewItem.behavior, .inspector)
+        XCTAssertEqual(splitVC.previewItem.behavior, .default)
         XCTAssertTrue(
-            splitVC.previewViewController.view.subviews.contains { $0 === splitVC.previewViewController.webView },
-            "PreviewViewController should host ZoomablePreviewWebView directly as a subview without an NSHostingView wrapper"
+            splitVC.previewViewController.view.subviews.contains { $0 === splitVC.previewViewController.pdfView },
+            "PreviewViewController should host WoodblockPDFView directly as a subview without an NSHostingView wrapper"
         )
         for _ in 0..<20 {
             if doc.state.hasPreviewPages { break }
@@ -418,7 +420,29 @@ final class MultiBufferTests: XCTestCase {
         }
         try? await Task.sleep(nanoseconds: 250_000_000)
 
-        func assertNoFallbackScrollPockets(_ context: String) {
+        func assertPreviewHasVisibleScrollPocket(_ context: String) {
+            func findViews(named className: String, in view: NSView) -> [NSView] {
+                var results: [NSView] = []
+                if NSStringFromClass(type(of: view)) == className {
+                    results.append(view)
+                }
+                for sub in view.subviews {
+                    results.append(contentsOf: findViews(named: className, in: sub))
+                }
+                return results
+            }
+            let pockets = findViews(named: "NSScrollPocket", in: splitVC.previewViewController.pdfView)
+            XCTAssertFalse(
+                pockets.isEmpty,
+                "Preview PDFView should host a native NSScrollPocket (\(context))"
+            )
+            XCTAssertTrue(
+                pockets.contains { !$0.isHidden && $0.frame.height > 0 },
+                "Preview PDFView NSScrollPocket should be visible with non-zero height (\(context))"
+            )
+        }
+
+        func assertNoVisibleFallbackScrollPockets(_ context: String) {
             guard let themeFrame = window.contentView?.superview else { return }
             func findTitlebarBackgrounds(in view: NSView) -> [NSView] {
                 var results: [NSView] = []
@@ -431,10 +455,12 @@ final class MultiBufferTests: XCTestCase {
                 return results
             }
             for bg in findTitlebarBackgrounds(in: themeFrame) {
-                let hasFallbackPocket = bg.subviews.contains { NSStringFromClass(type(of: $0)) == "NSScrollPocket" }
+                let hasVisibleFallbackPocket = bg.subviews.contains {
+                    NSStringFromClass(type(of: $0)) == "NSScrollPocket" && !$0.isHidden && $0.alphaValue > 0.01
+                }
                 XCTAssertFalse(
-                    hasFallbackPocket,
-                    "Titlebar background should not carry a detached fallback NSScrollPocket (\(context))"
+                    hasVisibleFallbackPocket,
+                    "Titlebar background should not show a detached fallback NSScrollPocket (\(context))"
                 )
             }
         }
@@ -442,17 +468,19 @@ final class MultiBufferTests: XCTestCase {
         for style in [WindowToolbarStyle.unified, .unifiedCompact] {
             AppSettings.shared.windowToolbarStyle = style
             try? await Task.sleep(nanoseconds: 200_000_000)
-            assertNoFallbackScrollPockets("\(style.rawValue) - all visible")
+            assertPreviewHasVisibleScrollPocket("\(style.rawValue) - all visible")
+            assertNoVisibleFallbackScrollPockets("\(style.rawValue) - all visible")
 
             splitVC.togglePreview(nil)
             try? await Task.sleep(nanoseconds: 400_000_000)
             XCTAssertTrue(splitVC.previewItem.isCollapsed)
-            assertNoFallbackScrollPockets("\(style.rawValue) - preview collapsed")
+            assertNoVisibleFallbackScrollPockets("\(style.rawValue) - preview collapsed")
 
             splitVC.togglePreview(nil)
             try? await Task.sleep(nanoseconds: 400_000_000)
             XCTAssertFalse(splitVC.previewItem.isCollapsed)
-            assertNoFallbackScrollPockets("\(style.rawValue) - preview restored")
+            assertPreviewHasVisibleScrollPocket("\(style.rawValue) - preview restored")
+            assertNoVisibleFallbackScrollPockets("\(style.rawValue) - preview restored")
 
             let previewInset = splitVC.previewViewController.view.safeAreaInsets.top
             XCTAssertEqual(doc.state.previewTopSafeAreaInset, previewInset, accuracy: 0.5)
@@ -460,12 +488,14 @@ final class MultiBufferTests: XCTestCase {
             splitVC.toggleSidebar(nil)
             try? await Task.sleep(nanoseconds: 400_000_000)
             XCTAssertTrue(splitVC.sidebarItem.isCollapsed)
-            assertNoFallbackScrollPockets("\(style.rawValue) - sidebar collapsed")
+            assertPreviewHasVisibleScrollPocket("\(style.rawValue) - sidebar collapsed")
+            assertNoVisibleFallbackScrollPockets("\(style.rawValue) - sidebar collapsed")
 
             splitVC.toggleSidebar(nil)
             try? await Task.sleep(nanoseconds: 400_000_000)
             XCTAssertFalse(splitVC.sidebarItem.isCollapsed)
-            assertNoFallbackScrollPockets("\(style.rawValue) - sidebar restored")
+            assertPreviewHasVisibleScrollPocket("\(style.rawValue) - sidebar restored")
+            assertNoVisibleFallbackScrollPockets("\(style.rawValue) - sidebar restored")
         }
     }
 
@@ -494,8 +524,7 @@ final class MultiBufferTests: XCTestCase {
 
         let tabsItem = try XCTUnwrap(toolbar.items.first { $0.itemIdentifier.rawValue == "editorTabs" })
         let tabsView = try XCTUnwrap(tabsItem.view as? EditorTabBarView)
-        let tabActionsItem = try XCTUnwrap(toolbar.items.first { $0.itemIdentifier.rawValue == "tabActions" })
-        XCTAssertEqual(tabActionsItem.visibilityPriority, .high)
+        XCTAssertEqual(splitVC.textEditorViewController.toolsBarView?.showsTabActionsButton, true)
 
         // Collapse Preview — trailing toolbar items must stay visible (not pushed into >>).
         splitVC.togglePreview(nil)
@@ -510,7 +539,6 @@ final class MultiBufferTests: XCTestCase {
             "editorTabs should reserve space for trailing Preview toolbar items when Preview is collapsed"
         )
         let visibleIDs = Set((toolbar.visibleItems ?? []).map(\.itemIdentifier.rawValue))
-        XCTAssertTrue(visibleIDs.contains("tabActions"))
         XCTAssertTrue(visibleIDs.contains("renderPreview"))
         XCTAssertTrue(visibleIDs.contains("exportPDF"))
         XCTAssertTrue(visibleIDs.contains("togglePreview"))
@@ -528,30 +556,259 @@ final class MultiBufferTests: XCTestCase {
 
         let splitVC = try XCTUnwrap(window.contentViewController as? MainSplitViewController)
         let previewVC = splitVC.previewViewController
-        XCTAssertEqual(splitVC.previewItem.behavior, .inspector)
+        XCTAssertEqual(splitVC.previewItem.behavior, .default)
         XCTAssertTrue(splitVC.previewItem.allowsFullHeightLayout)
-        XCTAssertEqual(previewVC.webView.frame.height, previewVC.view.bounds.height, accuracy: 0.5)
+        XCTAssertEqual(previewVC.pdfView.frame.height, previewVC.view.bounds.height, accuracy: 0.5)
+        XCTAssertEqual(previewVC.pdfView.displayMode, .singlePageContinuous)
+    }
 
-        if #available(macOS 26.0, *) {
-            XCTAssertEqual(previewVC.webView.obscuredContentInsets.top, 0, accuracy: 0.5)
+    func testPDFPreviewCoordinateConversionAndSyncHitTesting() {
+        let scale = PreviewPDFCoordinator.pdfPointsPerScenePixel // 0.75 (72/96)
+        let pageBounds = CGRect(x: 0, y: 0, width: 646 * scale, height: 460 * scale)
+        let item = PreviewSyncGeometryItem(
+            pageIndex: 0,
+            text: "射",
+            x: 100,
+            y: 60,
+            size: 20,
+            scaleX: 1.0,
+            file: "main.ctex",
+            line: 5,
+            charIndex: 3
+        )
+        let pdfRect = PreviewPDFCoordinator.sceneRectToPDFRect(item: item, pageBounds: pageBounds)
+        XCTAssertEqual(pdfRect.midX, 100 * scale, accuracy: 0.5)
+        XCTAssertEqual(pdfRect.midY, pageBounds.height - 60 * scale, accuracy: 0.5)
+
+        let rectsByPage = PreviewPDFCoordinator.highlightRects(
+            for: [PreviewSyncTarget(file: "main.ctex", line: 5, charIndex: 3)],
+            activeFile: "main.ctex",
+            geometry: [item],
+            pageBoundsByIndex: [0: pageBounds]
+        )
+        XCTAssertEqual(rectsByPage[0]?.count, 1)
+
+        let hits = PreviewPDFCoordinator.nearestSyncTargets(
+            atPDFPoint: NSPoint(x: 100 * scale + 1, y: pageBounds.height - 60 * scale - 1),
+            onPageIndex: 0,
+            pageBounds: pageBounds,
+            geometry: [item]
+        )
+        XCTAssertEqual(hits.first?.line, 5)
+        XCTAssertEqual(hits.first?.charIndex, 3)
+        XCTAssertEqual(hits.first?.file, "main.ctex")
+    }
+
+    func testPDFPreviewDualColumnSubcolumnSelection() throws {
+        let scale = PreviewPDFCoordinator.pdfPointsPerScenePixel
+        let pageBounds = CGRect(x: 0, y: 0, width: 646 * scale, height: 460 * scale)
+        // Simulated 雙行夾注 in vertical-rl reading order:
+        // right subcolumn (x = 206) top-to-bottom, followed by left subcolumn (x = 194) top-to-bottom.
+        let geometry: [PreviewSyncGeometryItem] = [
+            PreviewSyncGeometryItem(pageIndex: 0, text: "右", x: 206, y: 100, size: 12, scaleX: 0.9, file: "main.ctex", line: 10, charIndex: 1),
+            PreviewSyncGeometryItem(pageIndex: 0, text: "行", x: 206, y: 112, size: 12, scaleX: 0.9, file: "main.ctex", line: 10, charIndex: 2),
+            PreviewSyncGeometryItem(pageIndex: 0, text: "注", x: 206, y: 124, size: 12, scaleX: 0.9, file: "main.ctex", line: 10, charIndex: 3),
+            PreviewSyncGeometryItem(pageIndex: 0, text: "左", x: 194, y: 100, size: 12, scaleX: 0.9, file: "main.ctex", line: 10, charIndex: 4),
+            PreviewSyncGeometryItem(pageIndex: 0, text: "行", x: 194, y: 112, size: 12, scaleX: 0.9, file: "main.ctex", line: 10, charIndex: 5),
+            PreviewSyncGeometryItem(pageIndex: 0, text: "文", x: 194, y: 124, size: 12, scaleX: 0.9, file: "main.ctex", line: 10, charIndex: 6),
+        ]
+
+        // Drag strictly inside right subcolumn -> selects only "右行注"
+        let rightStart = try XCTUnwrap(PreviewPDFCoordinator.nearestGeometryIndex(
+            atPDFPoint: NSPoint(x: 206 * scale, y: pageBounds.height - 100 * scale),
+            onPageIndex: 0,
+            pageBounds: pageBounds,
+            geometry: geometry
+        ))
+        let rightEnd = try XCTUnwrap(PreviewPDFCoordinator.nearestGeometryIndex(
+            atPDFPoint: NSPoint(x: 206 * scale, y: pageBounds.height - 124 * scale),
+            onPageIndex: 0,
+            pageBounds: pageBounds,
+            geometry: geometry
+        ))
+        XCTAssertEqual(rightStart, 0)
+        XCTAssertEqual(rightEnd, 2)
+        XCTAssertEqual(PreviewPDFCoordinator.selectedText(for: rightStart...rightEnd, in: geometry), "右行注")
+
+        // Drag strictly inside left subcolumn -> selects only "左行文"
+        let leftStart = try XCTUnwrap(PreviewPDFCoordinator.nearestGeometryIndex(
+            atPDFPoint: NSPoint(x: 194 * scale, y: pageBounds.height - 100 * scale),
+            onPageIndex: 0,
+            pageBounds: pageBounds,
+            geometry: geometry
+        ))
+        let leftEnd = try XCTUnwrap(PreviewPDFCoordinator.nearestGeometryIndex(
+            atPDFPoint: NSPoint(x: 194 * scale, y: pageBounds.height - 124 * scale),
+            onPageIndex: 0,
+            pageBounds: pageBounds,
+            geometry: geometry
+        ))
+        XCTAssertEqual(leftStart, 3)
+        XCTAssertEqual(leftEnd, 5)
+        XCTAssertEqual(PreviewPDFCoordinator.selectedText(for: leftStart...leftEnd, in: geometry), "左行文")
+
+        // Grouped rects across both subcolumns stay as 2 separate vertical column pills (not merged horizontally).
+        let grouped = PreviewPDFCoordinator.groupedPDFRects(
+            for: geometry,
+            pageBoundsByIndex: [0: pageBounds]
+        )
+        XCTAssertEqual(grouped[0]?.count, 2)
+    }
+
+    func testPreviewTogglePreservesEditorTopLineScrollAnchor() async throws {
+        let previousWrap = AppSettings.shared.editorLineWrap
+        defer { AppSettings.shared.editorLineWrap = previousWrap }
+        AppSettings.shared.editorLineWrap = true
+
+        // Build a long wrapped document so widening/narrowing the editor reflows many lines.
+        let paragraph = "射之道，必先正其身，然後發矢。正身之道，在乎心平氣和，目注於的，手無偏倚，足踏實地，是以百發而百中。"
+        let longText = (1...80).map { "第\($0)段：\(paragraph)\(paragraph)" }.joined(separator: "\n")
+        let f1 = try writeFile("wrapped.ctex", content: longText)
+
+        let doc = CtexDocument()
+        let wc = DocumentWindowController(document: doc)
+        let window = try XCTUnwrap(wc.window)
+        window.setFrame(NSRect(x: 100, y: 100, width: 1200, height: 760), display: true)
+        wc.showWindow(nil)
+        window.makeKeyAndOrderFront(nil)
+
+        doc.state.setProjectRoot(tempDir)
+        try doc.switchToProjectFile(at: f1)
+        try? await Task.sleep(nanoseconds: 150_000_000)
+
+        let splitVC = try XCTUnwrap(window.contentViewController as? MainSplitViewController)
+        let editorVC = splitVC.textEditorViewController.editorTextViewController
+        let scrollView = try XCTUnwrap(editorVC.scrollView)
+        let textView = try XCTUnwrap(editorVC.textView)
+        let layoutManager = try XCTUnwrap(textView.layoutManager)
+        layoutManager.ensureLayout(for: textView.textContainer!)
+
+        // Scroll to a mid-document line cut in half (offsetInLine ~= 50% of line height).
+        let midChar = (longText as NSString).length / 3
+        let midGlyph = layoutManager.glyphIndexForCharacter(at: midChar)
+        let lineRect = layoutManager.lineFragmentRect(forGlyphAt: midGlyph, effectiveRange: nil, withoutAdditionalLayout: false)
+        let halfCutY = textView.textContainerOrigin.y + lineRect.minY + lineRect.height * 0.5 - scrollView.contentInsets.top
+        scrollView.contentView.setBoundsOrigin(NSPoint(x: 0, y: halfCutY))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+
+        let beforeAnchor = try XCTUnwrap(editorVC.captureTopScrollAnchor())
+        XCTAssertFalse(beforeAnchor.isAtTop)
+        XCTAssertEqual(beforeAnchor.offsetInLine, lineRect.height * 0.5, accuracy: 1.5)
+
+        func logicalLineNumber(forUTF16Index index: Int) -> Int {
+            let ns = longText as NSString
+            let clamped = max(0, min(index, ns.length))
+            return ns.substring(to: clamped).components(separatedBy: "\n").count
         }
 
-        let html = PreviewWebViewCoordinator.buildHTML(
-            pages: [],
-            syncGeometry: [],
-            fontFaceCSS: "",
-            highlightFillCSS: "rgba(255, 200, 0, 0.3)",
-            highlightOutlineCSS: "rgba(255, 160, 0, 0.8)",
-            zoom: 1.0,
-            topInset: 94.0
+        let beforeLine = logicalLineNumber(forUTF16Index: beforeAnchor.characterIndex)
+
+        // Hide Preview -> editor widens significantly, same logical line & half-line cut must stay locked.
+        splitVC.togglePreview(nil)
+        XCTAssertTrue(splitVC.previewItem.isCollapsed)
+        let afterHideAnchor = try XCTUnwrap(editorVC.captureTopScrollAnchor())
+        XCTAssertEqual(logicalLineNumber(forUTF16Index: afterHideAnchor.characterIndex), beforeLine)
+        XCTAssertEqual(afterHideAnchor.offsetInLine, beforeAnchor.offsetInLine, accuracy: 1.5)
+
+        // Unhide Preview -> editor narrows back, same logical line & half-line cut must stay locked.
+        splitVC.togglePreview(nil)
+        XCTAssertFalse(splitVC.previewItem.isCollapsed)
+        let afterRestoreAnchor = try XCTUnwrap(editorVC.captureTopScrollAnchor())
+        XCTAssertEqual(logicalLineNumber(forUTF16Index: afterRestoreAnchor.characterIndex), beforeLine)
+        XCTAssertEqual(afterRestoreAnchor.offsetInLine, beforeAnchor.offsetInLine, accuracy: 1.5)
+    }
+
+    func testWoodblockPDFViewDisablesTwoPageDisplayModes() throws {
+        let pdfView = WoodblockPDFView(frame: NSRect(x: 0, y: 0, width: 400, height: 600))
+        let img = NSImage(size: NSSize(width: 400, height: 500), flipped: false) { rect in
+            NSColor.white.setFill()
+            rect.fill()
+            return true
+        }
+        let pdfDoc = PDFDocument()
+        pdfDoc.insert(try XCTUnwrap(PDFPage(image: img)), at: 0)
+        pdfDoc.insert(try XCTUnwrap(PDFPage(image: img)), at: 1)
+        pdfView.document = pdfDoc
+
+        pdfView.displayMode = .twoUp
+        XCTAssertEqual(pdfView.displayMode, .singlePage)
+        pdfView.displayMode = .twoUpContinuous
+        XCTAssertEqual(pdfView.displayMode, .singlePageContinuous)
+
+        let event = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .rightMouseDown,
+            location: NSPoint(x: 100, y: 100),
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            eventNumber: 0,
+            clickCount: 1,
+            pressure: 1
+        ))
+        let menu = try XCTUnwrap(pdfView.menu(for: event))
+        let actions = Set(menu.items.compactMap(\.action))
+        XCTAssertFalse(actions.contains(Selector(("_setDoublePage:"))))
+        XCTAssertFalse(actions.contains(Selector(("_setDoublePageScrolling:"))))
+        XCTAssertTrue(menu.items.contains { $0.title == "Go to Source" })
+        XCTAssertTrue(actions.contains(Selector(("_setSinglePage:"))))
+        XCTAssertTrue(actions.contains(Selector(("_setSinglePageScrolling:"))))
+    }
+
+    func testPDFPreviewHighestHighlightRectPicksTopmostColumnOnEarliestPage() throws {
+        // Column 1 near bottom (maxY = 120), Column 2 near top (maxY = 310) on page 0; plus a rect on page 1.
+        let lowerCol = CGRect(x: 300, y: 60, width: 18, height: 60)   // maxY = 120
+        let higherCol = CGRect(x: 270, y: 230, width: 18, height: 80) // maxY = 310
+        let nextPageRect = CGRect(x: 400, y: 300, width: 18, height: 90)
+
+        let highest = try XCTUnwrap(PreviewPDFCoordinator.highestHighlightRect(in: [
+            1: [nextPageRect],
+            0: [lowerCol, higherCol]
+        ]))
+        XCTAssertEqual(highest.pageIndex, 0)
+        XCTAssertEqual(highest.rect, higherCol)
+    }
+
+    func testTabAndToolsBarDividersUseNativeSeparatorBoxes() {
+        let root = URL(fileURLWithPath: "/tmp/tab-dividers-test", isDirectory: true)
+        let state = CtexDocumentState()
+        state.projectRootURL = root
+        let b1 = EditorBuffer(url: root.appendingPathComponent("a.ctex"), content: "A")
+        let b2 = EditorBuffer(url: root.appendingPathComponent("b.ctex"), content: "B")
+        let b3 = EditorBuffer(url: root.appendingPathComponent("c.ctex"), content: "C")
+        state.openBuffers = [b1, b2, b3]
+        state.activeBufferID = b1.id
+
+        func separatorBoxes(in view: NSView) -> [NSBox] {
+            var boxes: [NSBox] = []
+            if let box = view as? NSBox, box.boxType == .separator {
+                boxes.append(box)
+            }
+            for sub in view.subviews {
+                boxes.append(contentsOf: separatorBoxes(in: sub))
+            }
+            return boxes
+        }
+
+        let compactBar = EditorTabBarView(state: state, style: .compactToolbar)
+        // b2 (inactive, followed by inactive b3) gets a vertical NSBox(.separator) divider.
+        XCTAssertEqual(separatorBoxes(in: compactBar).count, 1)
+        XCTAssertEqual(compactBar.tabScrollView.horizontalScrollElasticity, .allowed)
+
+        let standardBar = EditorTabBarView(state: state, style: .standard)
+        // Active tab top + trailing (2), inactive b2 + b3 trailing (2), trailing chrome divider (1) = 5.
+        XCTAssertEqual(separatorBoxes(in: standardBar).count, 5)
+        XCTAssertEqual(standardBar.tabScrollView.horizontalScrollElasticity, .allowed)
+
+        let toolsBar = EditorToolsBarView(
+            onInsertSnippet: { _, _ in },
+            onWrapSelection: { _, _ in },
+            onToggleComment: {},
+            svgFilesProvider: { [] },
+            configuredFontsProvider: { [:] },
+            onSelectFont: { _ in }
         )
-        XCTAssertTrue(
-            html.contains("--preview-top-inset: 94.0px;"),
-            "Preview HTML should drive top resting clearance via CSS --preview-top-inset"
-        )
-        XCTAssertTrue(
-            html.contains("class=\"preview-scroll-glass\"") && html.contains("-webkit-backdrop-filter: blur("),
-            "Preview HTML should include the in-WebView frosted backdrop-filter scroll-glass overlay"
-        )
+        // 2 group dividers + 1 trailing tab-actions divider = 3 (plus 1 bottom divider on < macOS 26).
+        XCTAssertGreaterThanOrEqual(separatorBoxes(in: toolsBar).count, 3)
     }
 }

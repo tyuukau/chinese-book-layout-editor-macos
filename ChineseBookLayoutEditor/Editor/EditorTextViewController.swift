@@ -1,6 +1,12 @@
 import AppKit
 
 /// Pure AppKit text view controller hosting `EditorTextView` and `LineNumberView`.
+struct EditorScrollAnchor: Equatable {
+    let characterIndex: Int
+    let offsetInLine: CGFloat
+    let isAtTop: Bool
+}
+
 @MainActor
 final class EditorTextViewController: NSViewController, NSTextViewDelegate {
     let document: CtexDocument
@@ -139,6 +145,78 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
         }
     }
 
+    func captureTopScrollAnchor() -> EditorScrollAnchor? {
+        guard isViewLoaded,
+              let scrollView,
+              let textView,
+              let layoutManager = textView.layoutManager,
+              let textContainer = textView.textContainer,
+              let textStorage = textView.textStorage else {
+            return nil
+        }
+        guard textStorage.length > 0 else {
+            return EditorScrollAnchor(characterIndex: 0, offsetInLine: 0, isAtTop: true)
+        }
+        let topInset = scrollView.contentInsets.top
+        let visibleTopY = scrollView.contentView.bounds.origin.y + topInset
+        let containerOriginY = textView.textContainerOrigin.y
+        if visibleTopY <= containerOriginY + 0.5 {
+            return EditorScrollAnchor(characterIndex: 0, offsetInLine: 0, isAtTop: true)
+        }
+        let yInContainer = max(0, visibleTopY - containerOriginY)
+        let charIndex = layoutManager.characterIndex(
+            for: NSPoint(x: 0, y: yInContainer),
+            in: textContainer,
+            fractionOfDistanceBetweenInsertionPoints: nil
+        )
+        let safeCharIndex = min(charIndex, textStorage.length - 1)
+        let glyphIndex = layoutManager.glyphIndexForCharacter(at: safeCharIndex)
+        let lineRect = layoutManager.lineFragmentRect(
+            forGlyphAt: glyphIndex,
+            effectiveRange: nil,
+            withoutAdditionalLayout: false
+        )
+        let offsetInLine = max(0, min(lineRect.height, yInContainer - lineRect.minY))
+        return EditorScrollAnchor(characterIndex: safeCharIndex, offsetInLine: offsetInLine, isAtTop: false)
+    }
+
+    func restoreTopScrollAnchor(_ anchor: EditorScrollAnchor) {
+        guard isViewLoaded,
+              let scrollView,
+              let textView,
+              let layoutManager = textView.layoutManager,
+              let textStorage = textView.textStorage else {
+            return
+        }
+        let clipView = scrollView.contentView
+        let topInset = scrollView.contentInsets.top
+        let targetY: CGFloat
+        if anchor.isAtTop || textStorage.length == 0 {
+            targetY = -topInset
+        } else {
+            let safeCharIndex = min(anchor.characterIndex, textStorage.length - 1)
+            layoutManager.ensureLayout(forCharacterRange: NSRange(location: 0, length: safeCharIndex + 1))
+            let glyphIndex = layoutManager.glyphIndexForCharacter(at: safeCharIndex)
+            let lineRect = layoutManager.lineFragmentRect(
+                forGlyphAt: glyphIndex,
+                effectiveRange: nil,
+                withoutAdditionalLayout: false
+            )
+            let clampedOffset = max(0, min(lineRect.height, anchor.offsetInLine))
+            targetY = textView.textContainerOrigin.y + lineRect.minY + clampedOffset - topInset
+        }
+        let proposedRect = NSRect(
+            x: clipView.bounds.origin.x,
+            y: targetY,
+            width: clipView.bounds.width,
+            height: clipView.bounds.height
+        )
+        let clampedOrigin = clipView.constrainBoundsRect(proposedRect).origin
+        clipView.setBoundsOrigin(clampedOrigin)
+        scrollView.reflectScrolledClipView(clipView)
+        lineNumberView?.needsDisplay = true
+    }
+
     func captureActiveBufferViewState() {
         guard isViewLoaded, !isSwitchingBuffer,
               let activeID = document.state.activeBufferID else {
@@ -251,7 +329,6 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
         withObservationTracking {
             let settings = AppSettings.shared
             _ = settings.themeName
-            _ = settings.pinsThemeAppearance
             _ = ThemeManager.shared.revision
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in

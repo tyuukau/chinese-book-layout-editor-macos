@@ -16454,6 +16454,7 @@ ${formatSchemaFields("font", {}, "  ")}
       const activePath = input.activePath || "main.ctex";
       const activeText = input.activeText ?? "";
       const sceneOnly = Boolean(input.sceneOnly);
+      const pdfPreview = Boolean(input.pdfPreview);
       const debugOptions = input.debugOptions ?? null;
       const loadedFiles = /* @__PURE__ */ new Map();
       const loadFile = makeFileLoader(host, activePath, activeText, hasProjectRoot, loadedFiles);
@@ -16504,7 +16505,7 @@ ${formatSchemaFields("font", {}, "  ")}
       const scene = buildScene(layoutModel, {
         plainText: true,
         borderMode: true,
-        debug: false,
+        debug: pdfPreview ? Boolean(debugOptions?.enabled) : false,
         borderFromReserveRows,
         displayOptions: {},
         geometry: documentModel.geometry ?? null
@@ -16513,6 +16514,7 @@ ${formatSchemaFields("font", {}, "  ")}
         onSuccess(JSON.stringify({ type: "result", scene, pages: [], fonts: [], inspectorItems: [] }));
         return;
       }
+      const cleanScene = pdfPreview ? JSON.parse(JSON.stringify(scene)) : null;
       const fontDefs = scene.fontDefinitions ?? {};
       const fonts = [];
       for (const [alias, def] of Object.entries(fontDefs)) {
@@ -16686,6 +16688,7 @@ ${formatSchemaFields("font", {}, "  ")}
       });
       const syncGeometry = collectSceneTextGeometry(scene).map((item) => ({
         pageIndex: item.pageIndex,
+        text: item.text ?? null,
         x: item.x,
         y: item.y,
         size: item.size,
@@ -16694,6 +16697,24 @@ ${formatSchemaFields("font", {}, "  ")}
         line: item.source?.line ?? null,
         charIndex: item.source?.charIndex ?? null
       }));
+      if (pdfPreview && cleanScene) {
+        const pageMetrics = cleanScene.pages.map((page, idx) => ({
+          index: idx,
+          width: page.width,
+          height: page.height,
+          hasDebugOverlay: Boolean(debugOptions?.enabled)
+        }));
+        onSuccess(JSON.stringify({
+          type: "result",
+          scene: cleanScene,
+          pageMetrics,
+          pages: [],
+          fonts,
+          inspectorItems,
+          syncGeometry
+        }));
+        return;
+      }
       const textModel = previewTextModel(scene);
       const selectionModel = textModel.entries.map((entry) => ({
         id: entry.id,

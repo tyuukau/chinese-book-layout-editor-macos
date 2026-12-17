@@ -15,8 +15,11 @@ final class MainSplitViewController: NSSplitViewController {
     private var didApplyInitialProportions = false
     private var goToPreviewTask: Task<Void, Never>?
     private var goToSourceTask: Task<Void, Never>?
-    private var previewCollapseObservation: NSKeyValueObservation?
+    private var sidebarToggleScrollAnchor: EditorScrollAnchor?
     var onSplitViewDidResize: (() -> Void)?
+    var onSidebarWillToggle: ((Bool) -> Void)?
+    var onSidebarDidToggle: (() -> Void)?
+    var onPreviewDidToggle: (() -> Void)?
 
     private(set) lazy var sidebarItem: NSSplitViewItem = {
         let item = NSSplitViewItem(sidebarWithViewController: sidebarViewController)
@@ -36,7 +39,7 @@ final class MainSplitViewController: NSSplitViewController {
     }()
 
     private(set) lazy var previewItem: NSSplitViewItem = {
-        let item = NSSplitViewItem(inspectorWithViewController: previewViewController)
+        let item = NSSplitViewItem(viewController: previewViewController)
         item.minimumThickness = 460
         item.maximumThickness = NSSplitViewItem.unspecifiedDimension
         item.canCollapse = true
@@ -98,13 +101,6 @@ final class MainSplitViewController: NSSplitViewController {
 
             previewItem.titlebarSeparatorStyle = .none
             previewItem.addTopAlignedAccessoryViewController(previewViewController.makeTopAccessoryViewController())
-
-            previewCollapseObservation = previewItem.observe(\.isCollapsed, options: [.old, .new]) { [weak self] _, change in
-                guard change.oldValue == true, change.newValue == false else { return }
-                DispatchQueue.main.async { [weak self] in
-                    self?.handlePreviewDidUncollapse()
-                }
-            }
         }
 
         textEditorViewController.onGoToPreview = { [weak self] range in
@@ -148,32 +144,41 @@ final class MainSplitViewController: NSSplitViewController {
         if didApplyInitialProportions, view.window != nil {
             UserDefaults.standard.set(true, forKey: Self.hasSavedLayoutDefaultsKey)
         }
+        if let sidebarToggleScrollAnchor {
+            textEditorViewController.editorTextViewController.restoreTopScrollAnchor(sidebarToggleScrollAnchor)
+        }
         onSplitViewDidResize?()
     }
 
     override func toggleSidebar(_ sender: Any?) {
-        sidebarItem.animator().isCollapsed.toggle()
-    }
-
-    func togglePreview(_ sender: Any?) {
+        let willCollapse = !sidebarItem.isCollapsed
+        sidebarToggleScrollAnchor = textEditorViewController.editorTextViewController.captureTopScrollAnchor()
+        onSidebarWillToggle?(willCollapse)
         NSAnimationContext.runAnimationGroup { _ in
-            previewItem.animator().isCollapsed.toggle()
+            sidebarItem.animator().isCollapsed.toggle()
         } completionHandler: { [weak self] in
             Task { @MainActor [weak self] in
-                self?.handlePreviewDidUncollapse()
+                guard let self else { return }
+                if let anchor = self.sidebarToggleScrollAnchor {
+                    self.textEditorViewController.editorTextViewController.restoreTopScrollAnchor(anchor)
+                    self.sidebarToggleScrollAnchor = nil
+                }
+                self.onSidebarDidToggle?()
             }
         }
     }
 
-    private func handlePreviewDidUncollapse() {
-        guard !previewItem.isCollapsed else { return }
-        previewViewController.rebindScrollPocketAfterUncollapse()
-        reattachTopAlignedAccessories(for: previewItem)
-        if let themeFrame = view.window?.contentView?.superview {
-            themeFrame.needsLayout = true
-            themeFrame.layoutSubtreeIfNeeded()
-            themeFrame.needsDisplay = true
+    func togglePreview(_ sender: Any?) {
+        let anchor = textEditorViewController.editorTextViewController.captureTopScrollAnchor()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        previewItem.isCollapsed.toggle()
+        view.window?.contentView?.superview?.layoutSubtreeIfNeeded()
+        if let anchor {
+            textEditorViewController.editorTextViewController.restoreTopScrollAnchor(anchor)
         }
+        onPreviewDidToggle?()
+        CATransaction.commit()
     }
 
     func reattachTopAlignedAccessories(for item: NSSplitViewItem) {
@@ -202,7 +207,7 @@ final class MainSplitViewController: NSSplitViewController {
     func goToPreview(for range: NSRange) {
         guard document.state.isActiveFileCtex else { return }
         if previewItem.isCollapsed {
-            previewItem.animator().isCollapsed = false
+            togglePreview(nil)
         }
         let expectedBufferID = document.state.activeBufferID
         let docText = document.state.text

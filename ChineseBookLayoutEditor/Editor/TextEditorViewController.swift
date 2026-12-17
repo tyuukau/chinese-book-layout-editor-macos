@@ -12,8 +12,10 @@ final class TextEditorViewController: NSViewController {
     private var headerHeightConstraint: NSLayoutConstraint?
     private var tabBarHeightConstraint: NSLayoutConstraint?
     private weak var tabBarView: NSView?
+    private(set) weak var toolsBarView: EditorToolsBarView?
     private weak var fallbackTopDivider: NSView?
     private var updateTopAccessoryHeight: ((CGFloat) -> Void)?
+    var onShowTabActions: ((NSView) -> Void)?
 
     var textView: EditorTextView {
         editorTextViewController.textView
@@ -228,8 +230,13 @@ final class TextEditorViewController: NSViewController {
             },
             onSelectFont: { [weak self] font in
                 self?.editorTextViewController.applyFontSetupSelection(font)
+            },
+            onShowTabActions: { [weak self] anchor in
+                self?.onShowTabActions?(anchor)
             }
         )
+        toolsBar.showsTabActionsButton = showsCompactTabActionsInToolsBar
+        self.toolsBarView = toolsBar
         container.addSubview(toolsBar)
 
         NSLayoutConstraint.activate([
@@ -262,10 +269,16 @@ final class TextEditorViewController: NSViewController {
         return container
     }
 
+    private var showsCompactTabActionsInToolsBar: Bool {
+        AppSettings.shared.windowToolbarStyle == .unifiedCompact
+            && !document.state.openBuffers.isEmpty
+    }
+
     func updateHeaderVisibility() {
         let hasTabs = showsTabBarInHeader
         tabBarView?.isHidden = !hasTabs
         tabBarHeightConstraint?.constant = hasTabs ? EditorTabBarView.height : 0
+        toolsBarView?.showsTabActionsButton = showsCompactTabActionsInToolsBar
         fallbackTopDivider?.isHidden = hasTabs
 
         let nextHeight = currentHeaderHeight

@@ -63,7 +63,6 @@ final class AppSettings {
         static let appearanceMode = "settings.appearance.mode"
         static let windowToolbarStyle = "settings.appearance.toolbarStyle"
         static let themeName = "settings.appearance.themeName"
-        static let pinsThemeAppearance = "settings.appearance.pinsThemeAppearance"
         static let autoRenderPreview = "settings.preview.autoRender"
         static let renderDebounceMs = "settings.preview.debounceMs"
         static let defaultPreviewZoom = "settings.preview.defaultZoom"
@@ -125,10 +124,6 @@ final class AppSettings {
 
     var themeName: String {
         didSet { UserDefaults.standard.set(themeName, forKey: Keys.themeName) }
-    }
-
-    var pinsThemeAppearance: Bool {
-        didSet { UserDefaults.standard.set(pinsThemeAppearance, forKey: Keys.pinsThemeAppearance) }
     }
 
     var resolvedCJKVFontDisplayName: String {
@@ -245,7 +240,6 @@ final class AppSettings {
             Keys.appearanceMode: AppearanceMode.system.rawValue,
             Keys.windowToolbarStyle: WindowToolbarStyle.unified.rawValue,
             Keys.themeName: "Classic",
-            Keys.pinsThemeAppearance: false,
             Keys.autoRenderPreview: true,
             Keys.renderDebounceMs: 350,
             Keys.defaultPreviewZoom: 1.0,
@@ -267,7 +261,6 @@ final class AppSettings {
         self.appearanceMode = AppearanceMode(rawValue: defaults.string(forKey: Keys.appearanceMode) ?? "") ?? .system
         self.windowToolbarStyle = WindowToolbarStyle(rawValue: defaults.string(forKey: Keys.windowToolbarStyle) ?? "") ?? .unified
         self.themeName = defaults.string(forKey: Keys.themeName) ?? "Classic"
-        self.pinsThemeAppearance = defaults.bool(forKey: Keys.pinsThemeAppearance)
         self.autoRenderPreview = defaults.bool(forKey: Keys.autoRenderPreview)
         self.renderDebounceMs = defaults.integer(forKey: Keys.renderDebounceMs)
         self.defaultPreviewZoom = defaults.double(forKey: Keys.defaultPreviewZoom)

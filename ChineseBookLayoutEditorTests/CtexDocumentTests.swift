@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import WebKit
 import XCTest
 @testable import ChineseBookLayoutEditor
 
@@ -155,44 +154,6 @@ final class CtexDocumentTests: XCTestCase {
         if let fontWarning = warningsOnly.first?.items.first {
             XCTAssertTrue(fontWarning.formattedDiagnostic.hasPrefix("[warning] [font] main.ctex:3: "))
         }
-    }
-
-    func testNodePreviewRenderServiceProducesSVGPages() async throws {
-        guard CtexDiagnosticsService.resolveEngineRootURL() != nil else { return }
-
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let mainURL = tempDir.appendingPathComponent("main.ctex")
-        let sample = """
-        \\setup[geometry][
-          width:646pt;
-          height:460pt;
-        ]
-        \\setup[layout][
-          format:.page;
-          grid[cols:8; rows:18;];
-        ]
-        \\begin{document}
-        \\juan{射學入門}
-        天地玄黃、宇宙洪荒。
-        \\end{document}
-        """
-        try sample.write(to: mainURL, atomically: true, encoding: .utf8)
-
-        let service = NodePreviewRenderService()
-        let output = try await service.render(
-            ctexSource: sample,
-            activeFileURL: mainURL,
-            projectRoot: tempDir
-        )
-
-        XCTAssertGreaterThanOrEqual(output.pages.count, 1)
-        let firstPage = try XCTUnwrap(output.pages.first)
-        XCTAssertGreaterThan(firstPage.width, 0)
-        XCTAssertGreaterThan(firstPage.height, 0)
-        XCTAssertTrue(firstPage.svg.contains("<svg"))
     }
 
     func testGlyphInspectorAnalysisFilteringAndGrouping() {
@@ -407,35 +368,38 @@ final class CtexDocumentTests: XCTestCase {
 
         let settings = AppSettings.shared
         let prevTheme = settings.themeName
-        let prevPinned = settings.pinsThemeAppearance
         let prevAppearance = settings.appearanceMode
         defer {
             settings.themeName = prevTheme
-            settings.pinsThemeAppearance = prevPinned
             settings.appearanceMode = prevAppearance
         }
 
-        // Choosing a light paired theme in dark mode pins and resolves to the light version
-        settings.appearanceMode = .dark
-        settings.pinsThemeAppearance = false
+        // Choosing a light theme in dark mode auto-switches appearanceMode to .light and resolves to the light theme
+        settings.appearanceMode = .system
         manager.selectTheme(named: "Anura", inDarkMode: true, settings: settings)
-        XCTAssertTrue(settings.pinsThemeAppearance)
+        XCTAssertEqual(settings.appearanceMode, .light)
         XCTAssertEqual(manager.resolvedThemeName(inDarkMode: true, settings: settings), "Anura")
 
-        // Choosing a dark paired theme in light mode pins and resolves to the dark version
-        settings.appearanceMode = .light
-        settings.pinsThemeAppearance = false
+        // Choosing a dark theme in light mode auto-switches appearanceMode to .dark and resolves to the dark theme
+        settings.appearanceMode = .system
         manager.selectTheme(named: "Classic (Dark)", inDarkMode: false, settings: settings)
-        XCTAssertTrue(settings.pinsThemeAppearance)
+        XCTAssertEqual(settings.appearanceMode, .dark)
         XCTAssertEqual(manager.resolvedThemeName(inDarkMode: false, settings: settings), "Classic (Dark)")
 
-        // Choosing a matching paired theme does not auto-pin
+        // Choosing a matching paired theme in .system preserves .system and adapts to both appearances
         settings.appearanceMode = .system
-        settings.pinsThemeAppearance = false
         manager.selectTheme(named: "Classic (Dark)", inDarkMode: true, settings: settings)
-        XCTAssertFalse(settings.pinsThemeAppearance)
+        XCTAssertEqual(settings.appearanceMode, .system)
         XCTAssertEqual(manager.resolvedThemeName(inDarkMode: true, settings: settings), "Classic (Dark)")
         XCTAssertEqual(manager.resolvedThemeName(inDarkMode: false, settings: settings), "Classic")
+
+        // A light-only theme in .system falls back to a dark theme when macOS switches to dark mode
+        settings.appearanceMode = .system
+        manager.selectTheme(named: "Kawazu", inDarkMode: false, settings: settings)
+        XCTAssertEqual(settings.appearanceMode, .system)
+        XCTAssertEqual(manager.resolvedThemeName(inDarkMode: false, settings: settings), "Kawazu")
+        let darkResolved = manager.resolvedThemeName(inDarkMode: true, settings: settings)
+        XCTAssertTrue(manager.theme(named: darkResolved).isDarkTheme)
     }
 
     func testThemeManagerCRUDAndRestore() throws {
@@ -728,165 +692,6 @@ final class CtexDocumentTests: XCTestCase {
         }
     }
 
-    func testNodePreviewRenderServiceRendersFolioWithNonVerticalTextNodes() async throws {
-        let service = NodePreviewRenderService()
-        let sampleRoot = URL(fileURLWithPath: "/Users/tyuukau/Developer/hieu/kanbun/chinese-book-layout-editor/sample-project")
-        let sampleMain = sampleRoot.appendingPathComponent("main.ctex")
-        if FileManager.default.fileExists(atPath: sampleMain.path) {
-            let source = try String(contentsOf: sampleMain, encoding: .utf8)
-            let output = try await service.render(
-                ctexSource: source,
-                activeFileURL: sampleMain,
-                projectRoot: sampleRoot
-            )
-            XCTAssertGreaterThan(output.pages.count, 1)
-            for page in output.pages {
-                XCTAssertTrue(page.svg.contains("<svg"), "Page \(page.index) should contain SVG markup")
-                XCTAssertFalse(page.svg.contains("undefined"), "Page \(page.index) SVG should not contain 'undefined'")
-            }
-        } else {
-            let sample = """
-            \\setup[layout][format:.folio; grid[cols:8; rows:18;];]
-            \\setup[banxin][width:30; ratios[top:0.25; middle:0.5; bottom:0.25;];]
-            \\startdocument
-            \\juan{射學入門}
-            夫射者，君子之事也。
-            \\stopdocument
-            """
-            let output = try await service.render(ctexSource: sample, activeFileURL: nil, projectRoot: nil)
-            XCTAssertGreaterThanOrEqual(output.pages.count, 1)
-            XCTAssertTrue(output.pages[0].svg.contains("<svg"))
-            XCTAssertFalse(output.pages[0].svg.contains("undefined"))
-        }
-    }
-
-    func testNodePreviewRenderServiceResolvesMarkAnchorAndSubstitutions() async throws {
-        let service = NodePreviewRenderService()
-        let sample = """
-        \\setup[font][main[installed:{Songti TC}; substitutions[{為}:{爲};];];]
-        \\setup[geometry][width:646; height:414;]
-        \\setup[layout][format:.page; grid[cols:8; rows:18;]; text[full[normal[font:.main;];];];]
-        \\begin{document}
-        為人也。
-        \\end{document}
-        """
-        let output = try await service.render(ctexSource: sample, activeFileURL: nil, projectRoot: nil)
-        XCTAssertEqual(output.pages.count, 1)
-        let svg = output.pages[0].svg
-        XCTAssertTrue(svg.contains("data-source-original=\"為\""), "Expected substituted char markup in SVG")
-        XCTAssertTrue(svg.contains("爲"), "Expected replacement glyph 爲 in SVG")
-        XCTAssertFalse(svg.contains("<svg x=\"0\" y=\"0\""), "Trailing punctuation SVG should be positioned via markAnchor, not stuck at (0,0)")
-        XCTAssertTrue(output.inspectorItems.contains { $0.kind == .substitution && $0.character == "為" && $0.displayCharacter == "爲" })
-    }
-
-    func testNodePreviewRenderServicePreviewsIndividualIncludedFile() async throws {
-        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("ctex-individual-preview-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tmpDir) }
-
-        let fontsURL = tmpDir.appendingPathComponent("fonts.ctex")
-        let ch1URL = tmpDir.appendingPathComponent("ch1.ctex")
-        let ch2URL = tmpDir.appendingPathComponent("ch2.ctex")
-        let draftURL = tmpDir.appendingPathComponent("draft.ctex")
-        let mainURL = tmpDir.appendingPathComponent("main.ctex")
-
-        let fontsText = """
-        \\setup[font][main[installed:{Songti TC};];]
-        """
-        let ch1Text = """
-        \\juan{甲卷}
-        天地玄黃宇宙洪荒。
-        """
-        let ch2Text = """
-        \\juan{乙卷}
-        日月盈昃辰宿列張。
-        """
-        let draftText = """
-        \\juan{草稿}
-        寒來暑往秋收冬藏。
-        """
-        let mainText = """
-        \\input{fonts.ctex}
-        \\setup[geometry][width:646; height:414;]
-        \\setup[layout][format:.page; grid[cols:8; rows:18;]; text[full[normal[font:.main;];];];]
-        \\begin{document}
-        \\include{ch1.ctex}
-        \\include{ch2.ctex}
-        \\end{document}
-        """
-
-        try fontsText.write(to: fontsURL, atomically: true, encoding: .utf8)
-        try ch1Text.write(to: ch1URL, atomically: true, encoding: .utf8)
-        try ch2Text.write(to: ch2URL, atomically: true, encoding: .utf8)
-        try draftText.write(to: draftURL, atomically: true, encoding: .utf8)
-        try mainText.write(to: mainURL, atomically: true, encoding: .utf8)
-
-        let service = NodePreviewRenderService()
-
-        // 1. Full entry renders both chapters
-        let fullOutput = try await service.render(ctexSource: mainText, activeFileURL: mainURL, projectRoot: tmpDir)
-        XCTAssertEqual(fullOutput.pages.count, 2)
-
-        // 2. Included chapter renders only its own page(s)
-        let ch2Output = try await service.render(ctexSource: ch2Text, activeFileURL: ch2URL, projectRoot: tmpDir)
-        XCTAssertEqual(ch2Output.pages.count, 1)
-        XCTAssertTrue(ch2Output.pages[0].svg.contains("日"))
-        XCTAssertFalse(ch2Output.pages[0].svg.contains("玄"))
-
-        // 3. Standalone unincluded file inherits setup from main.ctex
-        let draftOutput = try await service.render(ctexSource: draftText, activeFileURL: draftURL, projectRoot: tmpDir)
-        XCTAssertEqual(draftOutput.pages.count, 1)
-        XCTAssertTrue(draftOutput.pages[0].svg.contains("寒"))
-
-        // 4. Configuration-only file previews the full project
-        let fontsOutput = try await service.render(ctexSource: fontsText, activeFileURL: fontsURL, projectRoot: tmpDir)
-        XCTAssertEqual(fontsOutput.pages.count, 2)
-    }
-
-    func testNodePreviewRenderServicePreviewsSVGAndRasterImages() async throws {
-        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("ctex-asset-preview-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tmpDir) }
-
-        let service = NodePreviewRenderService()
-
-        // 1. SVG file renders itself directly
-        let svgURL = tmpDir.appendingPathComponent("diagram.svg")
-        let svgContent = """
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 240">
-          <circle cx="160" cy="120" r="80" fill="#224466"/>
-        </svg>
-        """
-        let svgOutput = try await service.render(ctexSource: svgContent, activeFileURL: svgURL, projectRoot: tmpDir)
-        XCTAssertEqual(svgOutput.pages.count, 1)
-        XCTAssertEqual(svgOutput.pages[0].width, 320, accuracy: 0.01)
-        XCTAssertEqual(svgOutput.pages[0].height, 240, accuracy: 0.01)
-        XCTAssertTrue(svgOutput.pages[0].svg.contains("data:image/svg+xml;base64,"))
-
-        // 2. PNG raster image renders itself as an embedded SVG image sheet
-        let pngURL = tmpDir.appendingPathComponent("sample.png")
-        let rep = try XCTUnwrap(NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: 120,
-            pixelsHigh: 90,
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        ))
-        let pngData = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
-        try pngData.write(to: pngURL)
-
-        let pngOutput = try await service.render(ctexSource: "", activeFileURL: pngURL, projectRoot: tmpDir)
-        XCTAssertEqual(pngOutput.pages.count, 1)
-        XCTAssertEqual(pngOutput.pages[0].width, 120, accuracy: 0.01)
-        XCTAssertEqual(pngOutput.pages[0].height, 90, accuracy: 0.01)
-        XCTAssertTrue(pngOutput.pages[0].svg.contains("data:image/png;base64,"))
-    }
-
     func testNativeFontCatalogAndBoundsServiceWithCoreText() throws {
         let engineRoot = try XCTUnwrap(CtexDiagnosticsService.resolveEngineRootURL())
         let defs: [String: FontDefinitionInput] = [
@@ -928,28 +733,6 @@ final class CtexDocumentTests: XCTestCase {
         XCTAssertTrue(runAdvances.allSatisfy { $0 > 0 })
     }
 
-    func testNodePreviewRenderServiceWithCoreTextBoundsSpacing() async throws {
-        let sample = """
-        \\setup[font][main[installed:{Songti TC};];]
-        \\setup[geometry][width:646; height:414;]
-        \\setup[layout][format:.page; grid[cols:8; rows:18;]; text[full[normal[font:.main;];];];]
-        \\setup[titlepage][
-          ratios: 1, 2.5, 1;
-          col[2][valign:.center; font:.main; size:42pt; spacing:.bounds;];
-        ]
-        \\begin{document}
-        \\begin{titlepage}
-        \\col[2]{射學入門}
-        \\end{titlepage}
-        天地玄黃。
-        \\end{document}
-        """
-        let service = NodePreviewRenderService()
-        let output = try await service.render(ctexSource: sample, activeFileURL: nil, projectRoot: nil)
-        XCTAssertGreaterThanOrEqual(output.pages.count, 2)
-        XCTAssertTrue(output.pages[0].svg.contains("<svg"))
-    }
-
     func testExportPDFWithNativeRenderWorker() async throws {
         let engineRoot = try XCTUnwrap(CtexDiagnosticsService.resolveEngineRootURL())
         try XCTSkipUnless(
@@ -977,41 +760,6 @@ final class CtexDocumentTests: XCTestCase {
         XCTAssertEqual(String(data: pdfData.prefix(5), encoding: .ascii), "%PDF-")
     }
 
-    func testBidirectionalSourceSyncRoundTrip() async throws {
-        let sample = """
-        \\setup[geometry][width:646; height:414;]
-        \\setup[layout][format:.page; grid[cols:8; rows:18;];]
-        \\begin{document}
-        天地玄黃\\dcol{宇宙}洪荒。
-        \\end{document}
-        """
-        let service = NodePreviewRenderService()
-        let output = try await service.render(ctexSource: sample, activeFileURL: nil, projectRoot: nil)
-        XCTAssertFalse(output.syncGeometry.isEmpty, "Expected syncGeometry from live preview render")
-
-        // Find UTF-16 range of "宇宙" inside \dcol{宇宙}
-        let nsSample = sample as NSString
-        let targetRange = nsSample.range(of: "宇宙")
-        XCTAssertNotEqual(targetRange.location, NSNotFound)
-
-        let targets = try await WoodblockJSEngine.shared.findPreviewTargets(
-            docText: sample,
-            from: targetRange.location,
-            to: NSMaxRange(targetRange),
-            activeFile: "main.ctex"
-        )
-        XCTAssertEqual(targets.count, 2, "Expected 2 char targets for 宇宙")
-        XCTAssertEqual(targets.first?.line, 4)
-
-        // Round-trip back from preview targets -> source UTF-16 NSRange
-        let roundTripRange = try await WoodblockJSEngine.shared.findSourceRange(
-            docText: sample,
-            sources: targets
-        )
-        let unwrapped = try XCTUnwrap(roundTripRange)
-        XCTAssertEqual(nsSample.substring(with: unwrapped), "宇宙")
-    }
-
     func testGoToSourceIndicatorViewCreatesAndCleansUp() {
         let host = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
         host.wantsLayer = true
@@ -1030,144 +778,6 @@ final class CtexDocumentTests: XCTestCase {
 
         indicator.dismiss()
         XCTAssertNil(indicator.superview)
-    }
-
-    func testPreviewDebugOverlaysRenderWhenEnabled() async throws {
-        let sample = """
-        \\setup[geometry][width:646; height:414;]
-        \\setup[layout][format:.page; grid[cols:8; rows:18;];]
-        \\begin{document}
-        天地玄黃，宇宙洪荒。
-        \\end{document}
-        """
-        let service = NodePreviewRenderService()
-
-        let defaultOpts = PreviewDebugOptions()
-        XCTAssertFalse(defaultOpts.enabled)
-        XCTAssertTrue(defaultOpts.cells)
-        XCTAssertTrue(defaultOpts.grid)
-        XCTAssertTrue(defaultOpts.margins)
-        XCTAssertTrue(defaultOpts.reserved)
-        XCTAssertTrue(defaultOpts.guides)
-
-        let offOutput = try await service.render(ctexSource: sample, activeFileURL: nil, projectRoot: nil, debugOptions: defaultOpts)
-        XCTAssertEqual(offOutput.pages.count, 1)
-        XCTAssertEqual(offOutput.pages[0].debugOverlaySvg, "")
-
-        var onOpts = defaultOpts
-        onOpts.enabled = true
-        let onOutput = try await service.render(ctexSource: sample, activeFileURL: nil, projectRoot: nil, debugOptions: onOpts)
-        XCTAssertEqual(onOutput.pages.count, 1)
-        let overlay = onOutput.pages[0].debugOverlaySvg
-        XCTAssertTrue(overlay.contains("<rect "), "Expected margin/cell/reserved rect overlays")
-        XCTAssertTrue(overlay.contains("<line "), "Expected grid/guide line overlays")
-    }
-
-    func testPreviewSelectionModelReadingOrderExcludesBanxinAndPreservesOriginalChars() async throws {
-        let sample = """
-        \\setup[font][
-          main[
-            installed:{Songti TC};
-            substitutions[{黃}:{黄};];
-          ];
-        ]
-        \\setup[geometry][width:646; height:414;]
-        \\setup[layout][
-          format:.folio;
-          grid[cols:8; rows:18;];
-          text[full[normal[font:.main;];];];
-        ]
-        \\setup[banxin][width:38; ratios:1; part[1][full[text:{版心標題};];];]
-        \\begin{document}
-        天地玄黃\\dcol{宇宙}洪荒。
-
-        日月盈昃。
-        \\end{document}
-        """
-        let service = NodePreviewRenderService()
-        let output = try await service.render(ctexSource: sample, activeFileURL: nil, projectRoot: nil)
-        XCTAssertFalse(output.selectionModel.isEmpty, "Expected selectionModel from preview render")
-
-        let fullText = try await WoodblockJSEngine.shared.formatPreviewSelection(
-            entries: output.selectionModel,
-            startIndex: 0,
-            startOffset: 0,
-            endIndex: output.selectionModel.count - 1,
-            endOffset: output.selectionModel.last?.text.utf16.count ?? 0
-        )
-
-        XCTAssertFalse(fullText.contains("版心標題"), "Banxin text must be excluded from selection model")
-        XCTAssertTrue(fullText.contains("天地玄黃宇宙洪荒"), "Expected vertical + dcol reading order with original 黃, got: \(fullText)")
-        XCTAssertFalse(fullText.contains("黄"), "Expected original Unicode 黃 rather than substituted glyph 黄")
-        XCTAssertTrue(fullText.contains("\n日月盈昃"), "Expected paragraph break between paragraphs, got: \(fullText)")
-    }
-
-    func testPreviewWebViewSelectionCopyReturnsReadingOrderText() async throws {
-        let sample = """
-        \\setup[font][
-          main[
-            installed:{Songti TC};
-            substitutions[{黃}:{黄};];
-          ];
-        ]
-        \\setup[geometry][width:646; height:414;]
-        \\setup[layout][
-          format:.folio;
-          grid[cols:8; rows:18;];
-          text[full[normal[font:.main;];];];
-        ]
-        \\setup[banxin][width:38; ratios:1; part[1][full[text:{版心標題};];];]
-        \\begin{document}
-        天地玄黃\\dcol{宇宙}洪荒。
-
-        日月盈昃。
-        \\end{document}
-        """
-        let service = NodePreviewRenderService()
-        let output = try await service.render(ctexSource: sample, activeFileURL: nil, projectRoot: nil)
-        let html = PreviewWebViewCoordinator.buildHTML(
-            pages: output.pages,
-            syncGeometry: output.syncGeometry,
-            selectionModel: output.selectionModel,
-            fontFaceCSS: output.fontFaceCSS,
-            highlightFillCSS: "rgba(10,132,255,0.24)",
-            highlightOutlineCSS: "rgba(10,132,255,0.95)",
-            zoom: 1.0,
-            topInset: 32
-        )
-
-        let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
-        final class NavWaiter: NSObject, WKNavigationDelegate {
-            var continuation: CheckedContinuation<Void, Never>?
-            func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-                continuation?.resume()
-                continuation = nil
-            }
-        }
-        let waiter = NavWaiter()
-        webView.navigationDelegate = waiter
-        await withCheckedContinuation { continuation in
-            waiter.continuation = continuation
-            webView.loadHTMLString(html, baseURL: nil)
-        }
-
-        // Select all via DOM Range on .pages and verify reading-order text extraction
-        let allCopied = try await webView.evaluateJavaScript("""
-        (() => {
-          const root = document.querySelector('.pages');
-          const range = document.createRange();
-          range.selectNodeContents(root);
-          const sel = window.getSelection();
-          sel.removeAllRanges();
-          sel.addRange(range);
-          return window.__getPreviewSelectionText();
-        })()
-        """) as? String ?? ""
-
-        XCTAssertFalse(allCopied.contains("版心標題"), "Select All copy must exclude banxin")
-        XCTAssertTrue(allCopied.contains("天地玄黃宇宙洪荒"), "Expected reading-order vertical + dcol text, got: \(allCopied)")
-        XCTAssertFalse(allCopied.contains("黄"), "Expected original Unicode 黃, got: \(allCopied)")
-        XCTAssertTrue(allCopied.contains("\n日月盈昃"), "Expected paragraph break, got: \(allCopied)")
     }
 
     func testFontSetupUpsertCreatesAndAppendsEntries() async throws {
@@ -1535,18 +1145,19 @@ final class CtexDocumentTests: XCTestCase {
             let delayNs: UInt64
             let items: [GlyphInspectorItem]
 
-            func render(
+            func renderPDFPreview(
                 ctexSource: String,
                 activeFileURL: URL?,
                 projectRoot: URL?,
                 debugOptions: PreviewDebugOptions,
-                fileOverrides: [URL: String]
+                fileOverrides: [URL: String],
+                outputURL: URL
             ) async throws -> PreviewRenderOutput {
                 if delayNs > 0 {
                     try await Task.sleep(nanoseconds: delayNs)
                 }
                 return PreviewRenderOutput(
-                    pages: [PreviewPageSVG(index: 0, width: 100, height: 100, svg: "<svg/>")],
+                    pageMetrics: [PreviewPageMetric(index: 0, width: 100, height: 100)],
                     inspectorItems: items
                 )
             }
@@ -1627,22 +1238,6 @@ final class CtexDocumentTests: XCTestCase {
         doc.state.updateText("宇宙洪荒日月")
         XCTAssertEqual(doc.state.currentCJKVCount, 6)
         XCTAssertEqual(doc.state.projectCJKVCount, 10)
-    }
-
-    func testRenderSVGAssetSandboxesScriptsAndPreservesDimensions() throws {
-        let svgWithScript = """
-        <?xml version="1.0" encoding="UTF-8"?>
-        <!-- <svg width="1" height="1"> -->
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 240" fill="red">
-          <script>window.webkit.messageHandlers.previewGoToSource.postMessage("x");</script>
-          <rect width="320" height="240"/>
-        </svg>
-        """
-        let page = try NodePreviewRenderService.renderSVGAsset(svgText: svgWithScript)
-        XCTAssertEqual(page.width, 320)
-        XCTAssertEqual(page.height, 240)
-        XCTAssertTrue(page.svg.contains("data:image/svg+xml;base64,"))
-        XCTAssertFalse(page.svg.contains("<script>"))
     }
 
     func testGoToSourceIndicatorIsScopedPerHostView() {
@@ -1878,18 +1473,15 @@ final class CtexDocumentTests: XCTestCase {
         let settings = AppSettings.shared
         let savedAppearanceMode = settings.appearanceMode
         let savedThemeName = settings.themeName
-        let savedPinsThemeAppearance = settings.pinsThemeAppearance
         let savedAppAppearance = NSApp.appearance
         defer {
             settings.appearanceMode = savedAppearanceMode
             settings.themeName = savedThemeName
-            settings.pinsThemeAppearance = savedPinsThemeAppearance
             NSApp.appearance = savedAppAppearance
         }
 
         settings.appearanceMode = .system
         settings.themeName = "Classic"
-        settings.pinsThemeAppearance = false
 
         let document = CtexDocument()
         let windowController = DocumentWindowController(document: document)
@@ -1897,48 +1489,39 @@ final class CtexDocumentTests: XCTestCase {
         let splitVC = try XCTUnwrap(window.contentViewController as? MainSplitViewController)
         let editorTextView = splitVC.textEditorViewController.textView
         let previewVC = splitVC.previewViewController
-        let previewWebView = try XCTUnwrap(previewVC.webView)
+        let previewPDFView = try XCTUnwrap(previewVC.pdfView)
 
         window.appearance = NSAppearance(named: .darkAqua)
         window.layoutIfNeeded()
 
         // Synchronous check (no RunLoop spin): Editor and Preview must already reflect Dark Mode
         XCTAssertTrue(editorTextView.theme?.isDarkTheme == true, "Editor theme should switch to dark synchronously")
-        if #available(macOS 26.0, *) {
-            XCTAssertEqual(previewWebView.underPageBackgroundColor?.alphaComponent ?? -1, 0, accuracy: 0.01)
-            XCTAssertNil(previewVC.view.layer?.backgroundColor)
-        } else {
-            let darkUnderPage = try XCTUnwrap(previewWebView.underPageBackgroundColor?.usingColorSpace(.sRGB))
-            let darkCanvasCG = try XCTUnwrap(previewVC.view.layer?.backgroundColor)
-            let darkCanvas = try XCTUnwrap(NSColor(cgColor: darkCanvasCG)?.usingColorSpace(.sRGB))
-            XCTAssertLessThan(darkUnderPage.brightnessComponent, 0.35, "Preview underPageBackgroundColor should be dark")
-            XCTAssertLessThan(darkCanvas.brightnessComponent, 0.35, "Preview container background should be dark")
-        }
+        let darkEditorBg = try XCTUnwrap(editorTextView.backgroundColor.usingColorSpace(.sRGB))
+        let darkPDFBg = try XCTUnwrap(previewPDFView.backgroundColor.usingColorSpace(.sRGB))
+        XCTAssertLessThan(darkPDFBg.brightnessComponent, 0.35, "Preview PDFView background should be dark")
+        XCTAssertEqual(darkPDFBg.redComponent, darkEditorBg.redComponent, accuracy: 0.01)
+        XCTAssertEqual(darkPDFBg.greenComponent, darkEditorBg.greenComponent, accuracy: 0.01)
+        XCTAssertEqual(darkPDFBg.blueComponent, darkEditorBg.blueComponent, accuracy: 0.01)
 
         window.appearance = NSAppearance(named: .aqua)
         window.layoutIfNeeded()
 
         // Synchronous check (no RunLoop spin): Editor and Preview must already reflect Light Mode
         XCTAssertTrue(editorTextView.theme?.isDarkTheme == false, "Editor theme should switch to light synchronously")
-        if #available(macOS 26.0, *) {
-            XCTAssertEqual(previewWebView.underPageBackgroundColor?.alphaComponent ?? -1, 0, accuracy: 0.01)
-            XCTAssertNil(previewVC.view.layer?.backgroundColor)
-        } else {
-            let lightUnderPage = try XCTUnwrap(previewWebView.underPageBackgroundColor?.usingColorSpace(.sRGB))
-            let lightCanvasCG = try XCTUnwrap(previewVC.view.layer?.backgroundColor)
-            let lightCanvas = try XCTUnwrap(NSColor(cgColor: lightCanvasCG)?.usingColorSpace(.sRGB))
-            XCTAssertGreaterThan(lightUnderPage.brightnessComponent, 0.85, "Preview underPageBackgroundColor should be light")
-            XCTAssertGreaterThan(lightCanvas.brightnessComponent, 0.85, "Preview container background should be light")
-        }
+        let lightEditorBg = try XCTUnwrap(editorTextView.backgroundColor.usingColorSpace(.sRGB))
+        let lightPDFBg = try XCTUnwrap(previewPDFView.backgroundColor.usingColorSpace(.sRGB))
+        XCTAssertGreaterThan(lightPDFBg.brightnessComponent, 0.85, "Preview PDFView background should be light")
+        XCTAssertEqual(lightPDFBg.redComponent, lightEditorBg.redComponent, accuracy: 0.01)
+        XCTAssertEqual(lightPDFBg.greenComponent, lightEditorBg.greenComponent, accuracy: 0.01)
+        XCTAssertEqual(lightPDFBg.blueComponent, lightEditorBg.blueComponent, accuracy: 0.01)
     }
 
-    func testRawJSONExtractorExtractsTopLevelArraysAndEscapesScriptEnd() {
+    func testRawJSONExtractorExtractsTopLevelValues() {
         let json = """
         {
           "type": "result",
-          "pages": [{"svg": "<svg>{\\"syncGeometry\\":[]}</svg>"}],
+          "scene": {"pages":[{"width":400}]},
           "syncGeometry": [{"pageIndex":0,"x":10.5,"y":20,"file":"a\\"b/c.ctex","line":1}],
-          "selectionModel": [{"id":"n1","text":"</script>測試","suffix":"","breakAfter":true}],
           "error": null
         }
         """
@@ -1950,96 +1533,14 @@ final class CtexDocumentTests: XCTestCase {
             "[{\"pageIndex\":0,\"x\":10.5,\"y\":20,\"file\":\"a\\\"b/c.ctex\",\"line\":1}]"
         )
 
-        let selData = RawJSONExtractor.extractValue(forKey: "selectionModel", in: data)
+        let sceneData = RawJSONExtractor.extractValue(forKey: "scene", in: data)
         XCTAssertEqual(
-            selData.flatMap { String(data: $0, encoding: .utf8) },
-            "[{\"id\":\"n1\",\"text\":\"</script>測試\",\"suffix\":\"\",\"breakAfter\":true}]"
+            sceneData.flatMap { String(data: $0, encoding: .utf8) },
+            "{\"pages\":[{\"width\":400}]}"
         )
 
         XCTAssertNil(RawJSONExtractor.extractValue(forKey: "error", in: data))
         XCTAssertNil(RawJSONExtractor.extractValue(forKey: "missing", in: data))
-
-        if let selData {
-            let escaped = RawJSONExtractor.escapeForInlineScript(selData)
-            let escapedStr = String(data: escaped, encoding: .utf8) ?? ""
-            XCTAssertFalse(escapedStr.contains("</script>"))
-            XCTAssertTrue(escapedStr.contains("<\\/script>"))
-        }
-    }
-
-    func testPreviewWebViewCoordinatorStreamsHTMLAndCleansUpTempFiles() throws {
-        let coordinator = PreviewWebViewCoordinator(
-            onVisiblePageChanged: { _ in },
-            onZoomChanged: { _ in },
-            onGoToSource: { _ in }
-        )
-        _ = coordinator.makeWebView()
-
-        let sessionDir = coordinator.sessionDirectory
-        coordinator.loadIfNeeded(
-            pages: [PreviewPageSVG(index: 0, width: 400, height: 600, svg: "<svg><text>天地</text></svg>")],
-            syncGeometryJSON: Data("[{\"pageIndex\":0,\"x\":10,\"y\":20,\"size\":18}]".utf8),
-            selectionModelJSON: Data("[{\"id\":\"s1\",\"text\":\"天地\",\"suffix\":\"\",\"breakAfter\":false}]".utf8),
-            fontFaceCSS: "",
-            highlightFillCSS: "rgba(0,0,0,0.1)",
-            highlightOutlineCSS: "rgba(0,0,0,0.5)",
-            zoom: 1.0,
-            revision: 1,
-            sourceKey: "/tmp/test.ctex",
-            topInset: 28
-        )
-
-        let renderDirs = try FileManager.default.contentsOfDirectory(at: sessionDir, includingPropertiesForKeys: nil)
-        XCTAssertEqual(renderDirs.count, 1)
-        let renderDir = try XCTUnwrap(renderDirs.first)
-
-        let indexHTML = try String(contentsOf: renderDir.appendingPathComponent("index.html"), encoding: .utf8)
-        XCTAssertTrue(indexHTML.contains("window.__useFetchAssets = true;"))
-        XCTAssertFalse(indexHTML.contains("<svg><text>天地</text></svg>"))
-
-        let pageSVG = try String(contentsOf: renderDir.appendingPathComponent("page-0.svg"), encoding: .utf8)
-        XCTAssertEqual(pageSVG, "<svg><text>天地</text></svg>")
-
-        let syncJSON = try String(contentsOf: renderDir.appendingPathComponent("sync.json"), encoding: .utf8)
-        XCTAssertEqual(syncJSON, "[{\"pageIndex\":0,\"x\":10,\"y\":20,\"size\":18}]")
-
-        // Verify URL scheme handler path validation
-        let validURL = try XCTUnwrap(URL(string: "woodblock-preview://session/\(renderDir.lastPathComponent)/page-0.svg"))
-        XCTAssertEqual(
-            PreviewURLSchemeHandler.resolveFileURL(for: validURL, inside: sessionDir)?.standardizedFileURL,
-            renderDir.appendingPathComponent("page-0.svg").standardizedFileURL
-        )
-        let traversalURL = try XCTUnwrap(URL(string: "woodblock-preview://session/..%2Fetc/passwd"))
-        XCTAssertNil(PreviewURLSchemeHandler.resolveFileURL(for: traversalURL, inside: sessionDir))
-
-        coordinator.teardown()
-        XCTAssertFalse(FileManager.default.fileExists(atPath: sessionDir.path))
-    }
-
-    func testStreamedPreviewRenderWritesPerPageAssetsAndDigest() async throws {
-        let streamDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("woodblock-stream-test-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: streamDir) }
-
-        let service = NodePreviewRenderService()
-        let output = try await service.render(
-            ctexSource: "\\begin{document}\n天地玄黃，宇宙洪荒。\n\\end{document}\n",
-            activeFileURL: nil,
-            projectRoot: nil,
-            debugOptions: PreviewDebugOptions(),
-            fileOverrides: [:],
-            streamDirectory: streamDir
-        )
-
-        XCTAssertTrue(output.pages.isEmpty, "Streamed render should not retain full SVG strings in Swift")
-        XCTAssertFalse(output.pageMetrics.isEmpty)
-        XCTAssertEqual(output.streamedDirectory, streamDir)
-        XCTAssertEqual(output.baseSVGsDigest?.count, 32)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: streamDir.appendingPathComponent("page-0.svg").path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: streamDir.appendingPathComponent("sync.json").path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: streamDir.appendingPathComponent("selection.json").path))
-        XCTAssertFalse(output.syncGeometry.isEmpty)
-        XCTAssertFalse(output.selectionModel.isEmpty)
     }
 
     func testGlyphInspectorGroupingByCharacterAndFileAcrossFilters() {
@@ -2153,58 +1654,5 @@ final class CtexDocumentTests: XCTestCase {
         XCTAssertEqual(items.first?.kind, .missing)
         XCTAssertEqual(items.first?.file, "ch1.ctex")
         XCTAssertEqual(items.first?.line, 3, "CRLF must not inflate line numbers")
-    }
-
-    func testSceneRenderReportsExactDisplayLineForMissingAndSubstitutedInMultilineParagraph() async throws {
-        let sample = [
-            "\\setup[font][",
-            "  testfont[",
-            "    installed:{Helvetica};",
-            "    substitutions[",
-            "      {\u{E001}}:{A};",
-            "    ];",
-            "  ];",
-            "]",
-            "\\setup[geometry][width:646; height:414;]",
-            "\\setup[layout][format:.page; grid[cols:8; rows:18;]; text[full[normal[font:.testfont;];];];]",
-            "\\begin{document}",
-            "ABC",             // line 12 (paragraph start)
-            "DE\u{E001}F",     // line 13 (substituted)
-            "GH\u{F0000}I",    // line 14 (missing)
-            "\\end{document}"
-        ].joined(separator: "\n")
-
-        let service = NodePreviewRenderService()
-        let output = try await service.render(
-            ctexSource: sample,
-            activeFileURL: nil,
-            projectRoot: nil
-        )
-
-        let subItem = try XCTUnwrap(output.inspectorItems.first(where: { $0.kind == .substitution }))
-        XCTAssertEqual(subItem.character, "\u{E001}")
-        XCTAssertEqual(subItem.displayLine, 13)
-        XCTAssertNotNil(subItem.pageIndex)
-
-        let missingItem = try XCTUnwrap(output.inspectorItems.first(where: { $0.kind == .missing }))
-        XCTAssertEqual(missingItem.character, "\u{F0000}")
-        XCTAssertEqual(missingItem.displayLine, 14)
-        XCTAssertNotNil(missingItem.pageIndex)
-
-        let subLine = try XCTUnwrap(subItem.line)
-        let rawSubRange = try await WoodblockJSEngine.shared.findSourceRange(
-            docText: sample,
-            sources: [PreviewSyncTarget(file: subItem.file, line: subLine, charIndex: subItem.charIndex)]
-        )
-        let subRange = try XCTUnwrap(rawSubRange)
-        XCTAssertEqual((sample as NSString).substring(with: subRange), "\u{E001}")
-
-        let missingLine = try XCTUnwrap(missingItem.line)
-        let rawMissingRange = try await WoodblockJSEngine.shared.findSourceRange(
-            docText: sample,
-            sources: [PreviewSyncTarget(file: missingItem.file, line: missingLine, charIndex: missingItem.charIndex)]
-        )
-        let missingRange = try XCTUnwrap(rawMissingRange)
-        XCTAssertEqual((sample as NSString).substring(with: missingRange), "\u{F0000}")
     }
 }

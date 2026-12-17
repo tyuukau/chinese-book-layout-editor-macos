@@ -199,7 +199,6 @@ final class ThemeManager {
         loadAvailableThemes()
         if AppSettings.shared.themeName == name {
             AppSettings.shared.themeName = "Classic"
-            AppSettings.shared.pinsThemeAppearance = false
         }
         revision += 1
     }
@@ -244,22 +243,21 @@ final class ThemeManager {
     func selectTheme(named name: String, inDarkMode: Bool, settings: AppSettings = .shared) {
         let isDarkTheme = theme(named: name).isDarkTheme
         let usesDark = effectiveUsesDark(inDarkMode: inDarkMode, settings: settings)
-        settings.pinsThemeAppearance = (isDarkTheme != usesDark)
+        // Set themeName before appearanceMode so ThemeView's appearanceMode observer resolves to the new theme.
         settings.themeName = name
+        if isDarkTheme != usesDark {
+            settings.appearanceMode = isDarkTheme ? .dark : .light
+        }
     }
 
     func resolvedThemeName(inDarkMode: Bool, settings: AppSettings = .shared) -> String {
         let baseName = settings.themeName
-        if settings.pinsThemeAppearance {
-            return themeNames.contains(baseName) ? baseName : fallbackThemeName(inDarkMode: inDarkMode)
-        }
-
         let usesDark = effectiveUsesDark(inDarkMode: inDarkMode, settings: settings)
 
         if let equivalent = equivalentThemeName(to: baseName, forDark: usesDark) {
             return equivalent
         }
-        if themeNames.contains(baseName) {
+        if themeNames.contains(baseName), theme(named: baseName).isDarkTheme == usesDark {
             return baseName
         }
         return fallbackThemeName(inDarkMode: usesDark)

@@ -11,16 +11,17 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
     private nonisolated(unsafe) var windowResizeObserver: (any NSObjectProtocol)?
     private var sidebarCollapseObservation: NSKeyValueObservation?
     private var previewCollapseObservation: NSKeyValueObservation?
+    private var isAnimatingSidebarCollapse = false
 
     private static let compactToolbarSymbolConfiguration = NSImage.SymbolConfiguration(scale: .medium)
 
     private enum ToolbarItemID {
         static let toggleSidebar = NSToolbarItem.Identifier("toggleSidebar")
         static let editorTabs = NSToolbarItem.Identifier("editorTabs")
-        static let tabActions = NSToolbarItem.Identifier("tabActions")
         static let saveDocument = NSToolbarItem.Identifier("saveDocument")
         static let findInDocument = NSToolbarItem.Identifier("findInDocument")
         static let undoRedo = NSToolbarItem.Identifier("undoRedo")
+        static let previewTrackingSeparator = NSToolbarItem.Identifier("previewTrackingSeparator")
         static let renderPreview = NSToolbarItem.Identifier("renderPreview")
         static let exportPDF = NSToolbarItem.Identifier("exportPDF")
         static let togglePreview = NSToolbarItem.Identifier("togglePreview")
@@ -49,6 +50,9 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         super.init(window: window)
 
         window.contentViewController = splitViewController
+        splitViewController.textEditorViewController.onShowTabActions = { [weak self] anchor in
+            self?.showTabActionsMenu(anchor)
+        }
 
         window.toolbar = makeToolbar()
         window.setFrameAutosaveName("ChineseBookLayoutEditorDocumentWindow")
@@ -133,8 +137,8 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
 
     private func makeToolbar() -> NSToolbar {
         let identifier = AppSettings.shared.windowToolbarStyle == .unifiedCompact
-            ? "DocumentWindowToolbarCompactV6"
-            : "DocumentWindowToolbarV4"
+            ? "DocumentWindowToolbarPDFCompactV3"
+            : "DocumentWindowToolbarPDFV1"
         let toolbar = NSToolbar(identifier: identifier)
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
@@ -145,7 +149,23 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
 
     private func observeEditorPaneFrame() {
         splitViewController.onSplitViewDidResize = { [weak self] in
-            self?.updateCompactTabsWidth()
+            guard let self else { return }
+            self.updateCompactTabsWidth()
+            self.suppressDetachedTitlebarFallbackPockets()
+        }
+        splitViewController.onSidebarWillToggle = { [weak self] willCollapse in
+            self?.isAnimatingSidebarCollapse = willCollapse
+        }
+        splitViewController.onSidebarDidToggle = { [weak self] in
+            guard let self else { return }
+            self.isAnimatingSidebarCollapse = false
+            self.updateCompactTabsWidth()
+            self.suppressDetachedTitlebarFallbackPockets()
+        }
+        splitViewController.onPreviewDidToggle = { [weak self] in
+            guard let self else { return }
+            self.updateCompactTabsWidth()
+            self.refreshTitlebarAndScrollPocket()
         }
         let editorView = splitViewController.textEditorViewController.view
         editorView.postsFrameChangedNotifications = true
@@ -171,12 +191,16 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         }
         sidebarCollapseObservation = splitViewController.sidebarItem.observe(\.isCollapsed, options: [.new]) { [weak self] _, _ in
             Task { @MainActor [weak self] in
-                self?.updateCompactTabsWidth()
+                guard let self else { return }
+                self.updateCompactTabsWidth()
+                self.suppressDetachedTitlebarFallbackPockets()
             }
         }
         previewCollapseObservation = splitViewController.previewItem.observe(\.isCollapsed, options: [.new]) { [weak self] _, _ in
             Task { @MainActor [weak self] in
-                self?.updateCompactTabsWidth()
+                guard let self else { return }
+                self.updateCompactTabsWidth()
+                self.suppressDetachedTitlebarFallbackPockets()
             }
         }
     }
@@ -203,31 +227,34 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
             let trailingChrome: CGFloat = splitViewController.isPreviewCollapsed ? trailingPreviewChrome : 0
             availableSpan = max(0, effectivePaneWidth - leadingChrome - trailingChrome)
         }
-        let trailingActions = reservedWidthForCompactTabActions()
-        return max(80, floor(availableSpan - trailingActions))
+        return max(80, floor(availableSpan - 8))
     }
 
     private func leadingToolbarChromeMaxX() -> CGFloat {
         guard let zoomButton = window?.standardWindowButton(.zoomButton),
               zoomButton.frame.maxX > 0 else {
-            return 116
+            return 140
         }
-        let toggleWidth = window?.toolbar?.items
+        let toggleView = window?.toolbar?.items
             .first(where: { $0.itemIdentifier == ToolbarItemID.toggleSidebar })?
-            .view?.fittingSize.width ?? 28
-        return ceil(zoomButton.frame.maxX + toggleWidth + 20)
-    }
-
-    private func reservedWidthForCompactTabActions() -> CGFloat {
-        let actionsWidth = window?.toolbar?.items
-            .first(where: { $0.itemIdentifier == ToolbarItemID.tabActions })?
-            .view?.fittingSize.width ?? 28
-        return max(24, actionsWidth) + 28
+            .view
+        let toggleWidth = max(28, toggleView?.fittingSize.width ?? 28)
+        // Account for traffic-lights-to-toggle gap (~26pt) + toggle-to-tabs gap (~10pt) + margin.
+        var leadingMaxX = ceil(zoomButton.frame.maxX + toggleWidth + 44)
+        if splitViewController.isSidebarCollapsed,
+           let toggleView,
+           toggleView.window != nil {
+            let toggleFrameInWindow = toggleView.convert(toggleView.bounds, to: nil)
+            if toggleFrameInWindow.maxX > 0 && toggleFrameInWindow.maxX < 220 {
+                leadingMaxX = max(leadingMaxX, ceil(toggleFrameInWindow.maxX + 12))
+            }
+        }
+        return leadingMaxX
     }
 
     private func trailingPreviewToolbarChromeWidth() -> CGFloat {
         guard let items = window?.toolbar?.items,
-              let previewIdx = items.firstIndex(where: { $0.itemIdentifier == .inspectorTrackingSeparator }),
+              let previewIdx = items.firstIndex(where: { $0.itemIdentifier == ToolbarItemID.previewTrackingSeparator }),
               previewIdx + 1 < items.count else {
             return 0
         }
@@ -261,6 +288,11 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         let shouldHide = width <= 0
         let layoutWidth = shouldHide ? 1 : width
         guard let tabsView = editorTabsView else { return }
+        if isAnimatingSidebarCollapse,
+           let currentTarget = tabsView.targetWidth,
+           layoutWidth > currentTarget {
+            return
+        }
         tabsView.isHidden = shouldHide
         let widthChanged = abs((tabsView.targetWidth ?? 0) - layoutWidth) > 0.5
         if widthChanged {
@@ -316,10 +348,35 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         splitViewController.reattachTopAlignedAccessories(for: splitViewController.previewItem)
     }
 
+    private func suppressDetachedTitlebarFallbackPockets() {
+        guard #available(macOS 26.0, *),
+              let themeFrame = window?.contentView?.superview else {
+            return
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        func walk(_ view: NSView) {
+            if NSStringFromClass(type(of: view)) == "NSTitlebarBackgroundView" {
+                for subview in view.subviews where NSStringFromClass(type(of: subview)) == "NSScrollPocket" {
+                    if !subview.isHidden || subview.alphaValue != 0 {
+                        subview.alphaValue = 0
+                        subview.isHidden = true
+                    }
+                }
+            }
+            for subview in view.subviews {
+                walk(subview)
+            }
+        }
+        walk(themeFrame)
+    }
+
     private func refreshTitlebarAndScrollPocket() {
         if let window {
             window.contentView?.superview?.needsLayout = true
             window.contentView?.superview?.layoutSubtreeIfNeeded()
+            suppressDetachedTitlebarFallbackPockets()
             window.contentView?.superview?.needsDisplay = true
             window.displayIfNeeded()
         }
@@ -681,8 +738,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
                 ToolbarItemID.toggleSidebar,
                 .sidebarTrackingSeparator,
                 ToolbarItemID.editorTabs,
-                ToolbarItemID.tabActions,
-                .inspectorTrackingSeparator,
+                ToolbarItemID.previewTrackingSeparator,
                 ToolbarItemID.renderPreview,
                 ToolbarItemID.exportPDF,
                 .flexibleSpace,
@@ -697,7 +753,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
             ToolbarItemID.saveDocument,
             ToolbarItemID.findInDocument,
             ToolbarItemID.undoRedo,
-            .inspectorTrackingSeparator,
+            ToolbarItemID.previewTrackingSeparator,
             ToolbarItemID.renderPreview,
             ToolbarItemID.exportPDF,
             .flexibleSpace,
@@ -712,7 +768,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
             ToolbarItemID.saveDocument,
             ToolbarItemID.findInDocument,
             ToolbarItemID.undoRedo,
-            .inspectorTrackingSeparator,
+            ToolbarItemID.previewTrackingSeparator,
             ToolbarItemID.renderPreview,
             ToolbarItemID.exportPDF,
             ToolbarItemID.togglePreview,
@@ -721,14 +777,13 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         ]
         if AppSettings.shared.windowToolbarStyle == .unifiedCompact {
             identifiers.insert(ToolbarItemID.editorTabs, at: 2)
-            identifiers.insert(ToolbarItemID.tabActions, at: 3)
         }
         return identifiers
     }
 
     func toolbarImmovableItemIdentifiers(_ toolbar: NSToolbar) -> Set<NSToolbarItem.Identifier> {
         AppSettings.shared.windowToolbarStyle == .unifiedCompact
-            ? [.sidebarTrackingSeparator, ToolbarItemID.editorTabs, ToolbarItemID.tabActions, .inspectorTrackingSeparator]
+            ? [.sidebarTrackingSeparator, ToolbarItemID.editorTabs, ToolbarItemID.previewTrackingSeparator]
             : []
     }
 
@@ -740,12 +795,12 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         guard AppSettings.shared.windowToolbarStyle == .unifiedCompact else {
             return true
         }
-        guard itemIdentifier != ToolbarItemID.editorTabs && itemIdentifier != ToolbarItemID.tabActions else {
+        guard itemIdentifier != ToolbarItemID.editorTabs && itemIdentifier != ToolbarItemID.previewTrackingSeparator else {
             return true
         }
         let items = toolbar.items
         guard let sidebarIdx = items.firstIndex(where: { $0.itemIdentifier == .sidebarTrackingSeparator }),
-              let previewIdx = items.firstIndex(where: { $0.itemIdentifier == .inspectorTrackingSeparator }) else {
+              let previewIdx = items.firstIndex(where: { $0.itemIdentifier == ToolbarItemID.previewTrackingSeparator }) else {
             return true
         }
         return !(index > sidebarIdx && index <= previewIdx)
@@ -778,6 +833,12 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         willBeInsertedIntoToolbar flag: Bool
     ) -> NSToolbarItem? {
         switch itemIdentifier {
+        case ToolbarItemID.previewTrackingSeparator:
+            return NSTrackingSeparatorToolbarItem(
+                identifier: itemIdentifier,
+                splitView: splitViewController.splitView,
+                dividerIndex: 1
+            )
         case ToolbarItemID.editorTabs:
             return makeEditorTabsToolbarItem(identifier: itemIdentifier, willBeInsertedIntoToolbar: flag)
         case ToolbarItemID.undoRedo:
@@ -804,13 +865,6 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
                 label: "Sidebar", paletteLabel: "Toggle Sidebar",
                 toolTip: "Show or hide the project sidebar",
                 symbolName: "sidebar.left", action: #selector(toggleSidebar(_:))
-            )
-        case ToolbarItemID.tabActions:
-            return StandardToolbarItemSpec(
-                label: "Tab Actions", paletteLabel: "Tab Actions",
-                toolTip: "Tab Actions",
-                symbolName: "ellipsis", action: #selector(showTabActionsMenu(_:)),
-                visibilityPriority: .high
             )
         case ToolbarItemID.saveDocument:
             return StandardToolbarItemSpec(
@@ -902,6 +956,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
             button.symbolConfiguration = Self.compactToolbarSymbolConfiguration
             button.toolTip = toolTip
             button.setAccessibilityLabel(paletteLabel)
+            button.setContentCompressionResistancePriority(.required, for: .horizontal)
             item.view = button
 
             let menuItem = NSMenuItem(title: label, action: action, keyEquivalent: "")

@@ -1,5 +1,4 @@
 import CoreText
-import CryptoKit
 import Darwin
 import Foundation
 @preconcurrency import JavaScriptCore
@@ -191,27 +190,8 @@ actor WoodblockJSEngine {
             payloadJSON: payloadJSON,
             projectRoot: projectRoot,
             engineRoot: engineRoot,
-            fileOverrides: fileOverrides,
-            streamDirectory: nil
-        ).data
-    }
-
-    func renderStreamed(
-        payloadJSON: String,
-        projectRoot: URL?,
-        engineRoot: URL?,
-        fileOverrides: [URL: String] = [:],
-        outputDirectory: URL
-    ) async throws -> (data: Data, baseSVGsDigest: Data) {
-        let result = try await invoke(
-            method: "render",
-            payloadJSON: payloadJSON,
-            projectRoot: projectRoot,
-            engineRoot: engineRoot,
-            fileOverrides: fileOverrides,
-            streamDirectory: outputDirectory
+            fileOverrides: fileOverrides
         )
-        return (result.data, result.baseSVGsDigest ?? Data())
     }
 
     func diagnose(
@@ -224,9 +204,8 @@ actor WoodblockJSEngine {
             payloadJSON: payloadJSON,
             projectRoot: projectRoot,
             engineRoot: nil,
-            fileOverrides: fileOverrides,
-            streamDirectory: nil
-        ).data
+            fileOverrides: fileOverrides
+        )
     }
 
     func findPreviewTargets(
@@ -283,26 +262,6 @@ actor WoodblockJSEngine {
                 return nil
             }
             return NSRange(location: decoded.from, length: decoded.to - decoded.from)
-        }
-    }
-
-    func formatPreviewSelection(
-        entries: [PreviewSelectionEntry],
-        startIndex: Int,
-        startOffset: Int,
-        endIndex: Int,
-        endOffset: Int
-    ) async throws -> String {
-        try await withSerializedJS { ctx in
-            guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
-                  let fn = engineObj.objectForKeyedSubscript("formatPreviewSelection"),
-                  !fn.isUndefined else {
-                return ""
-            }
-            let encoded = try JSONEncoder().encode(entries)
-            let entriesJSON = String(data: encoded, encoding: .utf8) ?? "[]"
-            let result = fn.call(withArguments: [entriesJSON, startIndex, startOffset, endIndex, endOffset])
-            return Self.nonNullString(from: result) ?? ""
         }
     }
 
@@ -409,9 +368,8 @@ actor WoodblockJSEngine {
         payloadJSON: String,
         projectRoot: URL?,
         engineRoot: URL?,
-        fileOverrides: [URL: String] = [:],
-        streamDirectory: URL? = nil
-    ) async throws -> (data: Data, baseSVGsDigest: Data?) {
+        fileOverrides: [URL: String] = [:]
+    ) async throws -> Data {
         await acquireGate()
         defer { releaseGate() }
 
@@ -423,13 +381,6 @@ actor WoodblockJSEngine {
         let canonicalOverrides: [URL: String] = Dictionary(
             uniqueKeysWithValues: fileOverrides.map { (ProjectFileService.canonicalURL($0.key), $0.value) }
         )
-
-        if let streamDirectory {
-            try FileManager.default.createDirectory(at: streamDirectory, withIntermediateDirectories: true)
-        }
-        let svgHasherBox: OSAllocatedUnfairLock<SHA256>? = streamDirectory != nil
-            ? OSAllocatedUnfairLock(initialState: SHA256())
-            : nil
 
         let resultData: Data = try await withCheckedThrowingContinuation { continuation in
             let resumed = OSAllocatedUnfairLock(initialState: false)
@@ -489,20 +440,11 @@ actor WoodblockJSEngine {
                 host.setObject(computeBoundsBlock as Any, forKeyedSubscript: "computeBounds" as NSString)
                 host.setObject(checkMissingGlyphsBlock as Any, forKeyedSubscript: "checkMissingGlyphs" as NSString)
 
-                if let streamDirectory, let svgHasherBox {
-                    let writeAssetBlock = Self.makeWriteAssetBlock(
-                        streamDirectory: streamDirectory,
-                        svgHasherBox: svgHasherBox
-                    )
-                    host.setObject(writeAssetBlock as Any, forKeyedSubscript: "writeRenderAsset" as NSString)
-                }
-
                 _ = fn.call(withArguments: [payloadJSON, host, onSuccessVal, onErrorVal])
             }
         }
-        let digest = svgHasherBox?.withLock { Data($0.finalize()) }
         scheduleDeferredGC()
-        return (resultData, digest)
+        return resultData
     }
 
     private static func makeReadFileBlock(
@@ -689,35 +631,5 @@ actor WoodblockJSEngine {
         }
 
         return nil
-    }
-
-    private static func makeWriteAssetBlock(
-        streamDirectory: URL,
-        svgHasherBox: OSAllocatedUnfairLock<SHA256>
-    ) -> @convention(block) (String, String) -> Bool {
-        { filename, content in
-            autoreleasepool {
-                guard !filename.isEmpty,
-                      !filename.contains("/"),
-                      !filename.contains("\\"),
-                      filename != ".",
-                      filename != ".." else {
-                    return false
-                }
-                let data = Data(content.utf8)
-                if filename.hasPrefix("page-"), filename.hasSuffix(".svg") {
-                    svgHasherBox.withLock { hasher in
-                        hasher.update(data: data)
-                        hasher.update(data: Data([0]))
-                    }
-                }
-                do {
-                    try data.write(to: streamDirectory.appendingPathComponent(filename), options: [])
-                    return true
-                } catch {
-                    return false
-                }
-            }
-        }
     }
 }
