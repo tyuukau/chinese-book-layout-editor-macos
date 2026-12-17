@@ -597,12 +597,22 @@ final class PreviewPDFCoordinator {
         guard let pdfView, let doc = pdfView.document else { return }
 
         let pageBoundsByIndex = collectPageBounds(in: doc)
-        let rectsByPage = Self.highlightRects(
-            for: request.targets,
-            activeFile: request.activeFile,
-            geometry: syncGeometry,
-            pageBoundsByIndex: pageBoundsByIndex
-        )
+        let rectsByPage: [Int: [CGRect]]
+        if let sourceRange = request.sourceRange {
+            rectsByPage = Self.highlightRects(
+                forSourceRange: sourceRange,
+                activeFile: request.activeFile,
+                geometry: syncGeometry,
+                pageBoundsByIndex: pageBoundsByIndex
+            )
+        } else {
+            rectsByPage = Self.highlightRects(
+                for: request.targets,
+                activeFile: request.activeFile,
+                geometry: syncGeometry,
+                pageBoundsByIndex: pageBoundsByIndex
+            )
+        }
         pdfView.highlightRectsByPageIndex = request.showOverlay ? rectsByPage : [:]
 
         if let highest = Self.highestHighlightRect(in: rectsByPage),
@@ -970,6 +980,26 @@ final class PreviewPDFCoordinator {
         return groupedPDFRects(for: matched, pageBoundsByIndex: pageBoundsByIndex, padding: 2.0)
     }
 
+    static func highlightRects(
+        forSourceRange sourceRange: NSRange,
+        activeFile: String?,
+        geometry: [PreviewSyncGeometryItem],
+        pageBoundsByIndex: [Int: CGRect]
+    ) -> [Int: [CGRect]] {
+        guard sourceRange.location != NSNotFound, !geometry.isEmpty else { return [:] }
+        let selFrom = max(0, sourceRange.location)
+        let selTo = sourceRange.length == 0 ? selFrom + 1 : selFrom + sourceRange.length
+
+        let matched = geometry.filter { item in
+            guard let itemFrom = item.from, let itemTo = item.to else { return false }
+            if let activeFile, let itemFile = item.file, itemFile != activeFile {
+                return false
+            }
+            return itemFrom < selTo && itemTo > selFrom
+        }
+        return groupedPDFRects(for: matched, pageBoundsByIndex: pageBoundsByIndex, padding: 2.0)
+    }
+
     /// Finds the index of the glyph in `geometry` closest to `pdfPoint` on `pageIndex`.
     /// Weights horizontal distance higher than vertical distance so tight left/right subcolumns
     /// (`雙行夾注`) never cross-select each other.
@@ -1033,6 +1063,12 @@ final class PreviewPDFCoordinator {
         }
         let item = geometry[index]
         guard let line = item.line else { return [] }
-        return [PreviewSyncTarget(file: item.file, line: line, charIndex: item.charIndex)]
+        return [PreviewSyncTarget(
+            file: item.file,
+            line: line,
+            charIndex: item.charIndex,
+            from: item.from,
+            to: item.to
+        )]
     }
 }

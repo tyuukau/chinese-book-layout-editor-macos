@@ -13,8 +13,6 @@ final class MainSplitViewController: NSSplitViewController {
     private static let autosaveKey = "MainSplitViewV2"
     private static let hasSavedLayoutDefaultsKey = "MainSplitViewHasSavedLayoutV2"
     private var didApplyInitialProportions = false
-    private var goToPreviewTask: Task<Void, Never>?
-    private var goToSourceTask: Task<Void, Never>?
     private var sidebarToggleScrollAnchor: EditorScrollAnchor?
     var onSplitViewDidResize: (() -> Void)?
     var onSidebarWillToggle: ((Bool) -> Void)?
@@ -209,32 +207,11 @@ final class MainSplitViewController: NSSplitViewController {
         if previewItem.isCollapsed {
             togglePreview(nil)
         }
-        let expectedBufferID = document.state.activeBufferID
-        let docText = document.state.text
-        let activeFile = activeRelativeFilePath()
-        let from = range.location
-        let to = range.location + range.length
-        goToPreviewTask?.cancel()
-        goToPreviewTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            let targets = (try? await WoodblockJSEngine.shared.findPreviewTargets(
-                docText: docText,
-                from: from,
-                to: to,
-                activeFile: activeFile
-            )) ?? []
-            guard !Task.isCancelled,
-                  self.document.state.activeBufferID == expectedBufferID,
-                  self.document.state.text == docText,
-                  !targets.isEmpty else {
-                return
-            }
-            self.previewViewController.highlightTargets(
-                targets,
-                activeFile: activeFile,
-                showOverlay: true
-            )
-        }
+        previewViewController.highlightRange(
+            range,
+            activeFile: activeRelativeFilePath(),
+            showOverlay: true
+        )
     }
 
     func goToSource(for sources: [PreviewSyncTarget]) {
@@ -271,38 +248,29 @@ final class MainSplitViewController: NSSplitViewController {
             )
         }
 
-        let expectedBufferID = document.state.activeBufferID
-        let docText = document.state.text
-        goToSourceTask?.cancel()
-        goToSourceTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            guard let range = try? await WoodblockJSEngine.shared.findSourceRange(
-                docText: docText,
-                sources: effectiveSources
-            ) else { return }
-
-            guard !Task.isCancelled,
-                  self.document.state.activeBufferID == expectedBufferID,
-                  self.document.state.text == docText else {
-                return
+        let textLength = (document.state.text as NSString).length
+        guard let range = Self.resolvedUTF16Range(from: effectiveSources, maxLength: textLength) else {
+            if let fallbackLine = effectiveSources.first?.line, fallbackLine > 0 {
+                textEditorViewController.jumpTo(line: fallbackLine)
             }
-
-            let textView = self.textEditorViewController.textView
-            guard let lineRectInTextView = self.textEditorViewController.selectAndRevealRange(range) else { return }
-
-            // Show the 3-second orbiting pointer arrow straddling the editor's right edge
-            let hostView = self.view
-            let lineRectInHost = textView.convert(lineRectInTextView, to: hostView)
-            let editorFrameInHost = self.textEditorViewController.view.convert(
-                self.textEditorViewController.view.bounds,
-                to: hostView
-            )
-            GoToSourceIndicatorView.show(
-                in: hostView,
-                editorFrameInHost: editorFrameInHost,
-                lineRectInHost: lineRectInHost
-            )
+            return
         }
+
+        let textView = textEditorViewController.textView
+        guard let lineRectInTextView = textEditorViewController.selectAndRevealRange(range) else { return }
+
+        // Show the 3-second orbiting pointer arrow straddling the editor's right edge
+        let hostView = view
+        let lineRectInHost = textView.convert(lineRectInTextView, to: hostView)
+        let editorFrameInHost = textEditorViewController.view.convert(
+            textEditorViewController.view.bounds,
+            to: hostView
+        )
+        GoToSourceIndicatorView.show(
+            in: hostView,
+            editorFrameInHost: editorFrameInHost,
+            lineRectInHost: lineRectInHost
+        )
     }
 
     func jumpToInspectorItem(_ item: GlyphInspectorItem) {
@@ -321,7 +289,9 @@ final class MainSplitViewController: NSSplitViewController {
         let syncTarget = PreviewSyncTarget(
             file: item.file,
             line: line,
-            charIndex: item.charIndex
+            charIndex: item.charIndex,
+            from: item.from,
+            to: item.to
         )
         previewViewController.highlightTargets(
             [syncTarget],
@@ -354,47 +324,43 @@ final class MainSplitViewController: NSSplitViewController {
         targetChar: String,
         fallbackLine: Int
     ) {
-        let expectedBufferID = document.state.activeBufferID
         let docText = document.state.text
+        let maxLength = (docText as NSString).length
+        let finalRange = Self.resolvedUTF16Range(from: [syncTarget], maxLength: maxLength)
+            ?? Self.characterRange(of: targetChar, onLine: fallbackLine, in: docText)
 
-        goToSourceTask?.cancel()
-        goToSourceTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            let resolvedRange = try? await WoodblockJSEngine.shared.findSourceRange(
-                docText: docText,
-                sources: [syncTarget]
-            )
-            guard !Task.isCancelled,
-                  self.document.state.activeBufferID == expectedBufferID,
-                  self.document.state.text == docText else {
-                return
-            }
-
-            let finalRange = resolvedRange ?? Self.characterRange(
-                of: targetChar,
-                onLine: fallbackLine,
-                in: docText
-            )
-
-            guard let range = finalRange else {
-                self.textEditorViewController.jumpTo(line: fallbackLine)
-                return
-            }
-            let textView = self.textEditorViewController.textView
-            guard let lineRectInTextView = self.textEditorViewController.selectAndRevealRange(range) else { return }
-            textView.showFindIndicator(for: range)
-            let hostView = self.view
-            let lineRectInHost = textView.convert(lineRectInTextView, to: hostView)
-            let editorFrameInHost = self.textEditorViewController.view.convert(
-                self.textEditorViewController.view.bounds,
-                to: hostView
-            )
-            GoToSourceIndicatorView.show(
-                in: hostView,
-                editorFrameInHost: editorFrameInHost,
-                lineRectInHost: lineRectInHost
-            )
+        guard let range = finalRange else {
+            textEditorViewController.jumpTo(line: fallbackLine)
+            return
         }
+        let textView = textEditorViewController.textView
+        guard let lineRectInTextView = textEditorViewController.selectAndRevealRange(range) else { return }
+        textView.showFindIndicator(for: range)
+        let hostView = view
+        let lineRectInHost = textView.convert(lineRectInTextView, to: hostView)
+        let editorFrameInHost = textEditorViewController.view.convert(
+            textEditorViewController.view.bounds,
+            to: hostView
+        )
+        GoToSourceIndicatorView.show(
+            in: hostView,
+            editorFrameInHost: editorFrameInHost,
+            lineRectInHost: lineRectInHost
+        )
+    }
+
+    private static func resolvedUTF16Range(from sources: [PreviewSyncTarget], maxLength: Int) -> NSRange? {
+        var minFrom = Int.max
+        var maxTo = Int.min
+        for source in sources {
+            guard let from = source.from, let to = source.to, from >= 0, to >= from else { continue }
+            minFrom = min(minFrom, from)
+            maxTo = max(maxTo, to)
+        }
+        guard minFrom <= maxTo, minFrom <= maxLength else { return nil }
+        let clampedFrom = max(0, min(minFrom, maxLength))
+        let clampedTo = max(clampedFrom, min(maxTo, maxLength))
+        return NSRange(location: clampedFrom, length: clampedTo - clampedFrom)
     }
 
     private static func characterRange(of character: String, onLine targetLine: Int, in text: String) -> NSRange? {

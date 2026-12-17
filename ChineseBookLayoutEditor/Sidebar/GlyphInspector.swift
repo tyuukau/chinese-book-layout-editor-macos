@@ -58,6 +58,8 @@ struct GlyphInspectorItem: Identifiable, Hashable, Sendable {
     let line: Int?
     let displayLine: Int?
     let charIndex: Int?
+    let from: Int?
+    let to: Int?
 
     var effectiveDisplayLine: Int? {
         displayLine ?? line
@@ -75,7 +77,9 @@ struct GlyphInspectorItem: Identifiable, Hashable, Sendable {
         file: String? = nil,
         line: Int? = nil,
         displayLine: Int? = nil,
-        charIndex: Int? = nil
+        charIndex: Int? = nil,
+        from: Int? = nil,
+        to: Int? = nil
     ) {
         self.kind = kind
         self.character = character
@@ -89,6 +93,8 @@ struct GlyphInspectorItem: Identifiable, Hashable, Sendable {
         self.line = line
         self.displayLine = displayLine
         self.charIndex = charIndex
+        self.from = from
+        self.to = to
         self.id = [
             kind.rawValue,
             file ?? "",

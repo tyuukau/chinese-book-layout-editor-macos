@@ -14385,6 +14385,9 @@ ${getLineText(lines[cursor])}`;
         if (!uncommented.trim()) {
           break;
         }
+        if (/^\}\s*$/u.test(uncommented.trim())) {
+          break;
+        }
         if (braceDepth === 0 && isStopLine(uncommented)) {
           break;
         }
@@ -16661,42 +16664,68 @@ ${formatSchemaFields("font", {}, "  ")}
       const rawInspectorItems = collectSceneInspectorItems(scene);
       const lineStartsByFile = /* @__PURE__ */ new Map();
       const paragraphOffsetsCache = /* @__PURE__ */ new Map();
+      const resolveSourceSpan = (file, line, charIndex) => {
+        if (!Number.isInteger(line) || line <= 0) return null;
+        const fileKey = String(file || activePath).replaceAll("\\", "/");
+        const fileText = loadedFiles.get(fileKey) ?? (fileKey === activePath ? activeText : null);
+        if (typeof fileText !== "string") return null;
+        const cacheKey = `${fileKey}:${line}`;
+        let entries = paragraphOffsetsCache.get(cacheKey);
+        if (!entries) {
+          entries = scanParagraphCharOffsets(fileText, line);
+          paragraphOffsetsCache.set(cacheKey, entries);
+        }
+        if (!entries.length) return null;
+        let entry = null;
+        if (Number.isInteger(charIndex) && charIndex >= 0) {
+          if (entries[charIndex]?.charIndex === charIndex) {
+            entry = entries[charIndex];
+          } else {
+            entry = entries.find((e) => e.charIndex === charIndex) ?? entries.find((e) => e.isMeta) ?? entries[Math.min(charIndex, entries.length - 1)];
+          }
+        } else {
+          entry = entries.find((e) => e.isMeta) ?? entries[0];
+        }
+        if (!entry || !Number.isFinite(entry.from) || !Number.isFinite(entry.to)) return null;
+        return { fileKey, fileText, from: entry.from, to: entry.to };
+      };
       const inspectorItems = rawInspectorItems.map((item) => {
         let displayLine = item.line ?? null;
-        if (Number.isInteger(item.line) && item.line > 0 && Number.isInteger(item.charIndex)) {
-          const fileKey = String(item.file || activePath).replaceAll("\\", "/");
-          const fileText = loadedFiles.get(fileKey) ?? (fileKey === activePath ? activeText : null);
-          if (typeof fileText === "string") {
-            const cacheKey = `${fileKey}:${item.line}`;
-            let entries = paragraphOffsetsCache.get(cacheKey);
-            if (!entries) {
-              entries = scanParagraphCharOffsets(fileText, item.line);
-              paragraphOffsetsCache.set(cacheKey, entries);
-            }
-            const entry = entries.find((e) => e.charIndex === item.charIndex) ?? entries[Math.min(item.charIndex, Math.max(0, entries.length - 1))];
-            if (entry && Number.isFinite(entry.from)) {
-              let lineStarts = lineStartsByFile.get(fileKey);
-              if (!lineStarts) {
-                lineStarts = buildLineStarts(fileText);
-                lineStartsByFile.set(fileKey, lineStarts);
-              }
-              displayLine = lineNumberForOffset(lineStarts, entry.from);
-            }
+        const span = resolveSourceSpan(item.file, item.line, item.charIndex);
+        if (span) {
+          let lineStarts = lineStartsByFile.get(span.fileKey);
+          if (!lineStarts) {
+            lineStarts = buildLineStarts(span.fileText);
+            lineStartsByFile.set(span.fileKey, lineStarts);
           }
+          displayLine = lineNumberForOffset(lineStarts, span.from);
         }
-        return { ...item, displayLine };
+        return {
+          ...item,
+          displayLine,
+          from: span?.from ?? null,
+          to: span?.to ?? null
+        };
       });
-      const syncGeometry = collectSceneTextGeometry(scene).map((item) => ({
-        pageIndex: item.pageIndex,
-        text: item.text ?? null,
-        x: item.x,
-        y: item.y,
-        size: item.size,
-        scaleX: item.scaleX ?? 1,
-        file: item.source?.file ?? null,
-        line: item.source?.line ?? null,
-        charIndex: item.source?.charIndex ?? null
-      }));
+      const syncGeometry = collectSceneTextGeometry(scene).map((item) => {
+        const srcFile = item.source?.file ?? null;
+        const srcLine = item.source?.line ?? null;
+        const srcCharIndex = item.source?.charIndex ?? null;
+        const span = resolveSourceSpan(srcFile, srcLine, srcCharIndex);
+        return {
+          pageIndex: item.pageIndex,
+          text: item.text ?? null,
+          x: item.x,
+          y: item.y,
+          size: item.size,
+          scaleX: item.scaleX ?? 1,
+          file: srcFile,
+          line: srcLine,
+          charIndex: srcCharIndex,
+          from: span?.from ?? null,
+          to: span?.to ?? null
+        };
+      });
       if (pdfPreview && cleanScene) {
         const pageMetrics = cleanScene.pages.map((page, idx) => ({
           index: idx,

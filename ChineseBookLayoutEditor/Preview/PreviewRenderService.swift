@@ -38,6 +38,8 @@ struct PreviewSyncGeometryItem: Codable, Hashable, Sendable {
     let file: String?
     let line: Int?
     let charIndex: Int?
+    let from: Int?
+    let to: Int?
 
     init(
         pageIndex: Int,
@@ -48,7 +50,9 @@ struct PreviewSyncGeometryItem: Codable, Hashable, Sendable {
         scaleX: Double?,
         file: String?,
         line: Int?,
-        charIndex: Int?
+        charIndex: Int?,
+        from: Int? = nil,
+        to: Int? = nil
     ) {
         self.pageIndex = pageIndex
         self.text = text
@@ -59,6 +63,8 @@ struct PreviewSyncGeometryItem: Codable, Hashable, Sendable {
         self.file = file
         self.line = line
         self.charIndex = charIndex
+        self.from = from
+        self.to = to
     }
 }
 
@@ -66,13 +72,42 @@ struct PreviewSyncTarget: Codable, Hashable, Sendable {
     let file: String?
     let line: Int
     let charIndex: Int?
+    let from: Int?
+    let to: Int?
+
+    init(
+        file: String?,
+        line: Int,
+        charIndex: Int?,
+        from: Int? = nil,
+        to: Int? = nil
+    ) {
+        self.file = file
+        self.line = line
+        self.charIndex = charIndex
+        self.from = from
+        self.to = to
+    }
 }
 
 struct PreviewHighlightRequest: Equatable, Sendable {
     let id = UUID()
     let targets: [PreviewSyncTarget]
+    let sourceRange: NSRange?
     let activeFile: String?
     let showOverlay: Bool
+
+    init(
+        targets: [PreviewSyncTarget] = [],
+        sourceRange: NSRange? = nil,
+        activeFile: String?,
+        showOverlay: Bool
+    ) {
+        self.targets = targets
+        self.sourceRange = sourceRange
+        self.activeFile = activeFile
+        self.showOverlay = showOverlay
+    }
 }
 
 struct PreviewRenderOutput: Sendable {
@@ -317,6 +352,8 @@ struct NodePreviewRenderService: PreviewRenderService {
             let line: Int?
             let displayLine: Int?
             let charIndex: Int?
+            let from: Int?
+            let to: Int?
         }
 
         let pageMetrics: [RawPageMetric]?
@@ -466,7 +503,9 @@ struct NodePreviewRenderService: PreviewRenderService {
                 file: raw.file,
                 line: raw.line,
                 displayLine: raw.displayLine,
-                charIndex: raw.charIndex
+                charIndex: raw.charIndex,
+                from: raw.from,
+                to: raw.to
             )
         }
     }

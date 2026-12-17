@@ -208,61 +208,9 @@ actor WoodblockJSEngine {
         )
     }
 
-    func findPreviewTargets(
-        docText: String,
-        from: Int,
-        to: Int,
-        activeFile: String?
-    ) async throws -> [PreviewSyncTarget] {
-        try await withSerializedJS { ctx in
-            guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
-                  let fn = engineObj.objectForKeyedSubscript("findPreviewTargets"),
-                  !fn.isUndefined else {
-                return []
-            }
-            let result = fn.call(withArguments: [docText, from, to, activeFile ?? ""])
-            guard let json = result?.toString(),
-                  let data = json.data(using: .utf8),
-                  let targets = try? JSONDecoder().decode([PreviewSyncTarget].self, from: data) else {
-                return []
-            }
-            return targets
-        }
-    }
-
     private static func nonNullString(from value: JSValue?) -> String? {
         guard let value, !value.isNull, !value.isUndefined else { return nil }
         return value.toString()
-    }
-
-    func findSourceRange(
-        docText: String,
-        sources: [PreviewSyncTarget]
-    ) async throws -> NSRange? {
-        try await withSerializedJS { ctx in
-            guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
-                  let fn = engineObj.objectForKeyedSubscript("findSourceRange"),
-                  !fn.isUndefined else {
-                return nil
-            }
-            let encoded = try JSONEncoder().encode(sources)
-            let sourcesJSON = String(data: encoded, encoding: .utf8) ?? "[]"
-            let result = fn.call(withArguments: [docText, sourcesJSON])
-            guard let json = Self.nonNullString(from: result),
-                  let data = json.data(using: .utf8) else {
-                return nil
-            }
-            struct RawRange: Decodable {
-                let from: Int
-                let to: Int
-            }
-            guard let decoded = try? JSONDecoder().decode(RawRange.self, from: data),
-                  decoded.from >= 0,
-                  decoded.to >= decoded.from else {
-                return nil
-            }
-            return NSRange(location: decoded.from, length: decoded.to - decoded.from)
-        }
     }
 
     func upsertFontSetupEntry(

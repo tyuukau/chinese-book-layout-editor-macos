@@ -327,6 +327,18 @@ final class PreviewViewController: NSViewController {
         )
     }
 
+    func highlightRange(
+        _ range: NSRange,
+        activeFile: String?,
+        showOverlay: Bool = true
+    ) {
+        document.state.pendingPreviewHighlight = PreviewHighlightRequest(
+            sourceRange: range,
+            activeFile: activeFile,
+            showOverlay: showOverlay
+        )
+    }
+
     func refreshPreview(debounceMs: UInt64 = 0) {
         renderTask?.cancel()
         renderGeneration += 1

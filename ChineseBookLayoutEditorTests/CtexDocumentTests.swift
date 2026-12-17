@@ -1655,4 +1655,80 @@ final class CtexDocumentTests: XCTestCase {
         XCTAssertEqual(items.first?.file, "ch1.ctex")
         XCTAssertEqual(items.first?.line, 3, "CRLF must not inflate line numbers")
     }
+
+    func testUniversalUTF16SyncGeometryMatchesParlayoutClosingBraceAndPushup() async throws {
+        let engineRoot = try XCTUnwrap(CtexDiagnosticsService.resolveEngineRootURL())
+        try XCTSkipUnless(
+            NativeRenderWorkerClient.isAvailable(engineRoot: engineRoot),
+            "render-worker binary not built"
+        )
+
+        let sample = """
+        \\setup[font][main[installed:{Songti TC};];]
+        \\setup[geometry][width:646; height:460;]
+        \\setup[layout][format:.page; grid[cols:10; rows:20;]; text[full[normal[font:.main;];];];]
+        \\begin{document}
+        \\section{測試}
+        \\subsection[short:{引弓潦草}]{引弓潦草之惑第一}
+
+        {\\parlayout[top:1]
+        初學射之人、妄自引弓。
+        }
+        羿之教、人射必至扵彀。
+
+        {\\parlayout[top:1] 同行文字}
+
+        {\\parlayout[
+          top:1;
+        ]
+        多行修飾文字
+        }
+
+        \\pushup[0]
+        抬頭文字\\dcol{夾注}。
+        \\end{document}
+        """
+
+        let previewURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("woodblock-universal-sync-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: previewURL) }
+
+        let service = NodePreviewRenderService()
+        let output = try await service.renderPDFPreview(
+            ctexSource: sample,
+            activeFileURL: nil,
+            projectRoot: nil,
+            outputURL: previewURL
+        )
+
+        let geom = output.syncGeometry
+        XCTAssertFalse(geom.isEmpty)
+        XCTAssertTrue(geom.allSatisfy { $0.from != nil && $0.to != nil }, "Every syncGeometry item must carry UTF-16 from/to offsets")
+
+        let nsSample = sample as NSString
+        let pageBoundsByIndex: [Int: CGRect] = [0: CGRect(x: 0, y: 0, width: 484.5, height: 345), 1: CGRect(x: 0, y: 0, width: 484.5, height: 345)]
+
+        for phrase in ["引弓潦草之惑第一", "初學射之人", "羿之教", "同行文字", "多行修飾文字", "抬頭文字", "夾注"] {
+            let range = nsSample.range(of: phrase)
+            XCTAssertNotEqual(range.location, NSNotFound, "Missing phrase \(phrase)")
+
+            let rects = PreviewPDFCoordinator.highlightRects(
+                forSourceRange: range,
+                activeFile: "main.ctex",
+                geometry: geom,
+                pageBoundsByIndex: pageBoundsByIndex
+            )
+            XCTAssertFalse(rects.isEmpty, "Go to Preview must find highlight rects for \(phrase)")
+
+            // Also verify reverse Go to Source offsets reconstruct the exact phrase range.
+            let matchedItems = geom.filter { item in
+                guard let f = item.from, let t = item.to else { return false }
+                return f < NSMaxRange(range) && t > range.location
+            }
+            let minFrom = try XCTUnwrap(matchedItems.compactMap(\.from).min())
+            let maxTo = try XCTUnwrap(matchedItems.compactMap(\.to).max())
+            let roundTripped = nsSample.substring(with: NSRange(location: minFrom, length: maxTo - minFrom))
+            XCTAssertTrue(roundTripped.contains(phrase), "Round-trip for \(phrase) got \(roundTripped)")
+        }
+    }
 }
