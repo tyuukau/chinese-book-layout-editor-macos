@@ -224,13 +224,6 @@ final class WoodblockPDFView: PDFView, NSMenuItemValidation {
         }
     }
 
-    override func magnify(with event: NSEvent) {
-        let factor = 1.0 + Double(event.magnification)
-        if factor.isFinite, factor > 0 {
-            onZoomDelta?(factor)
-        }
-    }
-
     override func scrollWheel(with event: NSEvent) {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if flags.contains(.command) || flags.contains(.control) {
@@ -513,6 +506,7 @@ final class PreviewPDFCoordinator {
 
     var onVisiblePageChanged: (Int) -> Void
     var onZoomChanged: (Double) -> Void
+    var onAutoScalesChanged: ((Bool) -> Void)?
     var onGoToSource: ([PreviewSyncTarget]) -> Void
 
     weak var pdfView: WoodblockPDFView?
@@ -523,6 +517,7 @@ final class PreviewPDFCoordinator {
     private var isApplyingProgrammaticState = false
     private var syncGeometry: [PreviewSyncGeometryItem] = []
     private var lastHandledHighlightID: UUID?
+    private var lastHandledZoomCommandID: UUID?
 
     // Custom vertical-rl reading-order selection state (indices into `syncGeometry`)
     private var selectionAnchorIndex: Int?
@@ -666,12 +661,13 @@ final class PreviewPDFCoordinator {
         fillColor: NSColor,
         outlineColor: NSColor,
         zoom: Double,
+        autoScales: Bool = false,
         revision: Int,
         sourceKey: String
     ) {
         guard revision != lastLoadedRevision, let pdfView else { return }
         let switchedSource = !lastSourceKey.isEmpty && sourceKey != lastSourceKey
-        let savedRatio = switchedSource ? 0.0 : currentScrollRatio(in: pdfView)
+        let savedDestination = switchedSource ? nil : captureDestination(in: pdfView)
 
         lastLoadedRevision = revision
         lastSourceKey = sourceKey
@@ -705,23 +701,94 @@ final class PreviewPDFCoordinator {
         pdfView.highlightRectsByPageIndex = [:]
         pdfView.selectionRectsByPageIndex = [:]
         pdfView.document = pdfDoc
-        pdfView.scaleFactor = CGFloat(max(0.05, min(4.0, zoom)))
+        if autoScales {
+            pdfView.autoScales = true
+            let fittedScale = Double(pdfView.scaleFactor)
+            if fittedScale.isFinite, fittedScale > 0 {
+                lastZoom = fittedScale
+            }
+        } else {
+            pdfView.autoScales = false
+            pdfView.scaleFactor = CGFloat(max(0.05, min(4.0, zoom)))
+        }
         pdfView.layoutDocumentView()
         if switchedSource {
             if let firstPage = pdfDoc.page(at: 0) {
                 pdfView.go(to: firstPage)
             }
-        } else if savedRatio > 0.001 {
-            restoreScrollRatio(savedRatio, in: pdfView)
+        } else if let savedDestination {
+            restoreDestination(savedDestination, in: pdfView)
         }
         isApplyingProgrammaticState = false
+        if autoScales {
+            let fittedScale = Double(pdfView.scaleFactor)
+            if fittedScale.isFinite, fittedScale > 0 {
+                lastZoom = fittedScale
+                onZoomChanged(fittedScale)
+            }
+        }
         cleanupPreviousPDF()
     }
 
-    func applyZoomIfNeeded(_ zoom: Double) {
-        guard abs(zoom - lastZoom) > 0.001, let pdfView else { return }
+    func performZoomCommand(_ command: PreviewZoomCommand) {
+        guard command.id != lastHandledZoomCommandID, let pdfView else { return }
+        lastHandledZoomCommandID = command.id
+        isApplyingProgrammaticState = true
+        switch command.action {
+        case .zoomIn:
+            pdfView.autoScales = false
+            if pdfView.canZoomIn {
+                pdfView.zoomIn(nil)
+            }
+        case .zoomOut:
+            pdfView.autoScales = false
+            if pdfView.canZoomOut {
+                pdfView.zoomOut(nil)
+            }
+        case .reset:
+            pdfView.autoScales = false
+            pdfView.scaleFactor = 1.0
+        case .fitToWidth:
+            pdfView.autoScales = true
+            let fit = pdfView.scaleFactorForSizeToFit
+            if fit.isFinite, fit > 0 {
+                pdfView.scaleFactor = fit
+                pdfView.autoScales = true
+            }
+        }
+        let updatedScale = Double(pdfView.scaleFactor)
+        if updatedScale.isFinite, updatedScale > 0 {
+            lastZoom = updatedScale
+        }
+        pdfView.rebuildOverlayPaths()
+        isApplyingProgrammaticState = false
+        if updatedScale.isFinite, updatedScale > 0 {
+            onZoomChanged(updatedScale)
+        }
+    }
+
+    func applyZoomIfNeeded(_ zoom: Double, autoScales: Bool = false) {
+        guard let pdfView else { return }
+        if autoScales {
+            if !pdfView.autoScales {
+                isApplyingProgrammaticState = true
+                pdfView.autoScales = true
+                let fitted = Double(pdfView.scaleFactor)
+                if fitted.isFinite, fitted > 0 {
+                    lastZoom = fitted
+                }
+                pdfView.rebuildOverlayPaths()
+                isApplyingProgrammaticState = false
+                if fitted.isFinite, fitted > 0 {
+                    onZoomChanged(fitted)
+                }
+            }
+            return
+        }
+        guard abs(zoom - lastZoom) > 0.001 || pdfView.autoScales else { return }
         lastZoom = zoom
         isApplyingProgrammaticState = true
+        pdfView.autoScales = false
         pdfView.scaleFactor = CGFloat(max(0.05, min(4.0, zoom)))
         pdfView.rebuildOverlayPaths()
         isApplyingProgrammaticState = false
@@ -954,8 +1021,10 @@ final class PreviewPDFCoordinator {
         guard abs(nextZoom - lastZoom) > 0.0005, let pdfView else { return }
         lastZoom = nextZoom
         isApplyingProgrammaticState = true
+        pdfView.autoScales = false
         pdfView.scaleFactor = CGFloat(nextZoom)
         isApplyingProgrammaticState = false
+        onAutoScalesChanged?(false)
         onZoomChanged(nextZoom)
     }
 
@@ -975,6 +1044,7 @@ final class PreviewPDFCoordinator {
     private func handlePDFScaleChanged() {
         pdfView?.rebuildOverlayPaths()
         guard !isApplyingProgrammaticState, let pdfView else { return }
+        onAutoScalesChanged?(pdfView.autoScales)
         let scale = Double(pdfView.scaleFactor)
         if scale.isFinite, abs(scale - lastZoom) > 0.0005 {
             lastZoom = scale
@@ -1006,29 +1076,28 @@ final class PreviewPDFCoordinator {
         pdfView.subviews.first { $0 is NSScrollView } as? NSScrollView
     }
 
-    private func currentScrollRatio(in pdfView: PDFView) -> Double {
-        guard let scrollView = enclosingScrollView(of: pdfView),
-              let docView = scrollView.documentView else {
-            return 0
-        }
-        let clipHeight = scrollView.contentView.bounds.height
-        let maxScroll = max(1, docView.bounds.height - clipHeight)
-        return max(0, min(1, Double(scrollView.contentView.bounds.origin.y / maxScroll)))
+    private struct SavedPDFDestination {
+        let pageIndex: Int
+        let point: CGPoint
     }
 
-    private func restoreScrollRatio(_ ratio: Double, in pdfView: PDFView) {
-        guard let scrollView = enclosingScrollView(of: pdfView),
-              let docView = scrollView.documentView else {
-            return
+    private func captureDestination(in pdfView: PDFView) -> SavedPDFDestination? {
+        guard let doc = pdfView.document,
+              let dest = pdfView.currentDestination,
+              let page = dest.page else {
+            return nil
         }
-        let clipView = scrollView.contentView
-        let maxScroll = max(0, docView.bounds.height - clipView.bounds.height)
-        let targetY = maxScroll * CGFloat(max(0, min(1, ratio)))
-        let constrained = clipView.constrainBoundsRect(
-            NSRect(x: clipView.bounds.origin.x, y: targetY, width: clipView.bounds.width, height: clipView.bounds.height)
-        )
-        clipView.scroll(to: constrained.origin)
-        scrollView.reflectScrolledClipView(clipView)
+        let idx = doc.index(for: page)
+        guard idx >= 0, idx < doc.pageCount else { return nil }
+        return SavedPDFDestination(pageIndex: idx, point: dest.point)
+    }
+
+    private func restoreDestination(_ saved: SavedPDFDestination, in pdfView: PDFView) {
+        guard let doc = pdfView.document, doc.pageCount > 0 else { return }
+        let clampedIndex = max(0, min(doc.pageCount - 1, saved.pageIndex))
+        guard let page = doc.page(at: clampedIndex) else { return }
+        let destination = PDFDestination(page: page, at: saved.point)
+        pdfView.go(to: destination)
     }
 
     // MARK: - Pure Coordinate, Highlight & Selection Helpers

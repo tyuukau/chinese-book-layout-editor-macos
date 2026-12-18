@@ -1460,9 +1460,12 @@ final class CtexDocumentTests: XCTestCase {
         windowController.resetPreviewZoom(nil)
         XCTAssertEqual(document.state.previewZoom, 1.0, accuracy: 0.001)
 
-        document.state.previewViewportWidth = 298 // available = 250, baseWidth = 500 -> 0.50
+        document.state.previewViewportWidth = 407 // available = 375, baseWidth = 500 * 0.75 = 375 -> 1.00
         windowController.fitPreviewToWidth(nil)
-        XCTAssertEqual(document.state.previewZoom, 0.5, accuracy: 0.001)
+        XCTAssertTrue(document.state.isPreviewAutoScaling)
+        XCTAssertEqual(document.state.previewZoom, 1.0, accuracy: 0.01)
+        windowController.zoomOutPreview(nil)
+        XCTAssertFalse(document.state.isPreviewAutoScaling)
 
         windowController.togglePreviewDebugOverlays(nil)
         XCTAssertTrue(document.state.previewDebugOptions.enabled)
@@ -1975,5 +1978,82 @@ final class CtexDocumentTests: XCTestCase {
         let nsEdited = editedSample as NSString
         let sliced = nsEdited.substring(with: NSRange(location: yuFrom, length: yuTo - yuFrom))
         XCTAssertEqual(sliced, "宇")
+    }
+
+    @MainActor
+    func testNativePDFViewAutoScalesZoomAndDestinationRestore() throws {
+        func makePDFData(pageCount: Int, width: CGFloat = 500, height: CGFloat = 700) throws -> Data {
+            let doc = PDFDocument()
+            for i in 0..<pageCount {
+                let img = NSImage(size: NSSize(width: width, height: height), flipped: false) { rect in
+                    NSColor.white.setFill()
+                    rect.fill()
+                    return true
+                }
+                let page = try XCTUnwrap(PDFPage(image: img))
+                doc.insert(page, at: i)
+            }
+            return try XCTUnwrap(doc.dataRepresentation())
+        }
+
+        var reportedZoom: Double = 1.0
+        let coordinator = PreviewPDFCoordinator(
+            onVisiblePageChanged: { _ in },
+            onZoomChanged: { reportedZoom = $0 },
+            onGoToSource: { _ in }
+        )
+        let pdfView = coordinator.makePDFView()
+        pdfView.frame = NSRect(x: 0, y: 0, width: 532, height: 600)
+
+        let data1 = try makePDFData(pageCount: 3)
+        coordinator.loadIfNeeded(
+            pdfURL: nil,
+            pageKeys: ["p1", "p2", "p3"],
+            dirtyPageIndices: [0, 1, 2],
+            deltaPDFData: data1,
+            syncGeometryJSON: PreviewRenderOutput.emptyJSONArray,
+            fillColor: .systemYellow,
+            outlineColor: .systemOrange,
+            zoom: 1.0,
+            autoScales: false,
+            revision: 1,
+            sourceKey: "test.ctex"
+        )
+        XCTAssertFalse(pdfView.autoScales)
+
+        // Native Fit uses PDFView.autoScales + scaleFactorForSizeToFit
+        coordinator.performZoomCommand(PreviewZoomCommand(action: .fitToWidth))
+        XCTAssertTrue(pdfView.autoScales)
+        XCTAssertEqual(Double(pdfView.scaleFactor), Double(pdfView.scaleFactorForSizeToFit), accuracy: 0.02)
+        XCTAssertEqual(reportedZoom, Double(pdfView.scaleFactor), accuracy: 0.01)
+
+        // Reloading preserves autoScales == true
+        let data2 = try makePDFData(pageCount: 3)
+        coordinator.loadIfNeeded(
+            pdfURL: nil,
+            pageKeys: ["p1b", "p2", "p3"],
+            dirtyPageIndices: [0],
+            deltaPDFData: try makePDFData(pageCount: 1),
+            syncGeometryJSON: PreviewRenderOutput.emptyJSONArray,
+            fillColor: .systemYellow,
+            outlineColor: .systemOrange,
+            zoom: reportedZoom,
+            autoScales: true,
+            revision: 2,
+            sourceKey: "test.ctex"
+        )
+        _ = data2
+        XCTAssertTrue(pdfView.autoScales)
+
+        // Native zoomIn / zoomOut disables autoScales and changes scaleFactor
+        let scaleBeforeZoomIn = pdfView.scaleFactor
+        coordinator.performZoomCommand(PreviewZoomCommand(action: .zoomIn))
+        XCTAssertFalse(pdfView.autoScales)
+        XCTAssertGreaterThan(pdfView.scaleFactor, scaleBeforeZoomIn)
+
+        let scaleBeforeZoomOut = pdfView.scaleFactor
+        coordinator.performZoomCommand(PreviewZoomCommand(action: .zoomOut))
+        XCTAssertFalse(pdfView.autoScales)
+        XCTAssertLessThan(pdfView.scaleFactor, scaleBeforeZoomOut)
     }
 }

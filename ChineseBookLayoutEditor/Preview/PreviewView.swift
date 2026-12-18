@@ -88,47 +88,51 @@ struct PreviewToolbarView: View {
     private static let zoomPresets: [Double] = [0.1, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0]
 
     var body: some View {
-        HStack(spacing: 4) {
-            HStack(spacing: 2) {
-                Button {
-                    navigateToPage(state.currentPage - 1)
-                } label: {
-                    Image(systemName: "arrow.up.document")
-                }
-                .buttonStyle(.accessoryBar)
-                .controlSize(.small)
-                .disabled(state.currentPage <= 1)
-                .help("Previous Page")
-
-                Button {
-                    navigateToPage(state.currentPage + 1)
-                } label: {
-                    Image(systemName: "arrow.down.document")
-                }
-                .buttonStyle(.accessoryBar)
-                .controlSize(.small)
-                .disabled(state.currentPage >= max(1, state.totalPages))
-                .help("Next Page")
-
-                TextField("", text: $pageInputText)
-                    .textFieldStyle(.squareBorder)
-                    .controlSize(.mini)
-                    .font(.system(size: 11))
-                    .monospacedDigit()
-                    .multilineTextAlignment(.center)
-                    .frame(width: 30)
-                    .focused($isPageFieldFocused)
-                    .onSubmit {
-                        commitPageInput()
+        HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                HStack(spacing: 4) {
+                    Button {
+                        navigateToPage(state.currentPage - 1)
+                    } label: {
+                        Image(systemName: "arrow.up.document")
                     }
-                    .help("Type page number and press Return")
+                    .buttonStyle(.accessoryBar)
+                    .controlSize(.small)
+                    .disabled(state.currentPage <= 1)
+                    .help("Previous Page")
 
-                Text("/ \(max(1, state.totalPages))")
-                    .font(.system(size: 11, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
+                    Button {
+                        navigateToPage(state.currentPage + 1)
+                    } label: {
+                        Image(systemName: "arrow.down.document")
+                    }
+                    .buttonStyle(.accessoryBar)
+                    .controlSize(.small)
+                    .disabled(state.currentPage >= max(1, state.totalPages))
+                    .help("Next Page")
+                }
+
+                HStack(spacing: 4) {
+                    TextField("", text: $pageInputText)
+                        .textFieldStyle(.squareBorder)
+                        .controlSize(.mini)
+                        .font(.system(size: 11))
+                        .monospacedDigit()
+                        .multilineTextAlignment(.center)
+                        .frame(width: 30)
+                        .focused($isPageFieldFocused)
+                        .onSubmit {
+                            commitPageInput()
+                        }
+                        .help("Type page number and press Return")
+
+                    Text("/ \(max(1, state.totalPages))")
+                        .font(.system(size: 11, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
             }
 
             if state.isRenderingPreview {
@@ -136,49 +140,46 @@ struct PreviewToolbarView: View {
                     .controlSize(.mini)
             }
 
-            Spacer(minLength: 2)
+            Spacer(minLength: 4)
 
-            HStack(spacing: 2) {
-                Button {
-                    state.zoomOutPreview()
-                } label: {
-                    Image(systemName: "minus.magnifyingglass")
-                }
-                .buttonStyle(.accessoryBar)
-                .controlSize(.small)
-                .foregroundStyle(.primary)
-                .help("Zoom Out (⌥⌘-)")
+            HStack(spacing: 6) {
+                HStack(spacing: 4) {
+                    Button {
+                        state.zoomOutPreview()
+                    } label: {
+                        Image(systemName: "minus.magnifyingglass")
+                    }
+                    .buttonStyle(.accessoryBar)
+                    .controlSize(.small)
+                    .foregroundStyle(.primary)
+                    .help("Zoom Out (⌥⌘-)")
 
-                Button {
-                    state.zoomInPreview()
-                } label: {
-                    Image(systemName: "plus.magnifyingglass")
+                    Button {
+                        state.zoomInPreview()
+                    } label: {
+                        Image(systemName: "plus.magnifyingglass")
+                    }
+                    .buttonStyle(.accessoryBar)
+                    .controlSize(.small)
+                    .foregroundStyle(.primary)
+                    .help("Zoom In (⌥⌘+)")
                 }
-                .buttonStyle(.accessoryBar)
-                .controlSize(.small)
-                .foregroundStyle(.primary)
-                .help("Zoom In (⌥⌘+)")
-
-                Button("Fit") {
-                    state.fitPreviewToWidth()
-                }
-                .buttonStyle(.accessoryBar)
-                .controlSize(.small)
-                .font(.system(size: 11))
-                .fixedSize()
-                .disabled(!state.hasPreviewPages)
-                .help("Fit Page Width (⌥⌘9)")
 
                 Menu {
                     ForEach(Self.zoomPresets, id: \.self) { preset in
                         Button("\(Int(round(preset * 100)))%") {
+                            state.isPreviewAutoScaling = false
                             state.previewZoom = preset
                         }
                     }
                     Divider()
-                    Button("Fit Width") {
-                        state.fitPreviewToWidth()
-                    }
+                    Toggle(
+                        "Auto Fit",
+                        isOn: Binding(
+                            get: { state.isPreviewAutoScaling },
+                            set: { state.setPreviewAutoFit($0) }
+                        )
+                    )
                 } label: {
                     Text("\(Int(round(state.previewZoom * 100)))%")
                         .font(.system(size: 11))
@@ -189,10 +190,19 @@ struct PreviewToolbarView: View {
                 .controlSize(.small)
                 .fixedSize()
                 .help("Choose Zoom Level")
+
+                NativeAutoFitCheckbox(
+                    isOn: state.isPreviewAutoScaling,
+                    isEnabled: state.hasPreviewPages
+                ) { enabled in
+                    state.setPreviewAutoFit(enabled)
+                }
+                .fixedSize()
+                .padding(.leading, 2)
             }
 
             Divider()
-                .frame(height: 12)
+                .frame(height: 14)
 
             Button {
                 isDebugPopoverPresented.toggle()
@@ -226,7 +236,7 @@ struct PreviewToolbarView: View {
                 .frame(minWidth: 180, alignment: .leading)
             }
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 10)
         .frame(height: Self.height)
         .frame(maxWidth: .infinity)
         .background(.clear)
@@ -266,5 +276,53 @@ struct PreviewToolbarView: View {
             pageInputText = "\(state.currentPage)"
         }
         isPageFieldFocused = false
+    }
+}
+
+/// Native AppKit `NSButton` checkbox for toggling `PDFView.autoScales` in `preview-accessory`.
+private struct NativeAutoFitCheckbox: NSViewRepresentable {
+    let isOn: Bool
+    let isEnabled: Bool
+    let onToggle: (Bool) -> Void
+
+    final class Coordinator: NSObject {
+        var onToggle: (Bool) -> Void
+        init(onToggle: @escaping (Bool) -> Void) {
+            self.onToggle = onToggle
+        }
+
+        @objc func handleClick(_ sender: NSButton) {
+            onToggle(sender.state == .on)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onToggle: onToggle)
+    }
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(
+            checkboxWithTitle: "Auto Fit",
+            target: context.coordinator,
+            action: #selector(Coordinator.handleClick(_:))
+        )
+        button.controlSize = .small
+        button.font = .systemFont(ofSize: 11)
+        button.toolTip = "Automatically Resize to Fit Width (⌥⌘9)"
+        button.setContentHuggingPriority(.required, for: .horizontal)
+        button.state = isOn ? .on : .off
+        button.isEnabled = isEnabled
+        return button
+    }
+
+    func updateNSView(_ nsView: NSButton, context: Context) {
+        context.coordinator.onToggle = onToggle
+        let targetState: NSControl.StateValue = isOn ? .on : .off
+        if nsView.state != targetState {
+            nsView.state = targetState
+        }
+        if nsView.isEnabled != isEnabled {
+            nsView.isEnabled = isEnabled
+        }
     }
 }

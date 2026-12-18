@@ -20,14 +20,18 @@ enum EditorTabBarStyle: Equatable {
 @MainActor
 final class EditorTabBarView: NSView {
     static let height: CGFloat = 28
-    static let compactHeight: CGFloat = 26
+    static let compactHeight: CGFloat = 40
+    fileprivate static let stripHeight: CGFloat = 28
+    fileprivate static let dividerTopCornerRadius: CGFloat = 8
+    fileprivate static let dividerFootCornerRadius: CGFloat = 6
+    fileprivate static let innerPillCornerRadius: CGFloat = 6
+    fileprivate static let pillHorizontalInset: CGFloat = 3
+    fileprivate static let pillVerticalInset: CGFloat = 3
+    private static let stripHorizontalPadding: CGFloat = 8
     private static let leadingFadeWidth: CGFloat = 16
     private static let trailingFadeWidth: CGFloat = 28
 
     fileprivate static let dragPasteboardType = NSPasteboard.PasteboardType("com.tyuukau.cble.editorTabID")
-    fileprivate static var dividerColor: NSColor {
-        NSColor.separatorColor
-    }
 
     let state: CtexDocumentState
     let actions: EditorTabBarActions
@@ -39,16 +43,13 @@ final class EditorTabBarView: NSView {
     private let scrollView = TabStripScrollView()
     private let documentView = FlippedTabDocumentView()
     private let tabStack = NSStackView()
+    private let dividerOverlay = TabBarContinuousDividerOverlayView()
     private let scrollFadeMaskLayer: CAGradientLayer = {
         let layer = CAGradientLayer()
         layer.startPoint = CGPoint(x: 0, y: 0.5)
         layer.endPoint = CGPoint(x: 1, y: 0.5)
         return layer
     }()
-    private var trailingActionsContainer: NSView?
-    private var trailingSeparator: NSView?
-    private var tabActionsButton: NSButton?
-    private var bottomDividerOverlay: TabBarBottomDividerView?
 
     private var tabViews: [EditorTabItemView] = []
     private var activeTabView: EditorTabItemView?
@@ -73,6 +74,18 @@ final class EditorTabBarView: NSView {
     }
     var inactiveTabUsesGlassEffectCount: Int {
         tabViews.filter { !$0.isActiveTab && $0.usesGlassEffect }.count
+    }
+    var activeTabDividerTopCornerRadius: CGFloat {
+        Self.dividerTopCornerRadius
+    }
+    var activeTabDividerFootCornerRadius: CGFloat {
+        Self.dividerFootCornerRadius
+    }
+    var activeTabCornerRadius: CGFloat {
+        activeTabView?.pillCornerRadius ?? 0
+    }
+    var activeTabDividerRangeInBar: ClosedRange<CGFloat>? {
+        dividerOverlay.activeTabRange
     }
 
     private var barHeight: CGFloat {
@@ -172,14 +185,12 @@ final class EditorTabBarView: NSView {
     override func layout() {
         super.layout()
         updateDocumentWidth()
-        updateBottomDividerCutout()
-        updateCompactActiveGlassClipping()
-        updateScrollFadeMask()
+        updateStripVisuals()
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        bottomDividerOverlay?.needsDisplay = true
+        dividerOverlay.needsDisplay = true
     }
 
     // MARK: - Setup
@@ -191,16 +202,23 @@ final class EditorTabBarView: NSView {
 
         configureScrollStrip()
 
-        if style == .standard {
-            setupStandardTrailingChrome()
-        } else {
-            NSLayoutConstraint.activate([
-                scrollView.topAnchor.constraint(equalTo: topAnchor),
-                scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
-                scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
-                scrollView.trailingAnchor.constraint(equalTo: trailingAnchor)
-            ])
-        }
+        let scrollTrailingAnchor: NSLayoutXAxisAnchor = style == .standard
+            ? setupStandardTrailingChrome().leadingAnchor
+            : trailingAnchor
+
+        dividerOverlay.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(dividerOverlay)
+        NSLayoutConstraint.activate([
+            scrollView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            scrollView.heightAnchor.constraint(equalToConstant: Self.stripHeight),
+            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: scrollTrailingAnchor),
+
+            dividerOverlay.leadingAnchor.constraint(equalTo: leadingAnchor),
+            dividerOverlay.trailingAnchor.constraint(equalTo: trailingAnchor),
+            dividerOverlay.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
+            dividerOverlay.heightAnchor.constraint(equalToConstant: Self.stripHeight)
+        ])
 
         observeScrollNotifications()
     }
@@ -224,16 +242,16 @@ final class EditorTabBarView: NSView {
         scrollView.allowsMouseDownToMoveWindow = (style == .compactToolbar)
 
         documentView.translatesAutoresizingMaskIntoConstraints = true
-        documentView.frame = NSRect(x: 0, y: 0, width: 0, height: barHeight)
+        documentView.frame = NSRect(x: 0, y: 0, width: 0, height: Self.stripHeight)
         documentView.allowsMouseDownToMoveWindow = (style == .compactToolbar)
 
         tabStack.orientation = .horizontal
         tabStack.alignment = .centerY
-        tabStack.spacing = style == .compactToolbar ? 2 : 0
+        tabStack.spacing = 0
         tabStack.translatesAutoresizingMaskIntoConstraints = false
         documentView.addSubview(tabStack)
         NSLayoutConstraint.activate([
-            tabStack.leadingAnchor.constraint(equalTo: documentView.leadingAnchor),
+            tabStack.leadingAnchor.constraint(equalTo: documentView.leadingAnchor, constant: Self.stripHorizontalPadding),
             tabStack.topAnchor.constraint(equalTo: documentView.topAnchor),
             tabStack.bottomAnchor.constraint(equalTo: documentView.bottomAnchor)
         ])
@@ -242,7 +260,7 @@ final class EditorTabBarView: NSView {
         addSubview(scrollView)
     }
 
-    private func setupStandardTrailingChrome() {
+    private func setupStandardTrailingChrome() -> NSView {
         let trailingContainer = NSView()
         trailingContainer.translatesAutoresizingMaskIntoConstraints = false
 
@@ -250,7 +268,6 @@ final class EditorTabBarView: NSView {
         sep.boxType = .separator
         sep.translatesAutoresizingMaskIntoConstraints = false
         trailingContainer.addSubview(sep)
-        self.trailingSeparator = sep
 
         let image = NSImage(systemSymbolName: "ellipsis.circle", accessibilityDescription: "Tab Actions")
         let button = NSButton(image: image ?? NSImage(), target: self, action: #selector(showTabActionsMenu(_:)))
@@ -262,7 +279,6 @@ final class EditorTabBarView: NSView {
         button.toolTip = "Tab Actions"
         button.translatesAutoresizingMaskIntoConstraints = false
         trailingContainer.addSubview(button)
-        self.tabActionsButton = button
 
         NSLayoutConstraint.activate([
             sep.leadingAnchor.constraint(equalTo: trailingContainer.leadingAnchor),
@@ -276,28 +292,12 @@ final class EditorTabBarView: NSView {
         ])
 
         addSubview(trailingContainer)
-        self.trailingActionsContainer = trailingContainer
-
-        let dividerOverlay = TabBarBottomDividerView()
-        dividerOverlay.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(dividerOverlay)
-        self.bottomDividerOverlay = dividerOverlay
-
         NSLayoutConstraint.activate([
-            scrollView.topAnchor.constraint(equalTo: topAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: trailingContainer.leadingAnchor),
-
-            trailingContainer.topAnchor.constraint(equalTo: topAnchor),
-            trailingContainer.bottomAnchor.constraint(equalTo: bottomAnchor),
-            trailingContainer.trailingAnchor.constraint(equalTo: trailingAnchor),
-
-            dividerOverlay.leadingAnchor.constraint(equalTo: leadingAnchor),
-            dividerOverlay.trailingAnchor.constraint(equalTo: trailingAnchor),
-            dividerOverlay.bottomAnchor.constraint(equalTo: bottomAnchor),
-            dividerOverlay.heightAnchor.constraint(equalToConstant: 1)
+            trailingContainer.centerYAnchor.constraint(equalTo: centerYAnchor),
+            trailingContainer.heightAnchor.constraint(equalToConstant: Self.stripHeight),
+            trailingContainer.trailingAnchor.constraint(equalTo: trailingAnchor)
         ])
+        return trailingContainer
     }
 
     private func observeScrollNotifications() {
@@ -307,9 +307,7 @@ final class EditorTabBarView: NSView {
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.updateBottomDividerCutout()
-                self?.updateCompactActiveGlassClipping()
-                self?.updateScrollFadeMask()
+                self?.updateStripVisuals()
                 self?.updateHoverForCurrentPointerLocation()
             }
         }
@@ -342,25 +340,7 @@ final class EditorTabBarView: NSView {
         }
     }
 
-    private func rebuildTabs() {
-        let buffers = state.openBuffers
-        if style == .compactToolbar && buffers.isEmpty {
-            scrollView.isHidden = true
-            for view in tabViews {
-                tabStack.removeArrangedSubview(view)
-                view.removeFromSuperview()
-            }
-            tabViews.removeAll()
-            activeTabView = nil
-            lastActiveBufferID = nil
-            return
-        }
-
-        scrollView.isHidden = false
-        let titles = EditorBuffer.displayTitles(for: buffers, projectRoot: state.projectRootURL)
-        let hasCleanBuffers = buffers.contains { !$0.isDirty }
-        let hasAnyDirtyBuffers = state.hasDirtyBuffers
-
+    private func clearTabViews() {
         for view in tabViews {
             tabStack.removeArrangedSubview(view)
             view.removeFromSuperview()
@@ -368,6 +348,24 @@ final class EditorTabBarView: NSView {
         tabViews.removeAll()
         activeTabView = nil
         hoveredTabView = nil
+    }
+
+    private func rebuildTabs() {
+        let buffers = state.openBuffers
+        clearTabViews()
+
+        if style == .compactToolbar && buffers.isEmpty {
+            scrollView.isHidden = true
+            dividerOverlay.isHidden = true
+            lastActiveBufferID = nil
+            return
+        }
+
+        scrollView.isHidden = false
+        dividerOverlay.isHidden = false
+        let titles = EditorBuffer.displayTitles(for: buffers, projectRoot: state.projectRootURL)
+        let hasCleanBuffers = buffers.contains { !$0.isDirty }
+        let hasAnyDirtyBuffers = state.hasDirtyBuffers
 
         for (index, buffer) in buffers.enumerated() {
             let isActive = buffer.id == state.activeBufferID
@@ -377,13 +375,11 @@ final class EditorTabBarView: NSView {
                 title: titles[buffer.id] ?? buffer.fileName,
                 tooltip: EditorBuffer.relativePath(for: buffer.url, projectRoot: state.projectRootURL),
                 isActive: isActive,
-                hasLeadingSeparator: isActive && index > 0,
                 isNextTabActive: isNextTabActive,
                 isLastTab: index == buffers.count - 1,
                 canCloseOthers: buffers.count > 1,
                 hasCleanBuffers: hasCleanBuffers,
                 hasAnyDirtyBuffers: hasAnyDirtyBuffers,
-                style: style,
                 actions: actions
             )
             tabStack.addArrangedSubview(itemView)
@@ -393,8 +389,8 @@ final class EditorTabBarView: NSView {
             }
         }
 
-        if abs(documentView.frame.height - barHeight) > 0.5 {
-            documentView.frame.size.height = barHeight
+        if abs(documentView.frame.height - Self.stripHeight) > 0.5 {
+            documentView.frame.size.height = Self.stripHeight
         }
         tabStack.layoutSubtreeIfNeeded()
         updateDocumentWidth()
@@ -404,10 +400,32 @@ final class EditorTabBarView: NSView {
         if activeChanged, let activeTabView {
             scrollTabIntoView(activeTabView)
         }
-        updateBottomDividerCutout()
-        updateCompactActiveGlassClipping()
-        updateScrollFadeMask()
+        updateStripVisuals()
         updateHoverForCurrentPointerLocation()
+    }
+
+    private func updateStripVisuals() {
+        updateActiveTabOverlay()
+        updateScrollFadeMask()
+    }
+
+    private func updateActiveTabOverlay() {
+        let scrollRectInBar = scrollView.convert(scrollView.bounds, to: self)
+        dividerOverlay.scrollBoundsX = scrollRectInBar.minX...scrollRectInBar.maxX
+        guard let activeTabView, !scrollView.isHidden else {
+            dividerOverlay.activeTabRange = nil
+            return
+        }
+        let rectInBar = activeTabView.convert(activeTabView.bounds, to: self)
+        let visibleInBar = rectInBar.intersection(scrollRectInBar)
+        dividerOverlay.activeTabRange = (!visibleInBar.isNull && visibleInBar.width >= 8)
+            ? visibleInBar.minX...visibleInBar.maxX
+            : nil
+        if visibleInBar.isNull || visibleInBar.width < 4 {
+            activeTabView.setGlassVisibleBounds(nil)
+        } else {
+            activeTabView.setGlassVisibleBounds(convert(visibleInBar, to: activeTabView))
+        }
     }
 
     private func updateScrollFadeMask() {
@@ -466,18 +484,6 @@ final class EditorTabBarView: NSView {
         }
     }
 
-    private func updateCompactActiveGlassClipping() {
-        guard style == .compactToolbar, let activeTabView else { return }
-        let tabRectInBar = activeTabView.convert(activeTabView.bounds, to: self)
-        let visibleInBar = tabRectInBar.intersection(scrollView.frame)
-        if visibleInBar.isNull || visibleInBar.width < 4 {
-            activeTabView.setGlassVisibleBounds(nil)
-        } else {
-            let visibleInTab = convert(visibleInBar, to: activeTabView)
-            activeTabView.setGlassVisibleBounds(visibleInTab)
-        }
-    }
-
     // MARK: - Centralized Hover Tracking
 
     private func updateHoverForCurrentPointerLocation() {
@@ -491,9 +497,10 @@ final class EditorTabBarView: NSView {
     }
 
     func reconcileHover(forPointInBar pointInBar: NSPoint?) {
+        let scrollRectInBar = scrollView.convert(scrollView.bounds, to: self)
         let activeScrollBounds = window != nil
-            ? scrollView.frame.intersection(visibleRect)
-            : scrollView.frame
+            ? scrollRectInBar.intersection(visibleRect)
+            : scrollRectInBar
         guard !scrollView.isHidden,
               let pointInBar,
               activeScrollBounds.contains(pointInBar) else {
@@ -508,6 +515,7 @@ final class EditorTabBarView: NSView {
             hoveredTabView?.setHovered(false)
             hoveredTabView = matchedTab
             matchedTab?.setHovered(true)
+            updateHoverSeparators()
         }
 
         for tab in tabViews where tab !== matchedTab && tab.isHovered {
@@ -521,18 +529,30 @@ final class EditorTabBarView: NSView {
     }
 
     private func clearHoverState() {
+        let hadHover = hoveredTabView != nil || tabViews.contains(where: \.isHovered)
         hoveredTabView?.setHovered(false)
         hoveredTabView = nil
         for tab in tabViews where tab.isHovered {
             tab.setHovered(false)
         }
+        if hadHover {
+            updateHoverSeparators()
+        }
+    }
+
+    private func updateHoverSeparators() {
+        let hoveredIndex = tabViews.firstIndex { $0 === hoveredTabView }
+        for (index, tab) in tabViews.enumerated() {
+            let hideForHover = hoveredIndex == index || hoveredIndex == index + 1
+            tab.setTrailingSeparatorHiddenForHover(hideForHover)
+        }
     }
 
     private func updateDocumentWidth() {
-        let contentWidth = tabStack.fittingSize.width
+        let contentWidth = tabStack.fittingSize.width + Self.stripHorizontalPadding * 2
         let minWidth = scrollView.bounds.width
-        let width = style == .compactToolbar ? contentWidth : max(minWidth, contentWidth)
-        let height = max(barHeight, scrollView.contentView.bounds.height)
+        let width = max(minWidth, contentWidth)
+        let height = max(Self.stripHeight, scrollView.contentView.bounds.height)
         let targetFrame = NSRect(x: 0, y: 0, width: width, height: height)
         if abs(documentView.frame.width - targetFrame.width) > 0.5 || abs(documentView.frame.height - targetFrame.height) > 0.5 {
             documentView.frame = targetFrame
@@ -544,38 +564,34 @@ final class EditorTabBarView: NSView {
 
     private func scrollTabIntoView(_ tabView: NSView) {
         let visible = scrollView.documentVisibleRect
-        let tabFrame = tabView.frame
+        guard visible.width > 0 else { return }
+        let tabFrame = tabView.convert(tabView.bounds, to: documentView)
+        let maxScrollX = max(0, documentView.frame.width - visible.width)
+        let pad = Self.stripHorizontalPadding
+
         let targetX: CGFloat?
-        if tabFrame.minX < visible.minX {
-            targetX = tabFrame.minX
-        } else if tabFrame.maxX > visible.maxX {
-            targetX = max(0, tabFrame.maxX - visible.width)
+        if tabView === tabViews.last && maxScrollX > 0 {
+            // New or last tab causing overflow: scroll all the way to the right dead end.
+            targetX = maxScrollX
+        } else if tabFrame.minX - pad < visible.minX {
+            targetX = max(0, tabFrame.minX - pad)
+        } else if tabFrame.maxX + pad > visible.maxX {
+            targetX = min(maxScrollX, max(0, tabFrame.maxX + pad - visible.width))
         } else {
             targetX = nil
         }
-        guard let targetX else { return }
+        guard let targetX, abs(targetX - visible.minX) > 0.5 else { return }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.15
             scrollView.contentView.animator().setBoundsOrigin(NSPoint(x: targetX, y: 0))
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.scrollView.reflectScrolledClipView(self.scrollView.contentView)
+                self.updateStripVisuals()
+            }
         }
         scrollView.reflectScrolledClipView(scrollView.contentView)
-    }
-
-    private func updateBottomDividerCutout() {
-        guard style == .standard, let bottomDividerOverlay else { return }
-        guard let activeTabView else {
-            bottomDividerOverlay.cutoutRange = nil
-            return
-        }
-        let rectInBar = activeTabView.convert(activeTabView.bounds, to: self)
-        let scrollRectInBar = scrollView.frame
-        let clampedMin = max(scrollRectInBar.minX, min(rectInBar.minX, scrollRectInBar.maxX))
-        let clampedMax = max(scrollRectInBar.minX, min(rectInBar.maxX, scrollRectInBar.maxX))
-        if clampedMax > clampedMin {
-            bottomDividerOverlay.cutoutRange = clampedMin...clampedMax
-        } else {
-            bottomDividerOverlay.cutoutRange = nil
-        }
     }
 
     // MARK: - Tab Actions Menu (.standard)
@@ -677,10 +693,17 @@ private final class FlippedTabDocumentView: NSView {
 }
 
 @MainActor
-private final class TabBarBottomDividerView: NSView {
-    var cutoutRange: ClosedRange<CGFloat>? {
+private final class TabBarContinuousDividerOverlayView: NSView {
+    var activeTabRange: ClosedRange<CGFloat>? {
         didSet {
-            if oldValue != cutoutRange {
+            if oldValue != activeTabRange {
+                needsDisplay = true
+            }
+        }
+    }
+    var scrollBoundsX: ClosedRange<CGFloat>? {
+        didSet {
+            if oldValue != scrollBoundsX {
                 needsDisplay = true
             }
         }
@@ -688,18 +711,62 @@ private final class TabBarBottomDividerView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        EditorTabBarView.dividerColor.setFill()
-        let full = bounds
-        guard let cutout = cutoutRange else {
-            full.fill()
-            return
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        let w = bounds.width
+        let h = bounds.height
+        guard w > 0, h > 2 else { return }
+
+        let yB: CGFloat = 0.5
+        let yT: CGFloat = h - 0.5
+        let rTop = EditorTabBarView.dividerTopCornerRadius
+        let rFoot = EditorTabBarView.dividerFootCornerRadius
+
+        let path = CGMutablePath()
+        if let active = activeTabRange, active.upperBound - active.lowerBound >= 8 {
+            let x0 = active.lowerBound + 0.5
+            let x1 = active.upperBound - 0.5
+            let minX = scrollBoundsX?.lowerBound ?? 0
+            let maxX = scrollBoundsX?.upperBound ?? w
+            let lf = min(rFoot, max(0, x0 - minX))
+            let rf = min(rFoot, max(0, maxX - x1))
+            let rt = min(rTop, max(0, (x1 - x0) / 2))
+
+            path.move(to: CGPoint(x: 0, y: yB))
+            path.addLine(to: CGPoint(x: x0 - lf, y: yB))
+            if lf > 0.5 {
+                path.addQuadCurve(to: CGPoint(x: x0, y: yB + lf), control: CGPoint(x: x0, y: yB))
+            }
+            path.addLine(to: CGPoint(x: x0, y: yT - rt))
+            if rt > 0.5 {
+                path.addQuadCurve(to: CGPoint(x: x0 + rt, y: yT), control: CGPoint(x: x0, y: yT))
+            }
+            path.addLine(to: CGPoint(x: x1 - rt, y: yT))
+            if rt > 0.5 {
+                path.addQuadCurve(to: CGPoint(x: x1, y: yT - rt), control: CGPoint(x: x1, y: yT))
+            }
+            path.addLine(to: CGPoint(x: x1, y: yB + rf))
+            if rf > 0.5 {
+                path.addQuadCurve(to: CGPoint(x: x1 + rf, y: yB), control: CGPoint(x: x1, y: yB))
+            }
+            path.addLine(to: CGPoint(x: w, y: yB))
+        } else {
+            path.move(to: CGPoint(x: 0, y: yB))
+            path.addLine(to: CGPoint(x: w, y: yB))
         }
-        if cutout.lowerBound > full.minX {
-            NSRect(x: full.minX, y: full.minY, width: cutout.lowerBound - full.minX, height: full.height).fill()
-        }
-        if cutout.upperBound < full.maxX {
-            NSRect(x: cutout.upperBound, y: full.minY, width: full.maxX - cutout.upperBound, height: full.height).fill()
+
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            context.setStrokeColor(NSColor.separatorColor.cgColor)
+            context.setLineWidth(1)
+            context.setLineCap(.butt)
+            context.setLineJoin(.round)
+            context.addPath(path)
+            context.strokePath()
         }
     }
 }
@@ -708,24 +775,23 @@ private final class TabBarBottomDividerView: NSView {
 
 @MainActor
 private final class EditorTabItemView: NSView, NSDraggingSource {
+    private static let separatorHeight: CGFloat = 16
+    private static let innerPillHeight: CGFloat = EditorTabBarView.stripHeight - EditorTabBarView.pillVerticalInset * 2
+
     private let buffer: EditorBuffer
     private let isActive: Bool
-    private let hasLeadingSeparator: Bool
     private let isNextTabActive: Bool
     private let isLastTab: Bool
     private let canCloseOthers: Bool
     private let hasCleanBuffers: Bool
     private let hasAnyDirtyBuffers: Bool
-    private let style: EditorTabBarStyle
     private let actions: EditorTabBarActions
 
     private let titleLabel = NSTextField(labelWithString: "")
     private let dirtyDot = NSView()
     private let closeButton = TabCloseButton()
-    private var topSeparator: NSView?
-    private var leadingSeparator: NSView?
+    private let pillBackgroundView = NSView()
     private var trailingSeparator: NSView?
-    private var legacyBlurView: NSVisualEffectView?
     private var glassView: NSView?
     private var glassLeadingConstraint: NSLayoutConstraint?
     private var glassTrailingConstraint: NSLayoutConstraint?
@@ -735,38 +801,36 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
     var isActiveTab: Bool { isActive }
     var usesGlassEffect: Bool { glassView != nil }
     var activeGlassView: NSView? { glassView }
+    var pillCornerRadius: CGFloat {
+        if #available(macOS 26.0, *), let glass = glassView as? NSGlassEffectView {
+            return glass.cornerRadius
+        }
+        return pillBackgroundView.layer?.cornerRadius ?? EditorTabBarView.innerPillCornerRadius
+    }
     private(set) var isHovered = false
     private var mouseDownPoint: NSPoint?
     private var didStartDrag = false
     private var contextMenuHandlers: [Int: () -> Void] = [:]
-
-    private var itemHeight: CGFloat {
-        style == .compactToolbar ? EditorTabBarView.compactHeight : EditorTabBarView.height
-    }
 
     init(
         buffer: EditorBuffer,
         title: String,
         tooltip: String,
         isActive: Bool,
-        hasLeadingSeparator: Bool,
         isNextTabActive: Bool,
         isLastTab: Bool,
         canCloseOthers: Bool,
         hasCleanBuffers: Bool,
         hasAnyDirtyBuffers: Bool,
-        style: EditorTabBarStyle,
         actions: EditorTabBarActions
     ) {
         self.buffer = buffer
         self.isActive = isActive
-        self.hasLeadingSeparator = hasLeadingSeparator
         self.isNextTabActive = isNextTabActive
         self.isLastTab = isLastTab
         self.canCloseOthers = canCloseOthers
         self.hasCleanBuffers = hasCleanBuffers
         self.hasAnyDirtyBuffers = hasAnyDirtyBuffers
-        self.style = style
         self.actions = actions
         super.init(frame: .zero)
         self.toolTip = tooltip
@@ -807,36 +871,20 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
         applyColors()
     }
 
+    func setTrailingSeparatorHiddenForHover(_ hidden: Bool) {
+        trailingSeparator?.isHidden = hidden
+    }
+
     // MARK: - Setup & Styling
 
     private func setupViews(title: String) {
         wantsLayer = true
         translatesAutoresizingMaskIntoConstraints = false
 
-        setupLegacyBlurIfNeeded()
         let contentStack = makeContentStack(title: title)
         installContentStack(contentStack)
         setupSeparators()
         applyColors()
-    }
-
-    private func setupLegacyBlurIfNeeded() {
-        guard style == .standard && isActive else { return }
-        if #unavailable(macOS 26.0) {
-            let blur = NSVisualEffectView()
-            blur.material = .headerView
-            blur.blendingMode = .withinWindow
-            blur.state = .followsWindowActiveState
-            blur.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(blur)
-            NSLayoutConstraint.activate([
-                blur.topAnchor.constraint(equalTo: topAnchor),
-                blur.bottomAnchor.constraint(equalTo: bottomAnchor),
-                blur.leadingAnchor.constraint(equalTo: leadingAnchor),
-                blur.trailingAnchor.constraint(equalTo: trailingAnchor)
-            ])
-            legacyBlurView = blur
-        }
     }
 
     private func makeContentStack(title: String) -> NSStackView {
@@ -876,10 +924,15 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
     }
 
     private func installContentStack(_ contentStack: NSStackView) {
-        if style == .compactToolbar && isActive, #available(macOS 26.0, *) {
+        let hInset = EditorTabBarView.pillHorizontalInset
+        let vInset = EditorTabBarView.pillVerticalInset
+        let innerLeadPad: CGFloat = 8
+        let innerTrailPad: CGFloat = 5
+
+        if isActive, #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
             glass.style = .regular
-            glass.cornerRadius = itemHeight / 2
+            glass.cornerRadius = EditorTabBarView.innerPillCornerRadius
             glass.translatesAutoresizingMaskIntoConstraints = false
 
             let contentContainer = NSView()
@@ -891,23 +944,23 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
 
             let contentLeading = contentStack.leadingAnchor.constraint(
                 equalTo: contentContainer.leadingAnchor,
-                constant: 10
+                constant: innerLeadPad
             )
             NSLayoutConstraint.activate([
                 contentLeading,
                 contentStack.centerYAnchor.constraint(equalTo: contentContainer.centerYAnchor),
-                contentContainer.heightAnchor.constraint(equalToConstant: itemHeight)
+                contentContainer.heightAnchor.constraint(equalToConstant: Self.innerPillHeight)
             ])
             glass.contentView = contentContainer
             addSubview(glass)
 
-            let glassLeading = glass.leadingAnchor.constraint(equalTo: leadingAnchor)
-            let glassTrailing = glass.trailingAnchor.constraint(equalTo: trailingAnchor)
+            let glassLeading = glass.leadingAnchor.constraint(equalTo: leadingAnchor, constant: hInset)
+            let glassTrailing = glass.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -hInset)
             NSLayoutConstraint.activate([
-                heightAnchor.constraint(equalToConstant: itemHeight),
-                widthAnchor.constraint(equalTo: contentStack.widthAnchor, constant: 17),
-                glass.topAnchor.constraint(equalTo: topAnchor),
-                glass.bottomAnchor.constraint(equalTo: bottomAnchor),
+                heightAnchor.constraint(equalToConstant: EditorTabBarView.stripHeight),
+                widthAnchor.constraint(equalTo: contentStack.widthAnchor, constant: innerLeadPad + innerTrailPad + hInset * 2),
+                glass.topAnchor.constraint(equalTo: topAnchor, constant: vInset),
+                glass.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -vInset),
                 glassLeading,
                 glassTrailing
             ])
@@ -916,84 +969,41 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
             glassTrailingConstraint = glassTrailing
             glassContentLeadingConstraint = contentLeading
         } else {
+            pillBackgroundView.wantsLayer = true
+            pillBackgroundView.layer?.cornerRadius = EditorTabBarView.innerPillCornerRadius
+            pillBackgroundView.layer?.cornerCurve = .continuous
+            pillBackgroundView.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(pillBackgroundView)
             addSubview(contentStack)
 
-            let leadingPad: CGFloat = style == .compactToolbar ? 8 : 10
-            let trailingPad: CGFloat = style == .compactToolbar ? 5 : 6
             NSLayoutConstraint.activate([
-                heightAnchor.constraint(equalToConstant: itemHeight),
-                contentStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: leadingPad),
-                contentStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -trailingPad),
-                contentStack.centerYAnchor.constraint(equalTo: centerYAnchor)
+                heightAnchor.constraint(equalToConstant: EditorTabBarView.stripHeight),
+                pillBackgroundView.topAnchor.constraint(equalTo: topAnchor, constant: vInset),
+                pillBackgroundView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -vInset),
+                pillBackgroundView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: hInset),
+                pillBackgroundView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -hInset),
+
+                contentStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: hInset + innerLeadPad),
+                contentStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(hInset + innerTrailPad)),
+                contentStack.centerYAnchor.constraint(equalTo: pillBackgroundView.centerYAnchor)
             ])
         }
     }
 
     private func setupSeparators() {
-        if style == .standard && isActive {
-            let top = makeSeparatorLine()
-            addSubview(top)
-            NSLayoutConstraint.activate([
-                top.topAnchor.constraint(equalTo: topAnchor),
-                top.leadingAnchor.constraint(equalTo: leadingAnchor),
-                top.trailingAnchor.constraint(equalTo: trailingAnchor),
-                top.heightAnchor.constraint(equalToConstant: 1)
-            ])
-            topSeparator = top
-        }
-
-        if style == .standard && hasLeadingSeparator {
-            let leading = makeSeparatorLine()
-            addSubview(leading)
-            NSLayoutConstraint.activate([
-                leading.topAnchor.constraint(equalTo: topAnchor),
-                leading.bottomAnchor.constraint(equalTo: bottomAnchor),
-                leading.leadingAnchor.constraint(equalTo: leadingAnchor),
-                leading.widthAnchor.constraint(equalToConstant: 1)
-            ])
-            leadingSeparator = leading
-        }
-
-        if style == .compactToolbar {
-            if !isActive && !isNextTabActive && !isLastTab {
-                let trailing = makeSeparatorLine()
-                addSubview(trailing)
-                NSLayoutConstraint.activate([
-                    trailing.trailingAnchor.constraint(equalTo: trailingAnchor),
-                    trailing.centerYAnchor.constraint(equalTo: centerYAnchor),
-                    trailing.widthAnchor.constraint(equalToConstant: 1),
-                    trailing.heightAnchor.constraint(equalToConstant: 14)
-                ])
-                trailingSeparator = trailing
-            }
-        } else if isActive {
-            let trailing = makeSeparatorLine()
-            addSubview(trailing)
-            NSLayoutConstraint.activate([
-                trailing.topAnchor.constraint(equalTo: topAnchor),
-                trailing.bottomAnchor.constraint(equalTo: bottomAnchor),
-                trailing.trailingAnchor.constraint(equalTo: trailingAnchor),
-                trailing.widthAnchor.constraint(equalToConstant: 1)
-            ])
-            trailingSeparator = trailing
-        } else if !isNextTabActive {
-            let trailing = makeSeparatorLine()
-            addSubview(trailing)
-            NSLayoutConstraint.activate([
-                trailing.trailingAnchor.constraint(equalTo: trailingAnchor),
-                trailing.centerYAnchor.constraint(equalTo: centerYAnchor),
-                trailing.widthAnchor.constraint(equalToConstant: 1),
-                trailing.heightAnchor.constraint(equalToConstant: 20)
-            ])
-            trailingSeparator = trailing
-        }
-    }
-
-    private func makeSeparatorLine() -> NSBox {
-        let box = NSBox()
-        box.boxType = .separator
-        box.translatesAutoresizingMaskIntoConstraints = false
-        return box
+        guard !isActive && !isNextTabActive && !isLastTab else { return }
+        let trailing = NSView()
+        trailing.wantsLayer = true
+        trailing.layer?.cornerRadius = 0.5
+        trailing.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(trailing)
+        NSLayoutConstraint.activate([
+            trailing.trailingAnchor.constraint(equalTo: trailingAnchor),
+            trailing.centerYAnchor.constraint(equalTo: pillBackgroundView.centerYAnchor),
+            trailing.widthAnchor.constraint(equalToConstant: 1),
+            trailing.heightAnchor.constraint(equalToConstant: Self.separatorHeight)
+        ])
+        trailingSeparator = trailing
     }
 
     private func updateHoverAppearance() {
@@ -1003,32 +1013,37 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
 
     func setGlassVisibleBounds(_ visibleInTab: NSRect?) {
         guard let glassView else { return }
-        guard let visibleInTab, visibleInTab.width >= 4 else {
+        let hInset = EditorTabBarView.pillHorizontalInset
+        guard let visibleInTab,
+              case let clippedMinX = max(hInset, visibleInTab.minX),
+              case let clippedMaxX = min(bounds.width - hInset, visibleInTab.maxX),
+              clippedMaxX - clippedMinX >= 4 else {
             glassView.isHidden = true
             glassView.alphaValue = 0
             return
         }
+        let visiblePillWidth = clippedMaxX - clippedMinX
         glassView.isHidden = false
-        let leftClip = max(0, visibleInTab.minX)
-        let rightClip = max(0, bounds.width - visibleInTab.maxX)
-        if glassLeadingConstraint?.constant != leftClip {
-            glassLeadingConstraint?.constant = leftClip
+        let rightInset = bounds.width - clippedMaxX
+        if glassLeadingConstraint?.constant != clippedMinX {
+            glassLeadingConstraint?.constant = clippedMinX
         }
-        if glassTrailingConstraint?.constant != -rightClip {
-            glassTrailingConstraint?.constant = -rightClip
+        if glassTrailingConstraint?.constant != -rightInset {
+            glassTrailingConstraint?.constant = -rightInset
         }
-        let targetContentLeading = 10 - leftClip
+        let extraLeftClip = max(0, clippedMinX - hInset)
+        let targetContentLeading: CGFloat = 8 - extraLeftClip
         if glassContentLeadingConstraint?.constant != targetContentLeading {
             glassContentLeadingConstraint?.constant = targetContentLeading
         }
         let fadeZone: CGFloat = 24
-        if leftClip > 0 || rightClip > 0 {
-            glassView.alphaValue = min(1, max(0, visibleInTab.width / fadeZone))
+        if extraLeftClip > 0 || rightInset > hInset {
+            glassView.alphaValue = min(1, max(0, visiblePillWidth / fadeZone))
         } else {
             glassView.alphaValue = 1
         }
         if #available(macOS 26.0, *), let glass = glassView as? NSGlassEffectView {
-            let targetRadius = min(itemHeight / 2, visibleInTab.width / 2)
+            let targetRadius = min(EditorTabBarView.innerPillCornerRadius, visiblePillWidth / 2)
             if abs(glass.cornerRadius - targetRadius) > 0.25 {
                 glass.cornerRadius = targetRadius
             }
@@ -1038,42 +1053,28 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
     private func applyColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             dirtyDot.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
+            let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            trailingSeparator?.layer?.backgroundColor = NSColor.labelColor
+                .withAlphaComponent(isDark ? 0.18 : 0.16)
+                .cgColor
 
-            guard let layer else { return }
-            if style == .compactToolbar {
-                if #available(macOS 26.0, *) {
-                    layer.cornerRadius = itemHeight / 2
-                } else {
-                    layer.cornerRadius = 6
-                }
-                layer.cornerCurve = .continuous
-                if isActive {
-                    if glassView != nil {
-                        layer.backgroundColor = nil
-                        layer.borderColor = nil
-                        layer.borderWidth = 0
-                    } else {
-                        layer.backgroundColor = NSColor.labelColor.withAlphaComponent(0.09).cgColor
-                        layer.borderColor = NSColor.labelColor.withAlphaComponent(0.12).cgColor
-                        layer.borderWidth = 0.5
-                    }
-                } else if isHovered {
-                    layer.backgroundColor = NSColor.labelColor.withAlphaComponent(0.05).cgColor
-                    layer.borderColor = nil
-                    layer.borderWidth = 0
-                } else {
-                    layer.backgroundColor = nil
-                    layer.borderColor = nil
-                    layer.borderWidth = 0
-                }
+            guard let bgLayer = pillBackgroundView.layer else { return }
+            bgLayer.cornerRadius = EditorTabBarView.innerPillCornerRadius
+            bgLayer.cornerCurve = .continuous
+            if isActive && glassView == nil {
+                bgLayer.backgroundColor = isDark
+                    ? NSColor.white.withAlphaComponent(0.12).cgColor
+                    : NSColor.controlBackgroundColor.cgColor
+                bgLayer.borderColor = NSColor.labelColor.withAlphaComponent(0.10).cgColor
+                bgLayer.borderWidth = 0.5
+            } else if !isActive && isHovered {
+                bgLayer.backgroundColor = NSColor.labelColor.withAlphaComponent(0.05).cgColor
+                bgLayer.borderColor = nil
+                bgLayer.borderWidth = 0
             } else {
-                layer.cornerRadius = 0
-                layer.borderWidth = 0
-                if !isActive && isHovered {
-                    layer.backgroundColor = NSColor.labelColor.withAlphaComponent(0.05).cgColor
-                } else {
-                    layer.backgroundColor = nil
-                }
+                bgLayer.backgroundColor = nil
+                bgLayer.borderColor = nil
+                bgLayer.borderWidth = 0
             }
         }
     }
@@ -1200,7 +1201,7 @@ private final class TabCloseButton: NSButton {
         imagePosition = .imageOnly
         let config = NSImage.SymbolConfiguration(pointSize: 8.5, weight: .semibold)
         image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close Tab")?.withSymbolConfiguration(config)
-        layer?.cornerRadius = 3
+        layer?.cornerRadius = 4
         layer?.cornerCurve = .continuous
         updateAppearance()
     }

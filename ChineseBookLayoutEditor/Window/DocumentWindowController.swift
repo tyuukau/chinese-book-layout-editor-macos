@@ -213,12 +213,20 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         let editorView = splitViewController.textEditorViewController.view
         let trailingPreviewChrome = trailingPreviewToolbarChromeWidth()
         let availableSpan: CGFloat
+        var leftInset: CGFloat = 4
         if editorView.window != nil, editorView.bounds.width > 0 {
             let editorFrameInWindow = editorView.convert(editorView.bounds, to: nil)
             let effectiveLeadingX = max(editorFrameInWindow.minX, leadingToolbarChromeMaxX())
             let windowWidth = window?.contentView?.bounds.width ?? editorFrameInWindow.maxX
             let effectiveTrailingX = min(editorFrameInWindow.maxX, windowWidth - trailingPreviewChrome)
             availableSpan = max(0, effectiveTrailingX - effectiveLeadingX)
+            if let tabsView = editorTabsView, tabsView.window != nil, !tabsView.isHidden {
+                let tabsMinX = tabsView.convert(tabsView.bounds, to: nil).minX
+                let measured = tabsMinX - effectiveLeadingX
+                if measured >= 0 && measured <= 24 {
+                    leftInset = measured
+                }
+            }
         } else {
             let effectivePaneWidth = editorView.bounds.width > 0
                 ? editorView.bounds.width
@@ -227,7 +235,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
             let trailingChrome: CGFloat = splitViewController.isPreviewCollapsed ? trailingPreviewChrome : 0
             availableSpan = max(0, effectivePaneWidth - leadingChrome - trailingChrome)
         }
-        return max(80, floor(availableSpan - 8))
+        return max(80, floor(availableSpan - leftInset * 2))
     }
 
     private func leadingToolbarChromeMaxX() -> CGFloat {
@@ -550,7 +558,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
     }
 
     @objc func fitPreviewToWidth(_ sender: Any?) {
-        ctexDocument.state.fitPreviewToWidth()
+        ctexDocument.state.togglePreviewAutoFit()
     }
 
     @objc func togglePreviewDebugOverlays(_ sender: Any?) {
@@ -665,6 +673,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
             return !splitViewController.isPreviewCollapsed
                 && ctexDocument.state.hasPreviewPages
         case #selector(fitPreviewToWidth(_:)):
+            menuItem.state = ctexDocument.state.isPreviewAutoScaling ? .on : .off
             return !splitViewController.isPreviewCollapsed
                 && ctexDocument.state.hasPreviewPages
                 && ctexDocument.state.previewViewportWidth > 64

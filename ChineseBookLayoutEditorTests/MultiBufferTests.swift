@@ -791,13 +791,13 @@ final class MultiBufferTests: XCTestCase {
         }
 
         let compactBar = EditorTabBarView(state: state, style: .compactToolbar)
-        // b2 (inactive, followed by inactive b3) gets a vertical NSBox(.separator) divider.
-        XCTAssertEqual(separatorBoxes(in: compactBar).count, 1)
+        // Compact pill track uses crisp 1pt hairline views between inactive tabs (no NSBox chrome).
+        XCTAssertEqual(separatorBoxes(in: compactBar).count, 0)
         XCTAssertEqual(compactBar.tabScrollView.horizontalScrollElasticity, .allowed)
 
         let standardBar = EditorTabBarView(state: state, style: .standard)
-        // Active tab top + trailing (2), inactive b2 + b3 trailing (2), trailing chrome divider (1) = 5.
-        XCTAssertEqual(separatorBoxes(in: standardBar).count, 5)
+        // Standard pill track keeps the native NSBox(.separator) before the trailing Tab Actions button (1).
+        XCTAssertEqual(separatorBoxes(in: standardBar).count, 1)
         XCTAssertEqual(standardBar.tabScrollView.horizontalScrollElasticity, .allowed)
 
         let toolsBar = EditorToolsBarView(

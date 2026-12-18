@@ -72,6 +72,18 @@ struct BufferViewState: Equatable, Sendable {
     var scrollOriginY: CGFloat = 0
 }
 
+enum PreviewZoomAction: Equatable, Sendable {
+    case zoomIn
+    case zoomOut
+    case reset
+    case fitToWidth
+}
+
+struct PreviewZoomCommand: Equatable, Sendable {
+    let id = UUID()
+    let action: PreviewZoomAction
+}
+
 @Observable
 @MainActor
 final class CtexDocumentState {
@@ -125,6 +137,8 @@ final class CtexDocumentState {
     var previewAssetURL: URL?
     var previewViewportWidth: CGFloat = 0
     var previewTopSafeAreaInset: CGFloat = 0
+    var isPreviewAutoScaling: Bool = false
+    var pendingPreviewZoomCommand: PreviewZoomCommand?
 
     var canZoomInPreview: Bool {
         previewZoom < 4.0 - 0.0001
@@ -135,25 +149,45 @@ final class CtexDocumentState {
     }
 
     func zoomInPreview() {
+        isPreviewAutoScaling = false
         previewZoom = min(4.0, ((previewZoom + 0.1) * 100).rounded() / 100)
+        pendingPreviewZoomCommand = PreviewZoomCommand(action: .zoomIn)
     }
 
     func zoomOutPreview() {
+        isPreviewAutoScaling = false
         let step = previewZoom <= 0.25 ? 0.05 : 0.1
         previewZoom = max(0.05, ((previewZoom - step) * 100).rounded() / 100)
+        pendingPreviewZoomCommand = PreviewZoomCommand(action: .zoomOut)
     }
 
     func resetPreviewZoom() {
+        isPreviewAutoScaling = false
         previewZoom = 1.0
+        pendingPreviewZoomCommand = PreviewZoomCommand(action: .reset)
+    }
+
+    func setPreviewAutoFit(_ enabled: Bool) {
+        if enabled {
+            fitPreviewToWidth()
+        } else {
+            isPreviewAutoScaling = false
+        }
+    }
+
+    func togglePreviewAutoFit() {
+        setPreviewAutoFit(!isPreviewAutoScaling)
     }
 
     func fitPreviewToWidth() {
+        isPreviewAutoScaling = true
+        pendingPreviewZoomCommand = PreviewZoomCommand(action: .fitToWidth)
         guard previewViewportWidth > 64 else { return }
         let pageIndex = max(0, min(previewPageMetrics.count - 1, currentPage - 1))
         let baseWidth: Double = previewPageMetrics.indices.contains(pageIndex)
-            ? max(1, previewPageMetrics[pageIndex].width)
-            : 646
-        let availableWidth = max(100, Double(previewViewportWidth) - 48)
+            ? max(1, previewPageMetrics[pageIndex].width) * Double(PreviewPDFCoordinator.pdfPointsPerScenePixel)
+            : 646 * Double(PreviewPDFCoordinator.pdfPointsPerScenePixel)
+        let availableWidth = max(100, Double(previewViewportWidth) - 32)
         let fitZoom = max(0.05, min(4.0, availableWidth / baseWidth))
         previewZoom = (fitZoom * 100).rounded() / 100
     }

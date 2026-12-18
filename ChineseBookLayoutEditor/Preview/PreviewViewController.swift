@@ -73,6 +73,12 @@ final class PreviewViewController: NSViewController {
                 self?.onGoToSource?(sources)
             }
         )
+        coordinator.onAutoScalesChanged = { [weak self] autoScales in
+            guard let self else { return }
+            if self.document.state.isPreviewAutoScaling != autoScales {
+                self.document.state.isPreviewAutoScaling = autoScales
+            }
+        }
         let pdfView = coordinator.makePDFView()
         pdfView.autoresizingMask = [.width, .height]
         pdfView.frame = container.bounds
@@ -228,7 +234,16 @@ final class PreviewViewController: NSViewController {
         guard hasPages, let pdfCoordinator else { return }
         let settings = AppSettings.shared
 
-        pdfCoordinator.applyZoomIfNeeded(state.previewZoom)
+        if let zoomCommand = state.pendingPreviewZoomCommand {
+            pdfCoordinator.performZoomCommand(zoomCommand)
+            DispatchQueue.main.async { [weak self] in
+                if self?.document.state.pendingPreviewZoomCommand?.id == zoomCommand.id {
+                    self?.document.state.pendingPreviewZoomCommand = nil
+                }
+            }
+        } else {
+            pdfCoordinator.applyZoomIfNeeded(state.previewZoom, autoScales: state.isPreviewAutoScaling)
+        }
         pdfCoordinator.applyHighlightColors(
             fill: settings.resolvedPreviewHighlightFillNSColor,
             outline: settings.resolvedPreviewHighlightOutlineNSColor
@@ -260,6 +275,8 @@ final class PreviewViewController: NSViewController {
             _ = state.previewPageMetrics.count
             _ = state.previewRevision
             _ = state.previewZoom
+            _ = state.isPreviewAutoScaling
+            _ = state.pendingPreviewZoomCommand?.id
             _ = state.previewErrorMessage
             _ = state.requestedScrollPage
             _ = state.pendingPreviewHighlight?.id
@@ -422,6 +439,7 @@ final class PreviewViewController: NSViewController {
                 fillColor: settings.resolvedPreviewHighlightFillNSColor,
                 outlineColor: settings.resolvedPreviewHighlightOutlineNSColor,
                 zoom: document.state.previewZoom,
+                autoScales: document.state.isPreviewAutoScaling,
                 revision: document.state.previewRevision,
                 sourceKey: sourceKey
             )

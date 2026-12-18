@@ -29,7 +29,7 @@ final class EditorTabBarTests: XCTestCase {
         return doc
     }
 
-    func testCompactToolbarUsesLiquidGlassOnActiveTabOnly() throws {
+    func testActiveTabUsesLiquidGlassOnly() throws {
         let doc = try makeDocumentWithBuffers(names: ["first.ctex", "second.ctex", "third.ctex"])
 
         let compactBar = EditorTabBarView(state: doc.state, style: .compactToolbar)
@@ -50,8 +50,45 @@ final class EditorTabBarTests: XCTestCase {
         let standardBar = EditorTabBarView(state: doc.state, style: .standard)
         standardBar.frame = NSRect(x: 0, y: 0, width: 320, height: EditorTabBarView.height)
         standardBar.layoutSubtreeIfNeeded()
-        XCTAssertFalse(standardBar.activeTabUsesGlassEffect)
-        XCTAssertEqual(standardBar.inactiveTabUsesGlassEffectCount, 0)
+        if #available(macOS 26.0, *) {
+            XCTAssertTrue(standardBar.activeTabUsesGlassEffect)
+            XCTAssertEqual(standardBar.inactiveTabUsesGlassEffectCount, 0)
+        } else {
+            XCTAssertFalse(standardBar.activeTabUsesGlassEffect)
+            XCTAssertEqual(standardBar.inactiveTabUsesGlassEffectCount, 0)
+        }
+    }
+
+    func testRoundedDividerAndInnerSquarePillGeometry() throws {
+        let doc = try makeDocumentWithBuffers(names: ["a.ctex", "b.ctex"])
+
+        for style in [EditorTabBarStyle.standard, .compactToolbar] {
+            let height = style == .compactToolbar ? EditorTabBarView.compactHeight : EditorTabBarView.height
+            let bar = EditorTabBarView(state: doc.state, style: style)
+            bar.frame = NSRect(x: 0, y: 0, width: 420, height: height)
+            bar.layoutSubtreeIfNeeded()
+
+            XCTAssertEqual(bar.activeTabDividerTopCornerRadius, 8, accuracy: 0.5)
+            XCTAssertEqual(bar.activeTabDividerFootCornerRadius, 6, accuracy: 0.5)
+            XCTAssertEqual(bar.activeTabCornerRadius, 6, accuracy: 0.5)
+            XCTAssertEqual(bar.tabScrollView.frame.height, 28, accuracy: 0.5)
+            if style == .compactToolbar {
+                XCTAssertEqual(bar.tabScrollView.frame.midY, 20, accuracy: 0.5, "Compact tab strip must center vertically in 40pt titlebar")
+            } else {
+                XCTAssertEqual(bar.tabScrollView.frame.minY, 0, accuracy: 0.5, "Standard tab strip must sit flush at bottom")
+            }
+
+            let dividerRange = try XCTUnwrap(bar.activeTabDividerRangeInBar)
+            XCTAssertGreaterThan(dividerRange.upperBound - dividerRange.lowerBound, 40)
+
+            if #available(macOS 26.0, *), let glassFrame = bar.activeTabGlassFrameInBar {
+                XCTAssertGreaterThan(glassFrame.minX, dividerRange.lowerBound, "Inner pill must sit inside leading divider (\(style))")
+                XCTAssertLessThan(glassFrame.maxX, dividerRange.upperBound, "Inner pill must sit inside trailing divider (\(style))")
+                if style == .compactToolbar {
+                    XCTAssertEqual(glassFrame.midY, 20, accuracy: 1.0, "Compact active pill should center vertically in 40pt titlebar")
+                }
+            }
+        }
     }
 
     func testScrollReconcilesHoverSoAtMostOneTabIsHighlighted() throws {
@@ -94,7 +131,7 @@ final class EditorTabBarTests: XCTestCase {
         }
     }
 
-    func testCompactActiveGlassStaysClampedWithinScrollBoundsAndHidesWhenOffscreen() throws {
+    func testActiveGlassStaysClampedWithinScrollBoundsAndHidesWhenOffscreen() throws {
         guard #available(macOS 26.0, *) else { return }
 
         let names = [
@@ -108,36 +145,40 @@ final class EditorTabBarTests: XCTestCase {
         let lastURL = tempDir.appendingPathComponent(names[3])
         try doc.switchToProjectFile(at: lastURL)
 
-        let tabBar = EditorTabBarView(state: doc.state, style: .compactToolbar)
-        tabBar.frame = NSRect(x: 0, y: 0, width: 200, height: EditorTabBarView.compactHeight)
-        tabBar.layoutSubtreeIfNeeded()
+        for style in [EditorTabBarStyle.compactToolbar, .standard] {
+            let height = style == .compactToolbar ? EditorTabBarView.compactHeight : EditorTabBarView.height
+            let tabBar = EditorTabBarView(state: doc.state, style: style)
+            tabBar.frame = NSRect(x: 0, y: 0, width: 220, height: height)
+            tabBar.layoutSubtreeIfNeeded()
 
-        // Scroll to the far left so the active (4th) tab is completely past the right edge of scrollView.
-        tabBar.tabScrollView.contentView.setBoundsOrigin(.zero)
-        tabBar.tabScrollView.reflectScrolledClipView(tabBar.tabScrollView.contentView)
-        tabBar.layoutSubtreeIfNeeded()
-        XCTAssertNil(tabBar.activeTabGlassFrameInBar, "Offscreen active glass pill should be hidden")
+            // Scroll to the far left so the active (4th) tab is completely past the right edge of scrollView.
+            tabBar.tabScrollView.contentView.setBoundsOrigin(.zero)
+            tabBar.tabScrollView.reflectScrolledClipView(tabBar.tabScrollView.contentView)
+            tabBar.layoutSubtreeIfNeeded()
+            XCTAssertNil(tabBar.activeTabGlassFrameInBar, "Offscreen active glass pill should be hidden (\(style))")
 
-        // Scroll so the active tab is partially visible on the right edge.
-        let docWidth = tabBar.tabScrollView.documentView?.frame.width ?? 0
-        let partialScrollX = max(0, docWidth - 200 - 40)
-        tabBar.tabScrollView.contentView.setBoundsOrigin(NSPoint(x: partialScrollX, y: 0))
-        tabBar.tabScrollView.reflectScrolledClipView(tabBar.tabScrollView.contentView)
-        tabBar.layoutSubtreeIfNeeded()
+            // Scroll so the active tab is partially visible on the right edge.
+            let scrollFrameInBar = tabBar.tabScrollView.convert(tabBar.tabScrollView.bounds, to: tabBar)
+            let docWidth = tabBar.tabScrollView.documentView?.frame.width ?? 0
+            let partialScrollX = max(0, docWidth - scrollFrameInBar.width - 40)
+            tabBar.tabScrollView.contentView.setBoundsOrigin(NSPoint(x: partialScrollX, y: 0))
+            tabBar.tabScrollView.reflectScrolledClipView(tabBar.tabScrollView.contentView)
+            tabBar.layoutSubtreeIfNeeded()
 
-        if let glassFrame = tabBar.activeTabGlassFrameInBar {
-            XCTAssertLessThanOrEqual(
-                glassFrame.maxX,
-                tabBar.tabScrollView.frame.maxX + 0.5,
-                "Partially visible glass pill must not overflow past scrollView trailing edge"
-            )
-            XCTAssertGreaterThanOrEqual(
-                glassFrame.minX,
-                tabBar.tabScrollView.frame.minX - 0.5,
-                "Partially visible glass pill must not overflow past scrollView leading edge"
-            )
-        } else {
-            XCTFail("Expected partially visible active glass pill to be visible")
+            if let glassFrame = tabBar.activeTabGlassFrameInBar {
+                XCTAssertLessThanOrEqual(
+                    glassFrame.maxX,
+                    scrollFrameInBar.maxX + 0.5,
+                    "Partially visible glass pill must not overflow past scrollView trailing edge (\(style))"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    glassFrame.minX,
+                    scrollFrameInBar.minX - 0.5,
+                    "Partially visible glass pill must not overflow past scrollView leading edge (\(style))"
+                )
+            } else {
+                XCTFail("Expected partially visible active glass pill to be visible (\(style))")
+            }
         }
     }
 
@@ -199,5 +240,34 @@ final class EditorTabBarTests: XCTestCase {
             XCTAssertTrue(bar.hasLeadingOverflowFade, "Expected leading fade at end (\(style))")
             XCTAssertFalse(bar.hasTrailingOverflowFade, "No trailing fade at end (\(style))")
         }
+    }
+
+    func testOpeningOverflowingTabScrollsToTrailingDeadEnd() async throws {
+        let names = [
+            "chapter_01_intro.ctex",
+            "chapter_02_body.ctex",
+            "chapter_03_notes.ctex",
+            "chapter_04_appendix.ctex"
+        ]
+        let doc = try makeDocumentWithBuffers(names: Array(names.prefix(3)))
+        let bar = EditorTabBarView(state: doc.state, style: .compactToolbar)
+        bar.frame = NSRect(x: 0, y: 0, width: 220, height: EditorTabBarView.compactHeight)
+        bar.layoutSubtreeIfNeeded()
+
+        // Open a 4th tab that overflows the 220pt bar; it should scroll all the way to the right dead end.
+        let fourthURL = tempDir.appendingPathComponent(names[3])
+        try Data("\\section{4}\n".utf8).write(to: fourthURL)
+        try doc.switchToProjectFile(at: fourthURL)
+
+        try await Task.sleep(nanoseconds: 250_000_000)
+        bar.layoutSubtreeIfNeeded()
+
+        let docWidth = bar.tabScrollView.documentView?.frame.width ?? 0
+        let visible = bar.tabScrollView.documentVisibleRect
+        let maxScrollX = max(0, docWidth - visible.width)
+        XCTAssertGreaterThan(maxScrollX, 40)
+        XCTAssertEqual(visible.minX, maxScrollX, accuracy: 1.0, "Overflowing new tab should scroll all the way to the right dead end")
+        XCTAssertTrue(bar.hasLeadingOverflowFade)
+        XCTAssertFalse(bar.hasTrailingOverflowFade)
     }
 }
