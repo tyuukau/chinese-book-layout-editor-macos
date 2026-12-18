@@ -2302,4 +2302,70 @@ final class CtexDocumentTests: XCTestCase {
             )
         }
     }
+
+    func testExportedPDFContainsOutlineBookmarksAndMetadata() async throws {
+        let engineRoot = CtexDiagnosticsService.resolveEngineRootURL()
+        try XCTSkipUnless(
+            NativeRenderWorkerClient.isAvailable(engineRoot: engineRoot),
+            "render-worker binary not built"
+        )
+
+        let outURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("woodblock-outline-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: outURL) }
+
+        let source = """
+        \\setup[font][main[installed:{Songti TC};];]
+        \\setup[geometry][width:646; height:414;]
+        \\setup[metadata][work-title:{射學入門}; author:{弓盟}; edition:{改訂增補};]
+        \\setup[layout][format:.folio; grid[cols:8; rows:18;]; text[full[normal[font:.main;];];];]
+        \\setup[banxin][width:38; ratios:2,4,2;]
+        \\setup[section][break:.folio; repeatopening:.juan;]
+        \\begin{document}
+        \\juan[short:{卷一};]{射學入門卷之一}
+        \\section[short:{甲};]{第一章射法}
+        \\subsection[short:{一};]{第一節持弓}
+        正文一。
+        \\section[short:{乙};]{第二章箭法}
+        正文二。
+        \\end{document}
+        """
+
+        let service = NodePreviewRenderService()
+        try await service.exportPDF(
+            ctexSource: source,
+            activeFileURL: nil,
+            projectRoot: nil,
+            outputURL: outURL
+        )
+
+        let pdf = try XCTUnwrap(PDFDocument(url: outURL))
+        XCTAssertEqual(pdf.pageCount, 2)
+
+        let attrs = try XCTUnwrap(pdf.documentAttributes)
+        XCTAssertEqual(attrs[PDFDocumentAttribute.titleAttribute] as? String, "射學入門")
+        XCTAssertEqual(attrs[PDFDocumentAttribute.authorAttribute] as? String, "弓盟")
+        XCTAssertEqual(attrs[PDFDocumentAttribute.subjectAttribute] as? String, "改訂增補")
+
+        let root = try XCTUnwrap(pdf.outlineRoot, "Exported PDF should contain an outline root")
+        XCTAssertEqual(root.numberOfChildren, 1)
+
+        let juan = try XCTUnwrap(root.child(at: 0))
+        XCTAssertEqual(juan.label, "射學入門卷之一")
+        XCTAssertEqual(juan.destination?.page.map { pdf.index(for: $0) }, 0)
+        XCTAssertEqual(juan.numberOfChildren, 2)
+
+        let sec1 = try XCTUnwrap(juan.child(at: 0))
+        XCTAssertEqual(sec1.label, "第一章射法")
+        XCTAssertEqual(sec1.destination?.page.map { pdf.index(for: $0) }, 0)
+        XCTAssertEqual(sec1.numberOfChildren, 1)
+
+        let sub1 = try XCTUnwrap(sec1.child(at: 0))
+        XCTAssertEqual(sub1.label, "第一節持弓")
+        XCTAssertEqual(sub1.destination?.page.map { pdf.index(for: $0) }, 0)
+
+        let sec2 = try XCTUnwrap(juan.child(at: 1))
+        XCTAssertEqual(sec2.label, "第二章箭法")
+        XCTAssertEqual(sec2.destination?.page.map { pdf.index(for: $0) }, 1)
+    }
 }

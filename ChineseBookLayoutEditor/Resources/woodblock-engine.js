@@ -8778,13 +8778,18 @@ ${getLineText(lines[cursor])}`;
       node: { ...layoutName ? { layoutName } : {}, ...createJuanNode({
         abbreviation,
         fullName,
-        headingParagraph: createParagraphNode({
-          pushUp: 0,
-          tokens: headingTokens,
-          source: fullName,
-          lineNumber,
-          directives: DEFAULT_LAYOUT_DIRECTIVES
-        }),
+        headingParagraph: {
+          ...createParagraphNode({
+            pushUp: 0,
+            tokens: headingTokens,
+            source: fullName,
+            lineNumber,
+            directives: DEFAULT_LAYOUT_DIRECTIVES
+          }),
+          headingLevel: 1,
+          headingTitle: fullName,
+          outlineAnchor: true
+        },
         source: command.source,
         lineNumber
       }) },
@@ -10224,7 +10229,15 @@ ${getLineText(lines[cursor])}`;
       error.lineNumber = node.lineNumber ?? null;
       throw error;
     }
-    return parsed.segments.map((segment) => ({ ...segment, lineNumber: node.lineNumber, origin: node.origin, origins: node.origins }));
+    const level = node.type === "Section" ? 2 : 3;
+    return parsed.segments.map((segment, idx) => ({
+      ...segment,
+      lineNumber: node.lineNumber,
+      origin: node.origin,
+      origins: node.origins,
+      headingLevel: level,
+      ...idx === 0 ? { headingTitle: node.fullName, outlineAnchor: true } : {}
+    }));
   }
   var rank = { Juan: 0, Section: 1, Subsection: 2 };
   function compileHierarchy(document2) {
@@ -10234,7 +10247,15 @@ ${getLineText(lines[cursor])}`;
     let applied = resolvePresentation(document2);
     const context = () => structuredClone(metadata);
     const opening = (node, meta, owner) => {
-      const result = [{ ...structuredClone(node.headingParagraph), origin: owner.origin, origins: owner.origins, lineNumber: owner.lineNumber }];
+      const head = { ...structuredClone(node.headingParagraph), origin: owner.origin, origins: owner.origins, lineNumber: owner.lineNumber };
+      if (owner.type === "Juan") {
+        head.headingLevel = 1;
+        head.headingTitle = node.fullName;
+        head.outlineAnchor = true;
+      } else {
+        delete head.outlineAnchor;
+      }
+      const result = [head];
       if (node.openingSource != null) {
         const source = resolveMetadataReferences(node.openingSource, meta, node.openingLine);
         result.push(...parseTextCommandFragment(source, document2).segments.map((n) => ({ ...n, origin: owner.origin, origins: owner.origins, lineNumber: owner.lineNumber })));
@@ -13645,6 +13666,7 @@ ${getLineText(lines[cursor])}`;
           const source = { line: segLine, token: p.label, charIndex };
           if (segFile !== void 0) source.file = segFile;
           if (segParagraph !== void 0) source.paragraph = segParagraph;
+          if (s.segment?.headingLevel) source.headingLevel = s.segment.headingLevel;
           const m = {
             kind: p.kind,
             label: getResolvedLabel(p, labels),
@@ -14115,12 +14137,45 @@ ${getLineText(lines[cursor])}`;
     });
     pages.forEach((p) => countNodes(p.children));
     console.log(`[scene] pages: ${pages.length}, total nodes: ${totalNodes}, textById: ${textByIdSize}`);
+    const outline = [];
+    const docMeta = layout.documentModel?.metadata ?? {};
+    const metadata = {};
+    if (docMeta["work-title"] || docMeta.title) metadata.title = String(docMeta["work-title"] || docMeta.title);
+    if (docMeta.author) metadata.author = String(docMeta.author);
+    if (docMeta.edition) metadata.subject = String(docMeta.edition);
+    if (!skipReadingOrder && !onlyPageIndices) {
+      const seenOutlineSegments = /* @__PURE__ */ new Set();
+      const collectSegments = (segments, pageIndex) => {
+        for (const s of segments ?? []) {
+          const seg = s.segment;
+          if (seg?.outlineAnchor && seg.headingLevel && seg.headingTitle && !seenOutlineSegments.has(seg)) {
+            seenOutlineSegments.add(seg);
+            outline.push({
+              level: seg.headingLevel,
+              title: String(seg.headingTitle),
+              pageIndex
+            });
+          }
+        }
+      };
+      for (let index = 0; index < layout.items.length; index += 1) {
+        const item = layout.items[index];
+        if (item.type === "page") {
+          collectSegments(item.pageModel?.segments, index);
+        } else if (item.type === "folio") {
+          collectSegments(item.rightPage?.segments, index);
+          collectSegments(item.leftPage?.segments, index);
+        }
+      }
+    }
     return {
       version: 1,
       revision,
       mode: layout.mode,
       fonts: [...used],
       fontDefinitions,
+      ...outline.length ? { outline } : {},
+      ...Object.keys(metadata).length ? { metadata } : {},
       pages
     };
   }
@@ -14147,6 +14202,7 @@ ${getLineText(lines[cursor])}`;
           entries.push({
             order: primary.source?.token ?? Number.MAX_SAFE_INTEGER,
             paragraph: sourceParagraph(primary.source) ?? n.id,
+            headingLevel: primary.source?.headingLevel ?? 0,
             nodes: content.map((t2) => t2.id)
           });
         return;
@@ -14159,7 +14215,9 @@ ${getLineText(lines[cursor])}`;
     let paragraph = null;
     for (const entry of entries) {
       if (paragraph !== entry.paragraph) {
-        flows.push({ kind: "body", nodes: [] });
+        const flow = { kind: "body", nodes: [] };
+        if (entry.headingLevel) flow.headingLevel = entry.headingLevel;
+        flows.push(flow);
         paragraph = entry.paragraph;
       }
       flows.at(-1).nodes.push(...entry.nodes);
