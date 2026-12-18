@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 
 @main
 @MainActor
@@ -11,6 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private weak var closeWindowItem: NSMenuItem?
 
     static func main() {
+        // Prevent broken-pipe writes to a terminated/restarted render-worker from killing the app.
+        signal(SIGPIPE, SIG_IGN)
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -31,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                NSDocumentController.shared.documents.isEmpty {
                 WelcomeWindowController.shared.show()
             }
+            PreviewPDFCoordinator.scheduleStartupTempCleanup()
             Task.detached(priority: .utility) {
                 async let jsWarm: Void = WoodblockJSEngine.shared.warmUp()
                 async let workerWarm: Void = NativeRenderWorkerClient.shared.warmUp(engineRoot: nil)

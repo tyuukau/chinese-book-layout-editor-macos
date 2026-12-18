@@ -538,6 +538,7 @@ final class PreviewPDFCoordinator {
     private var scaleChangedObserver: NSObjectProtocol?
 
     private static let logger = Logger(subsystem: "com.tyuukau.ChineseBookLayoutEditor", category: "PreviewPDFView")
+    private static var activeSessionIDs: Set<String> = []
 
     static var previewTempDirectory: URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("woodblock-pdf-preview", isDirectory: true)
@@ -545,6 +546,41 @@ final class PreviewPDFCoordinator {
 
     var sessionDirectory: URL {
         Self.previewTempDirectory.appendingPathComponent(tempSessionID, isDirectory: true)
+    }
+
+    static func scheduleStartupTempCleanup() {
+        let activeIDs = activeSessionIDs
+        let baseDirectory = previewTempDirectory
+        let tempRoot = FileManager.default.temporaryDirectory
+        Task.detached(priority: .utility) {
+            cleanupStaleTempSessions(
+                in: baseDirectory,
+                fallbackTempDirectory: tempRoot,
+                excluding: activeIDs
+            )
+        }
+    }
+
+    nonisolated static func cleanupStaleTempSessions(
+        in baseDirectory: URL,
+        fallbackTempDirectory: URL? = nil,
+        excluding activeIDs: Set<String>
+    ) {
+        let fm = FileManager.default
+        if let entries = try? fm.contentsOfDirectory(at: baseDirectory, includingPropertiesForKeys: nil) {
+            for entry in entries where !activeIDs.contains(entry.lastPathComponent) {
+                try? fm.removeItem(at: entry)
+            }
+        }
+        if let fallbackTempDirectory,
+           let tempEntries = try? fm.contentsOfDirectory(at: fallbackTempDirectory, includingPropertiesForKeys: nil) {
+            for entry in tempEntries {
+                let name = entry.lastPathComponent
+                if name.hasPrefix("woodblock-pdf-preview-") && name.hasSuffix(".pdf") {
+                    try? fm.removeItem(at: entry)
+                }
+            }
+        }
     }
 
     init(
@@ -555,6 +591,7 @@ final class PreviewPDFCoordinator {
         self.onVisiblePageChanged = onVisiblePageChanged
         self.onZoomChanged = onZoomChanged
         self.onGoToSource = onGoToSource
+        Self.activeSessionIDs.insert(tempSessionID)
     }
 
     isolated deinit {
@@ -618,6 +655,7 @@ final class PreviewPDFCoordinator {
     }
 
     func teardown() {
+        Self.activeSessionIDs.remove(tempSessionID)
         if let pageChangedObserver {
             NotificationCenter.default.removeObserver(pageChangedObserver)
             self.pageChangedObserver = nil

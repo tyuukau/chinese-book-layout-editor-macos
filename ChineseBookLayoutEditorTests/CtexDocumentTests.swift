@@ -676,19 +676,28 @@ final class CtexDocumentTests: XCTestCase {
     }
 
     func testDefaultCJKVFontUsesPlangothicCascade() {
-        XCTAssertEqual(AppSettings.defaultCJKVFontName, "PlangothicP1")
+        XCTAssertEqual(AppSettings.defaultCJKVFontName, "HiraginoSans-W3")
         let previous = AppSettings.shared.editorCJKVFontName
         defer { AppSettings.shared.editorCJKVFontName = previous }
 
         AppSettings.shared.editorCJKVFontName = AppSettings.defaultCJKVFontName
         let font = AppSettings.shared.resolvedEditorFont
+        let cascade = font.fontDescriptor.object(forKey: .cascadeList) as? [NSFontDescriptor] ?? []
+        let names = cascade.compactMap { $0.postscriptName }
 
+        if NSFont(name: "HiraginoSans-W3", size: 13) != nil {
+            XCTAssertEqual(names.first, "HiraginoSans-W3", "Expected HiraginoSans-W3 first in cascadeList: \(names)")
+        }
         if NSFont(name: "PlangothicP1", size: 13) != nil {
-            let cascade = font.fontDescriptor.object(forKey: .cascadeList) as? [NSFontDescriptor] ?? []
-            let names = cascade.compactMap { $0.postscriptName }
             XCTAssertTrue(names.contains("PlangothicP1"), "Expected PlangothicP1 in cascadeList: \(names)")
             if NSFont(name: "PlangothicP2", size: 13) != nil {
                 XCTAssertTrue(names.contains("PlangothicP2"), "Expected PlangothicP2 in cascadeList: \(names)")
+                if let hiraIdx = names.firstIndex(of: "HiraginoSans-W3"),
+                   let p1Idx = names.firstIndex(of: "PlangothicP1"),
+                   let p2Idx = names.firstIndex(of: "PlangothicP2") {
+                    XCTAssertLessThan(hiraIdx, p1Idx)
+                    XCTAssertLessThan(p1Idx, p2Idx)
+                }
             }
         }
     }
@@ -2055,5 +2064,242 @@ final class CtexDocumentTests: XCTestCase {
         coordinator.performZoomCommand(PreviewZoomCommand(action: .zoomOut))
         XCTAssertFalse(pdfView.autoScales)
         XCTAssertLessThan(pdfView.scaleFactor, scaleBeforeZoomOut)
+    }
+
+    func testCleanupStalePreviewTempSessionsPreservesActiveSessionsAndRemovesOrphans() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("woodblock-cleanup-test-\(UUID().uuidString)", isDirectory: true)
+        let previewDir = root.appendingPathComponent("woodblock-pdf-preview", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let activeID = "active-session-1"
+        let staleID1 = "stale-session-1"
+        let staleID2 = "stale-session-2"
+        for id in [activeID, staleID1, staleID2] {
+            let dir = previewDir.appendingPathComponent(id, isDirectory: true)
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data("pdf".utf8).write(to: dir.appendingPathComponent("preview.pdf"))
+        }
+        let looseStalePDF = root.appendingPathComponent("woodblock-pdf-preview-\(UUID().uuidString).pdf")
+        let unrelatedFile = root.appendingPathComponent("keep-me.txt")
+        try Data("pdf".utf8).write(to: looseStalePDF)
+        try Data("keep".utf8).write(to: unrelatedFile)
+
+        PreviewPDFCoordinator.cleanupStaleTempSessions(
+            in: previewDir,
+            fallbackTempDirectory: root,
+            excluding: [activeID]
+        )
+
+        XCTAssertTrue(fm.fileExists(atPath: previewDir.appendingPathComponent(activeID).path))
+        XCTAssertFalse(fm.fileExists(atPath: previewDir.appendingPathComponent(staleID1).path))
+        XCTAssertFalse(fm.fileExists(atPath: previewDir.appendingPathComponent(staleID2).path))
+        XCTAssertFalse(fm.fileExists(atPath: looseStalePDF.path))
+        XCTAssertTrue(fm.fileExists(atPath: unrelatedFile.path))
+    }
+
+    func testCancellingInFlightRenderKeepsWorkerAliveWithoutRestart() async throws {
+        let engineRoot = try XCTUnwrap(CtexDiagnosticsService.resolveEngineRootURL())
+        try XCTSkipUnless(
+            NativeRenderWorkerClient.isAvailable(engineRoot: engineRoot),
+            "render-worker binary not built"
+        )
+
+        let sample = """
+        \\setup[font][main[installed:{Songti TC};];]
+        \\setup[geometry][width:646; height:414;]
+        \\setup[layout][format:.page; grid[cols:8; rows:18;]; text[full[normal[font:.main;];];];]
+        \\begin{document}
+        天地玄黃宇宙洪荒。
+        \\end{document}
+        """
+        let payloadJSON = """
+        {"hasProjectRoot":false,"entryPath":"main.ctex","activePath":"main.ctex","activeText":\(String(data: try JSONEncoder().encode(sample), encoding: .utf8)!),"sceneOnly":true}
+        """
+        let outputData = try await WoodblockJSEngine.shared.render(
+            payloadJSON: payloadJSON,
+            projectRoot: nil,
+            engineRoot: engineRoot
+        )
+        let sceneData = try XCTUnwrap(RawJSONExtractor.extractValue(forKey: "scene", in: outputData))
+        let (resolvedFonts, _) = try NativeFontCatalog.shared.resolve(
+            names: ["main"],
+            definitions: ["main": FontDefinitionInput(file: nil, installed: "Songti TC", face: nil, opticalCorrection: false, substitutions: nil)],
+            projectRoot: nil,
+            engineRoot: engineRoot
+        )
+
+        let client = NativeRenderWorkerClient(idleTimeoutSeconds: 30)
+        let out1 = FileManager.default.temporaryDirectory.appendingPathComponent("worker-cancel-1-\(UUID().uuidString).pdf")
+        let out2 = FileManager.default.temporaryDirectory.appendingPathComponent("worker-cancel-2-\(UUID().uuidString).pdf")
+        let out3 = FileManager.default.temporaryDirectory.appendingPathComponent("worker-cancel-3-\(UUID().uuidString).pdf")
+        defer {
+            try? FileManager.default.removeItem(at: out1)
+            try? FileManager.default.removeItem(at: out2)
+            try? FileManager.default.removeItem(at: out3)
+        }
+
+        // Prime the worker and record its PID.
+        try await client.exportPDF(sceneData: sceneData, fonts: resolvedFonts, outputURL: out1, preview: true, engineRoot: engineRoot)
+        let rawPidBefore = await client.workerProcessIdentifier
+        let pidBefore = try XCTUnwrap(rawPidBefore)
+
+        // Start a render and cancel it immediately; worker must stay alive with the same PID.
+        let cancelledTask = Task {
+            try await client.exportPDF(sceneData: sceneData, fonts: resolvedFonts, outputURL: out2, preview: true, engineRoot: engineRoot)
+        }
+        cancelledTask.cancel()
+        do {
+            try await cancelledTask.value
+        } catch is CancellationError {
+            // Expected when cancelled before or during the exchange.
+        }
+
+        let rawPidAfterCancel = await client.workerProcessIdentifier
+        let pidAfterCancel = try XCTUnwrap(rawPidAfterCancel)
+        XCTAssertEqual(pidAfterCancel, pidBefore, "Cancelling a render must not kill and restart render-worker")
+
+        // Next render must reuse the exact same worker PID and succeed.
+        try await client.exportPDF(sceneData: sceneData, fonts: resolvedFonts, outputURL: out3, preview: true, engineRoot: engineRoot)
+        let rawPidAfterNext = await client.workerProcessIdentifier
+        let pidAfterNext = try XCTUnwrap(rawPidAfterNext)
+        XCTAssertEqual(pidAfterNext, pidBefore)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: out3.path))
+        await client.close()
+    }
+
+    func testPiggybackedDiagnosticsReturnedOnRenderSuccessAndSyntaxError() async throws {
+        let engineRoot = try XCTUnwrap(CtexDiagnosticsService.resolveEngineRootURL())
+        try XCTSkipUnless(
+            NativeRenderWorkerClient.isAvailable(engineRoot: engineRoot),
+            "render-worker binary not built"
+        )
+
+        let service = NodePreviewRenderService()
+        let outURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("woodblock-piggyback-diag-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: outURL) }
+
+        // 1. Valid document with a second unused missing installed font setup: render succeeds and piggybacks the font warning.
+        let validWithMissingFont = """
+        \\setup[font][
+          main[installed:{Songti TC};];
+          extra[installed:{__DefinitelyNonExistentFontName__};];
+        ]
+        \\setup[geometry][width:646; height:414;]
+        \\setup[layout][format:.page; grid[cols:8; rows:18;]; text[full[normal[font:.main;];];];]
+        \\begin{document}
+        天地玄黃。
+        \\end{document}
+        """
+        let output = try await service.renderPDFPreview(
+            ctexSource: validWithMissingFont,
+            activeFileURL: nil,
+            projectRoot: nil,
+            outputURL: outURL
+        )
+        XCTAssertTrue(
+            output.problems.contains { $0.message.contains("__DefinitelyNonExistentFontName__") },
+            "Expected piggybacked missing-font problem in PreviewRenderOutput.problems"
+        )
+
+        // 2. Syntax error: render throws PreviewRenderError.engineFailed carrying structured problems with line number.
+        let brokenSource = """
+        \\setup[font][main[installed:{Songti TC};];]
+        \\begin{document}
+        \\dcol{unclosed brace
+        \\end{document}
+        """
+        do {
+            _ = try await service.renderPDFPreview(
+                ctexSource: brokenSource,
+                activeFileURL: nil,
+                projectRoot: nil,
+                outputURL: outURL
+            )
+            XCTFail("Expected syntax error to throw PreviewRenderError.engineFailed")
+        } catch let PreviewRenderError.engineFailed(message, problems) {
+            XCTAssertFalse(message.isEmpty)
+            XCTAssertFalse(problems.isEmpty, "Expected structured CtexProblem on render syntax error")
+            XCTAssertEqual(problems.first?.severity, .error)
+        } catch {
+            XCTFail("Expected PreviewRenderError.engineFailed, got \(error)")
+        }
+
+        // 3. When preview pane is visible, scheduleDiagnostics skips standalone JS run; when collapsed, it runs.
+        let doc = CtexDocument()
+        doc.state.isPreviewPaneVisible = true
+        doc.state.updateText(brokenSource)
+        try await Task.sleep(nanoseconds: 350_000_000)
+        // Quick local regex problems may be empty or immediate, while standalone JS diagnostics were skipped.
+        doc.state.applyPiggybackedDiagnostics([
+            CtexProblem(id: "piggy-1", severity: .error, source: "parser", file: "main.ctex", lineNumber: 3, column: nil, message: "Unclosed")
+        ])
+        XCTAssertEqual(doc.state.problems.map(\.id), ["piggy-1"])
+
+        // Collapsing preview pane resumes standalone diagnostics.
+        doc.state.isPreviewPaneVisible = false
+        try await Task.sleep(nanoseconds: 500_000_000)
+        XCTAssertTrue(
+            doc.state.problems.contains { $0.severity == .error && $0.id != "piggy-1" },
+            "Collapsing preview pane should resume standalone JS diagnostics"
+        )
+    }
+
+    func testMeipiSidenoteSidetextAndPostNoteBodySourceSyncInIncludedFile() async throws {
+        let projectDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("woodblock-note-sync-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: projectDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: projectDir) }
+
+        let mainURL = projectDir.appendingPathComponent("main.ctex")
+        let chapterURL = projectDir.appendingPathComponent("chapter.ctex")
+
+        let mainSource = """
+        \\setup[font][main[installed:{Songti TC};];]
+        \\setup[geometry][width:646; height:414;]
+        \\setup[layout][format:.page; grid[cols:8; rows:18;]; text[full[normal[font:.main;];];];]
+        \\setup[meipi][rows: 4;]
+        \\setup[sidetext][rowratio: 2.5;]
+        \\setup[sidenote][rowratio: 2.5;]
+        \\include{chapter.ctex}
+        """
+        let chapterSource = """
+        % header comment
+        天\\meipi{眉批甲}地\\sidenote{旁註乙}\\sidetext[r:{右文}; l:{左文};]{玄黃}宇宙。
+        """
+        try mainSource.write(to: mainURL, atomically: true, encoding: .utf8)
+        try chapterSource.write(to: chapterURL, atomically: true, encoding: .utf8)
+
+        let outURL = projectDir.appendingPathComponent("preview.pdf")
+        let service = NodePreviewRenderService()
+        let output = try await service.renderPDFPreview(
+            ctexSource: mainSource,
+            activeFileURL: mainURL,
+            projectRoot: projectDir,
+            outputURL: outURL
+        )
+        let geom = output.syncGeometry
+        let nsChapter = chapterSource as NSString
+
+        // Verify exact file + UTF-16 (from, to) for meipi ("批"), sidenote ("註"),
+        // sidetext right ("文"), sidetext left ("左"), and post-note body ("宇").
+        let expectedChars = ["批", "註", "文", "左", "宇"]
+        for ch in expectedChars {
+            let expectedRange = nsChapter.range(of: ch)
+            XCTAssertNotEqual(expectedRange.location, NSNotFound)
+            let expectedEnd = NSMaxRange(expectedRange)
+            let matched = geom.first { item in
+                item.text == ch
+                    && item.file == "chapter.ctex"
+                    && item.from == expectedRange.location
+                    && item.to == expectedEnd
+            }
+            let candidates = geom.filter { $0.text == ch }
+            XCTAssertNotNil(
+                matched,
+                "Expected syncGeometry entry for '\(ch)' in chapter.ctex at UTF-16 \(expectedRange); got: \(candidates)"
+            )
+        }
     }
 }

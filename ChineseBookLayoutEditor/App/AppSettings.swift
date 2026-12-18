@@ -47,7 +47,7 @@ enum WindowToolbarStyle: String, CaseIterable, Sendable {
 @MainActor
 final class AppSettings {
     static let shared = AppSettings()
-    static let defaultCJKVFontName = "PlangothicP1"
+    static let defaultCJKVFontName = "HiraginoSans-W3"
 
     private enum Keys {
         static let editorFontName = "settings.editor.fontName"
@@ -143,14 +143,19 @@ final class AppSettings {
         }
 
         var cascadeDescriptors: [NSFontDescriptor] = []
-        if !editorCJKVFontName.isEmpty, NSFont(name: editorCJKVFontName, size: editorFontSize) != nil {
-            cascadeDescriptors.append(NSFontDescriptor(name: editorCJKVFontName, size: editorFontSize))
-            if editorCJKVFontName.hasPrefix("Plangothic"),
-               editorCJKVFontName != "PlangothicP2",
-               NSFont(name: "PlangothicP2", size: editorFontSize) != nil {
-                cascadeDescriptors.append(NSFontDescriptor(name: "PlangothicP2", size: editorFontSize))
-            }
+        var addedNames: Set<String> = []
+        func appendCascade(_ name: String) {
+            guard !name.isEmpty,
+                  !addedNames.contains(name),
+                  NSFont(name: name, size: editorFontSize) != nil else { return }
+            cascadeDescriptors.append(NSFontDescriptor(name: name, size: editorFontSize))
+            addedNames.insert(name)
         }
+
+        appendCascade(editorCJKVFontName)
+        // Always append PlangothicP1/P2 as supplementary CJK Extension A-I fallback.
+        appendCascade("PlangothicP1")
+        appendCascade("PlangothicP2")
 
         guard !cascadeDescriptors.isEmpty else { return baseFont }
         let descriptor = baseFont.fontDescriptor.addingAttributes([

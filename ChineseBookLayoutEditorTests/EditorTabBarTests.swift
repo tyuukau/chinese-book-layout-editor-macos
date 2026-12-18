@@ -259,8 +259,17 @@ final class EditorTabBarTests: XCTestCase {
         try Data("\\section{4}\n".utf8).write(to: fourthURL)
         try doc.switchToProjectFile(at: fourthURL)
 
-        try await Task.sleep(nanoseconds: 250_000_000)
-        bar.layoutSubtreeIfNeeded()
+        // Wait for the state observation rebuild and 0.15s scroll animation to complete.
+        for _ in 0..<20 {
+            try await Task.sleep(nanoseconds: 50_000_000)
+            bar.layoutSubtreeIfNeeded()
+            let docWidth = bar.tabScrollView.documentView?.frame.width ?? 0
+            let visible = bar.tabScrollView.documentVisibleRect
+            let maxScrollX = max(0, docWidth - visible.width)
+            if maxScrollX > 40, abs(visible.minX - maxScrollX) <= 1.0 {
+                break
+            }
+        }
 
         let docWidth = bar.tabScrollView.documentView?.frame.width ?? 0
         let visible = bar.tabScrollView.documentVisibleRect
@@ -269,5 +278,63 @@ final class EditorTabBarTests: XCTestCase {
         XCTAssertEqual(visible.minX, maxScrollX, accuracy: 1.0, "Overflowing new tab should scroll all the way to the right dead end")
         XCTAssertTrue(bar.hasLeadingOverflowFade)
         XCTAssertFalse(bar.hasTrailingOverflowFade)
+    }
+
+    func testDirectHorizontalDragReordersUnequalWidthTabsWithoutPingPongOrRebuild() throws {
+        let names = [
+            "a.ctex",
+            "very_long_chapter_title_01.ctex",
+            "b.ctex"
+        ]
+        let doc = try makeDocumentWithBuffers(names: names)
+        let idA = doc.state.openBuffers[0].id
+        let idLong = doc.state.openBuffers[1].id
+        let idB = doc.state.openBuffers[2].id
+
+        var actions = EditorTabBarActions()
+        actions.onReorder = { sourceID, targetID in
+            doc.state.moveBuffer(id: sourceID, toID: targetID)
+        }
+
+        let bar = EditorTabBarView(state: doc.state, actions: actions, style: .compactToolbar)
+        bar.frame = NSRect(x: 0, y: 0, width: 500, height: EditorTabBarView.compactHeight)
+        bar.layoutSubtreeIfNeeded()
+
+        let initialViewIDs = bar.tabViewObjectIdentifiers
+        XCTAssertEqual(initialViewIDs.count, 3)
+
+        // Begin dragging short tab "a.ctex" to the right across the wide middle tab.
+        bar.beginDragForTesting(bufferID: idA, grabOffsetX: 10)
+        XCTAssertTrue(bar.isDraggingTab)
+
+        // Drag past the midpoint of the wide tab (~220pt in stack), then nudge 2pt back (must not ping-pong).
+        bar.updateDragForTesting(toXInStack: 220)
+        bar.updateDragForTesting(toXInStack: 218)
+
+        // Verify the actual NSView frame moved along with the pointer (so NSGlassEffectView + text move too).
+        let draggedFrame = try XCTUnwrap(bar.tabFrameInContainer(for: idA))
+        XCTAssertEqual(draggedFrame.minX, 208, accuracy: 1.0)
+        let displacedLongFrame = try XCTUnwrap(bar.tabFrameInContainer(for: idLong))
+        XCTAssertEqual(displacedLongFrame.minX, 0, accuracy: 1.0)
+
+        // During drag, views must NOT be destroyed and recreated.
+        XCTAssertEqual(bar.tabViewObjectIdentifiers, initialViewIDs)
+
+        // Release drag: commits reorder cleanly.
+        bar.endDragForTesting()
+        XCTAssertFalse(bar.isDraggingTab)
+        XCTAssertEqual(doc.state.openBuffers.map(\.id), [idLong, idA, idB])
+
+        // Wide tab must be able to move all the way past narrower trailing tabs to the last slot.
+        bar.beginDragForTesting(bufferID: idLong, grabOffsetX: 20)
+        bar.updateDragForTesting(toXInStack: 500)
+        bar.endDragForTesting()
+        XCTAssertEqual(doc.state.openBuffers.map(\.id), [idA, idB, idLong])
+
+        // Wide tab must also be able to move all the way before narrower leading tabs to the first slot.
+        bar.beginDragForTesting(bufferID: idLong, grabOffsetX: 20)
+        bar.updateDragForTesting(toXInStack: 0)
+        bar.endDragForTesting()
+        XCTAssertEqual(doc.state.openBuffers.map(\.id), [idLong, idA, idB])
     }
 }

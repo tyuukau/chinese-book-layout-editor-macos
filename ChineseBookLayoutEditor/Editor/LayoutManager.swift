@@ -27,7 +27,7 @@ final class LayoutManager: NSLayoutManager, ValidationIgnorable, NSLayoutManager
     private var cachedDefaultBaselineOffset: CGFloat = 12
 
     var lineHeight: CGFloat {
-        lineHeightMultiple * cachedDefaultLineHeight
+        ceil(lineHeightMultiple * cachedDefaultLineHeight)
     }
 
     var baselineOffset: CGFloat {
@@ -38,6 +38,7 @@ final class LayoutManager: NSLayoutManager, ValidationIgnorable, NSLayoutManager
 
     override init() {
         super.init()
+        self.usesFontLeading = false
         self.delegate = self
         self.cachedDefaultLineHeight = defaultLineHeight(for: textFont)
         self.cachedDefaultBaselineOffset = defaultBaselineOffset(for: textFont)

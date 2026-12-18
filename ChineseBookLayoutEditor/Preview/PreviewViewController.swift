@@ -411,6 +411,13 @@ final class PreviewViewController: NSViewController {
                 try? FileManager.default.removeItem(at: outputPDFURL)
                 guard !Task.isCancelled, self.renderGeneration == generation else { return }
                 self.document.state.previewErrorMessage = error.localizedDescription
+                if previewAssetURL == nil {
+                    if case let PreviewRenderError.engineFailed(_, problems) = error {
+                        self.document.state.applyPiggybackedDiagnostics(problems)
+                    } else {
+                        self.document.state.scheduleDiagnostics(debounceMs: 0, force: true)
+                    }
+                }
             }
         }
     }
@@ -425,6 +432,7 @@ final class PreviewViewController: NSViewController {
         document.state.lastRenderTimestamp = Date()
         if !isAssetPreview {
             document.state.applySceneInspectorItems(output.inspectorItems)
+            document.state.applyPiggybackedDiagnostics(output.problems)
         }
 
         if (!metrics.isEmpty && (output.pdfURL != nil || !output.pageKeys.isEmpty)), let pdfCoordinator {

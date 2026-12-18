@@ -31,8 +31,6 @@ final class EditorTabBarView: NSView {
     private static let leadingFadeWidth: CGFloat = 16
     private static let trailingFadeWidth: CGFloat = 28
 
-    fileprivate static let dragPasteboardType = NSPasteboard.PasteboardType("com.tyuukau.cble.editorTabID")
-
     let state: CtexDocumentState
     let actions: EditorTabBarActions
     let style: EditorTabBarStyle
@@ -42,7 +40,7 @@ final class EditorTabBarView: NSView {
 
     private let scrollView = TabStripScrollView()
     private let documentView = FlippedTabDocumentView()
-    private let tabStack = NSStackView()
+    private let tabContainer = FlippedTabDocumentView()
     private let dividerOverlay = TabBarContinuousDividerOverlayView()
     private let scrollFadeMaskLayer: CAGradientLayer = {
         let layer = CAGradientLayer()
@@ -60,6 +58,19 @@ final class EditorTabBarView: NSView {
     private var endLiveScrollObserver: (any NSObjectProtocol)?
     private var windowResignKeyObserver: (any NSObjectProtocol)?
     private var menuHandlers: [Int: () -> Void] = [:]
+
+    private struct TabDragSession {
+        let originalIndex: Int
+        let initialBufferIDs: [UUID]
+        let initialFrames: [NSRect]
+        let grabOffsetX: CGFloat
+        var order: [Int]
+        var currentSlotIndex: Int
+        var draggedOriginX: CGFloat
+        var targetXByOriginalIndex: [CGFloat]
+    }
+    private var dragSession: TabDragSession?
+    private var isSettlingDrag = false
 
     var tabScrollView: NSScrollView { scrollView }
     private(set) var hasLeadingOverflowFade = false
@@ -86,6 +97,12 @@ final class EditorTabBarView: NSView {
     }
     var activeTabDividerRangeInBar: ClosedRange<CGFloat>? {
         dividerOverlay.activeTabRange
+    }
+    var isDraggingTab: Bool {
+        dragSession != nil
+    }
+    var tabViewObjectIdentifiers: [ObjectIdentifier] {
+        tabViews.map { ObjectIdentifier($0) }
     }
 
     private var barHeight: CGFloat {
@@ -245,16 +262,10 @@ final class EditorTabBarView: NSView {
         documentView.frame = NSRect(x: 0, y: 0, width: 0, height: Self.stripHeight)
         documentView.allowsMouseDownToMoveWindow = (style == .compactToolbar)
 
-        tabStack.orientation = .horizontal
-        tabStack.alignment = .centerY
-        tabStack.spacing = 0
-        tabStack.translatesAutoresizingMaskIntoConstraints = false
-        documentView.addSubview(tabStack)
-        NSLayoutConstraint.activate([
-            tabStack.leadingAnchor.constraint(equalTo: documentView.leadingAnchor, constant: Self.stripHorizontalPadding),
-            tabStack.topAnchor.constraint(equalTo: documentView.topAnchor),
-            tabStack.bottomAnchor.constraint(equalTo: documentView.bottomAnchor)
-        ])
+        tabContainer.translatesAutoresizingMaskIntoConstraints = true
+        tabContainer.frame = NSRect(x: Self.stripHorizontalPadding, y: 0, width: 0, height: Self.stripHeight)
+        tabContainer.allowsMouseDownToMoveWindow = (style == .compactToolbar)
+        documentView.addSubview(tabContainer)
 
         scrollView.documentView = documentView
         addSubview(scrollView)
@@ -342,7 +353,6 @@ final class EditorTabBarView: NSView {
 
     private func clearTabViews() {
         for view in tabViews {
-            tabStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
         tabViews.removeAll()
@@ -351,6 +361,7 @@ final class EditorTabBarView: NSView {
     }
 
     private func rebuildTabs() {
+        guard dragSession == nil, !isSettlingDrag else { return }
         let buffers = state.openBuffers
         clearTabViews()
 
@@ -367,6 +378,7 @@ final class EditorTabBarView: NSView {
         let hasCleanBuffers = buffers.contains { !$0.isDirty }
         let hasAnyDirtyBuffers = state.hasDirtyBuffers
 
+        var cursorX: CGFloat = 0
         for (index, buffer) in buffers.enumerated() {
             let isActive = buffer.id == state.activeBufferID
             let isNextTabActive = index + 1 < buffers.count && buffers[index + 1].id == state.activeBufferID
@@ -380,19 +392,25 @@ final class EditorTabBarView: NSView {
                 canCloseOthers: buffers.count > 1,
                 hasCleanBuffers: hasCleanBuffers,
                 hasAnyDirtyBuffers: hasAnyDirtyBuffers,
-                actions: actions
+                actions: actions,
+                dragHandler: self
             )
-            tabStack.addArrangedSubview(itemView)
+            itemView.translatesAutoresizingMaskIntoConstraints = true
+            let tabWidth = ceil(itemView.fittingSize.width)
+            itemView.frame = NSRect(x: cursorX, y: 0, width: tabWidth, height: Self.stripHeight)
+            itemView.layoutSubtreeIfNeeded()
+            tabContainer.addSubview(itemView)
             tabViews.append(itemView)
+            cursorX += tabWidth
             if isActive {
                 activeTabView = itemView
             }
         }
 
+        tabContainer.frame = NSRect(x: Self.stripHorizontalPadding, y: 0, width: cursorX, height: Self.stripHeight)
         if abs(documentView.frame.height - Self.stripHeight) > 0.5 {
             documentView.frame.size.height = Self.stripHeight
         }
-        tabStack.layoutSubtreeIfNeeded()
         updateDocumentWidth()
 
         let activeChanged = state.activeBufferID != lastActiveBufferID
@@ -487,13 +505,230 @@ final class EditorTabBarView: NSView {
     // MARK: - Centralized Hover Tracking
 
     private func updateHoverForCurrentPointerLocation() {
-        guard let window, window.isKeyWindow, !scrollView.isHidden else {
+        guard dragSession == nil, !isSettlingDrag, let window, window.isKeyWindow, !scrollView.isHidden else {
             clearHoverState()
             return
         }
         let pointInWindow = window.mouseLocationOutsideOfEventStream
         let pointInBar = convert(pointInWindow, from: nil)
         reconcileHover(forPointInBar: pointInBar)
+    }
+
+    // MARK: - Direct Horizontal Tab Drag Reorder
+
+    fileprivate func beginTabDrag(_ item: EditorTabItemView, startPointInWindow: NSPoint, currentPointInWindow: NSPoint) {
+        let startInStack = tabContainer.convert(startPointInWindow, from: nil)
+        let currentInStack = tabContainer.convert(currentPointInWindow, from: nil)
+        beginTabDrag(item, grabOffsetX: startInStack.x - item.frame.minX, currentXInStack: currentInStack.x)
+    }
+
+    fileprivate func updateTabDrag(currentPointInWindow: NSPoint) {
+        let currentInStack = tabContainer.convert(currentPointInWindow, from: nil)
+        updateTabDrag(toXInStack: currentInStack.x, animated: true)
+    }
+
+    fileprivate func endTabDrag() {
+        finishTabDrag(animated: true)
+    }
+
+    func beginDragForTesting(bufferID: UUID, grabOffsetX: CGFloat = 10) {
+        guard let item = tabViews.first(where: { $0.bufferID == bufferID }) else { return }
+        beginTabDrag(item, grabOffsetX: grabOffsetX, currentXInStack: item.frame.minX + grabOffsetX)
+    }
+
+    func updateDragForTesting(toXInStack x: CGFloat) {
+        updateTabDrag(toXInStack: x, animated: false)
+    }
+
+    func endDragForTesting() {
+        finishTabDrag(animated: false)
+    }
+
+    func tabFrameInContainer(for bufferID: UUID) -> NSRect? {
+        tabViews.first(where: { $0.bufferID == bufferID })?.frame
+    }
+
+    private func beginTabDrag(_ item: EditorTabItemView, grabOffsetX: CGFloat, currentXInStack: CGFloat) {
+        guard dragSession == nil, !isSettlingDrag, tabViews.count > 1,
+              let originalIndex = tabViews.firstIndex(where: { $0 === item }) else {
+            return
+        }
+        clearHoverState()
+
+        let initialFrames = tabViews.map(\.frame)
+        let initialBufferIDs = tabViews.map(\.bufferID)
+        let order = Array(0..<tabViews.count)
+        let targetX = initialFrames.map(\.minX)
+
+        for tab in tabViews {
+            tab.setTrailingSeparatorHiddenForHover(true)
+        }
+        // Elevate dragged tab above sibling views so its pill & text render on top.
+        tabContainer.addSubview(item, positioned: .above, relativeTo: nil)
+
+        dragSession = TabDragSession(
+            originalIndex: originalIndex,
+            initialBufferIDs: initialBufferIDs,
+            initialFrames: initialFrames,
+            grabOffsetX: grabOffsetX,
+            order: order,
+            currentSlotIndex: originalIndex,
+            draggedOriginX: initialFrames[originalIndex].minX,
+            targetXByOriginalIndex: targetX
+        )
+
+        updateTabDrag(toXInStack: currentXInStack, animated: false)
+    }
+
+    private func updateTabDrag(toXInStack pointerXInStack: CGFloat, animated: Bool) {
+        guard var session = dragSession else { return }
+        let draggedIdx = session.originalIndex
+        let draggedWidth = session.initialFrames[draggedIdx].width
+        let totalWidth = session.initialFrames.reduce(CGFloat(0)) { $0 + $1.width }
+        let clampedOriginX = min(max(0, pointerXInStack - session.grabOffsetX), max(0, totalWidth - draggedWidth))
+        session.draggedOriginX = clampedOriginX
+
+        let draggedMinX = clampedOriginX
+        let draggedMaxX = clampedOriginX + draggedWidth
+        var didSwap = false
+
+        // Move right when dragged trailing edge crosses right neighbor's midpoint.
+        // Because left swaps check dragged leading edge against left neighbor's midpoint,
+        // the forward/reverse threshold is the exact same x (zero ping-pong) and works
+        // even when a wide tab is dragged past a narrower first or last tab.
+        while session.currentSlotIndex + 1 < session.order.count {
+            let rightOrigIdx = session.order[session.currentSlotIndex + 1]
+            let rightMinX = session.targetXByOriginalIndex[rightOrigIdx]
+            let rightMidX = rightMinX + session.initialFrames[rightOrigIdx].width / 2
+            if draggedMaxX > rightMidX {
+                session.order.swapAt(session.currentSlotIndex, session.currentSlotIndex + 1)
+                session.currentSlotIndex += 1
+                recomputeTargetOrigins(&session)
+                didSwap = true
+            } else {
+                break
+            }
+        }
+
+        // Move left when dragged leading edge crosses left neighbor's midpoint.
+        while session.currentSlotIndex > 0 {
+            let leftOrigIdx = session.order[session.currentSlotIndex - 1]
+            let leftMinX = session.targetXByOriginalIndex[leftOrigIdx]
+            let leftMidX = leftMinX + session.initialFrames[leftOrigIdx].width / 2
+            if draggedMinX < leftMidX {
+                session.order.swapAt(session.currentSlotIndex, session.currentSlotIndex - 1)
+                session.currentSlotIndex -= 1
+                recomputeTargetOrigins(&session)
+                didSwap = true
+            } else {
+                break
+            }
+        }
+
+        dragSession = session
+
+        // Move the actual NSView frame so live NSGlassEffectView pill + text track the cursor at 120 Hz.
+        let draggedView = tabViews[draggedIdx]
+        draggedView.setFrameOrigin(NSPoint(x: clampedOriginX, y: 0))
+
+        // Smoothly slide displaced neighbor NSViews into their new slots.
+        if didSwap {
+            if animated {
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0.18
+                    context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.2, 1.0)
+                    context.allowsImplicitAnimation = true
+                    for origIdx in session.order where origIdx != draggedIdx {
+                        let targetX = session.targetXByOriginalIndex[origIdx]
+                        tabViews[origIdx].animator().setFrameOrigin(NSPoint(x: targetX, y: 0))
+                    }
+                } completionHandler: { [weak self] in
+                    MainActor.assumeIsolated {
+                        self?.updateStripVisuals()
+                    }
+                }
+            } else {
+                for origIdx in session.order where origIdx != draggedIdx {
+                    let targetX = session.targetXByOriginalIndex[origIdx]
+                    tabViews[origIdx].setFrameOrigin(NSPoint(x: targetX, y: 0))
+                }
+            }
+        }
+
+        // Gently auto-scroll if dragging near leading/trailing edges of an overflowing strip.
+        autoScrollDuringDrag(draggedMinX: clampedOriginX, draggedMaxX: clampedOriginX + draggedWidth)
+        updateStripVisuals()
+    }
+
+    private func recomputeTargetOrigins(_ session: inout TabDragSession) {
+        var cursorX: CGFloat = 0
+        for origIdx in session.order {
+            session.targetXByOriginalIndex[origIdx] = cursorX
+            cursorX += session.initialFrames[origIdx].width
+        }
+    }
+
+    private func autoScrollDuringDrag(draggedMinX: CGFloat, draggedMaxX: CGFloat) {
+        let visible = scrollView.documentVisibleRect
+        let maxScrollX = max(0, documentView.frame.width - visible.width)
+        guard maxScrollX > 0 else { return }
+        let docMinX = draggedMinX + Self.stripHorizontalPadding
+        let docMaxX = draggedMaxX + Self.stripHorizontalPadding
+        let edgeMargin: CGFloat = 20
+        var newOriginX = visible.minX
+        if docMaxX > visible.maxX - edgeMargin {
+            newOriginX = min(maxScrollX, visible.minX + 10)
+        } else if docMinX < visible.minX + edgeMargin {
+            newOriginX = max(0, visible.minX - 10)
+        }
+        if abs(newOriginX - visible.minX) > 0.5 {
+            scrollView.contentView.setBoundsOrigin(NSPoint(x: newOriginX, y: 0))
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+        }
+    }
+
+    private func finishTabDrag(animated: Bool) {
+        guard let session = dragSession else { return }
+        let draggedIdx = session.originalIndex
+        let draggedView = tabViews[draggedIdx]
+        let finalX = session.targetXByOriginalIndex[draggedIdx]
+        let moved = session.currentSlotIndex != session.originalIndex
+        let sourceID = session.initialBufferIDs[session.originalIndex]
+        let targetID = session.initialBufferIDs[session.currentSlotIndex]
+
+        if !animated {
+            draggedView.setFrameOrigin(NSPoint(x: finalX, y: 0))
+            finalizeTabDrag(moved: moved, sourceID: sourceID, targetID: targetID)
+            return
+        }
+
+        isSettlingDrag = true
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.15
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.2, 1.0)
+            context.allowsImplicitAnimation = true
+            draggedView.animator().setFrameOrigin(NSPoint(x: finalX, y: 0))
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                self?.finalizeTabDrag(moved: moved, sourceID: sourceID, targetID: targetID)
+            }
+        }
+        updateStripVisuals()
+    }
+
+    private func finalizeTabDrag(moved: Bool, sourceID: UUID, targetID: UUID) {
+        for tab in tabViews {
+            tab.setTrailingSeparatorHiddenForHover(false)
+        }
+        dragSession = nil
+        isSettlingDrag = false
+        if moved {
+            actions.onReorder(sourceID, targetID)
+            rebuildTabs()
+        } else {
+            updateStripVisuals()
+            updateHoverForCurrentPointerLocation()
+        }
     }
 
     func reconcileHover(forPointInBar pointInBar: NSPoint?) {
@@ -508,7 +743,7 @@ final class EditorTabBarView: NSView {
             return
         }
 
-        let pointInStack = tabStack.convert(pointInBar, from: self)
+        let pointInStack = tabContainer.convert(pointInBar, from: self)
         let matchedTab = tabViews.first { $0.frame.contains(pointInStack) }
 
         if hoveredTabView !== matchedTab {
@@ -549,7 +784,7 @@ final class EditorTabBarView: NSView {
     }
 
     private func updateDocumentWidth() {
-        let contentWidth = tabStack.fittingSize.width + Self.stripHorizontalPadding * 2
+        let contentWidth = tabContainer.frame.width + Self.stripHorizontalPadding * 2
         let minWidth = scrollView.bounds.width
         let width = max(minWidth, contentWidth)
         let height = max(Self.stripHeight, scrollView.contentView.bounds.height)
@@ -774,7 +1009,7 @@ private final class TabBarContinuousDividerOverlayView: NSView {
 // MARK: - EditorTabItemView
 
 @MainActor
-private final class EditorTabItemView: NSView, NSDraggingSource {
+private final class EditorTabItemView: NSView {
     private static let separatorHeight: CGFloat = 16
     private static let innerPillHeight: CGFloat = EditorTabBarView.stripHeight - EditorTabBarView.pillVerticalInset * 2
 
@@ -786,6 +1021,7 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
     private let hasCleanBuffers: Bool
     private let hasAnyDirtyBuffers: Bool
     private let actions: EditorTabBarActions
+    private weak var dragHandler: EditorTabBarView?
 
     private let titleLabel = NSTextField(labelWithString: "")
     private let dirtyDot = NSView()
@@ -808,7 +1044,7 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
         return pillBackgroundView.layer?.cornerRadius ?? EditorTabBarView.innerPillCornerRadius
     }
     private(set) var isHovered = false
-    private var mouseDownPoint: NSPoint?
+    private var mouseDownPointInWindow: NSPoint?
     private var didStartDrag = false
     private var contextMenuHandlers: [Int: () -> Void] = [:]
 
@@ -822,7 +1058,8 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
         canCloseOthers: Bool,
         hasCleanBuffers: Bool,
         hasAnyDirtyBuffers: Bool,
-        actions: EditorTabBarActions
+        actions: EditorTabBarActions,
+        dragHandler: EditorTabBarView?
     ) {
         self.buffer = buffer
         self.isActive = isActive
@@ -832,10 +1069,10 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
         self.hasCleanBuffers = hasCleanBuffers
         self.hasAnyDirtyBuffers = hasAnyDirtyBuffers
         self.actions = actions
+        self.dragHandler = dragHandler
         super.init(frame: .zero)
         self.toolTip = tooltip
         setupViews(title: title)
-        registerForDraggedTypes([EditorTabBarView.dragPasteboardType])
     }
 
     @available(*, unavailable)
@@ -1092,68 +1329,38 @@ private final class EditorTabItemView: NSView, NSDraggingSource {
             super.mouseDown(with: event)
             return
         }
-        mouseDownPoint = location
+        mouseDownPointInWindow = event.locationInWindow
         didStartDrag = false
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let start = mouseDownPoint, !didStartDrag else { return }
-        let current = convert(event.locationInWindow, from: nil)
-        if hypot(current.x - start.x, current.y - start.y) < 4 {
-            return
+        guard let start = mouseDownPointInWindow else { return }
+        let current = event.locationInWindow
+        if !didStartDrag {
+            if hypot(current.x - start.x, current.y - start.y) < 4 {
+                return
+            }
+            didStartDrag = true
+            dragHandler?.beginTabDrag(self, startPointInWindow: start, currentPointInWindow: current)
+        } else {
+            dragHandler?.updateTabDrag(currentPointInWindow: current)
         }
-        didStartDrag = true
-        let pasteboardItem = NSPasteboardItem()
-        pasteboardItem.setString(buffer.id.uuidString, forType: EditorTabBarView.dragPasteboardType)
-        let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
-        draggingItem.setDraggingFrame(bounds, contents: snapshotImage())
-        beginDraggingSession(with: [draggingItem], event: event, source: self)
     }
 
     override func mouseUp(with event: NSEvent) {
         defer {
-            mouseDownPoint = nil
+            mouseDownPointInWindow = nil
             didStartDrag = false
         }
-        guard !didStartDrag else { return }
+        if didStartDrag {
+            dragHandler?.endTabDrag()
+            return
+        }
         let location = convert(event.locationInWindow, from: nil)
         let closeRect = closeButton.convert(closeButton.bounds, to: self)
         if bounds.contains(location) && !closeRect.contains(location) {
             actions.onActivate(buffer.id)
         }
-    }
-
-    private func snapshotImage() -> NSImage {
-        let image = NSImage(size: bounds.size)
-        guard let rep = bitmapImageRepForCachingDisplay(in: bounds) else { return image }
-        cacheDisplay(in: bounds, to: rep)
-        image.addRepresentation(rep)
-        return image
-    }
-
-    func draggingSession(
-        _ session: NSDraggingSession,
-        sourceOperationMaskFor context: NSDraggingContext
-    ) -> NSDragOperation {
-        context == .withinApplication ? .move : []
-    }
-
-    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        guard let rawID = sender.draggingPasteboard.string(forType: EditorTabBarView.dragPasteboardType),
-              let draggingID = UUID(uuidString: rawID),
-              draggingID != buffer.id else {
-            return []
-        }
-        actions.onReorder(draggingID, buffer.id)
-        return .move
-    }
-
-    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        sender.draggingPasteboard.string(forType: EditorTabBarView.dragPasteboardType) != nil ? .move : []
-    }
-
-    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        true
     }
 
     // MARK: - Context Menu

@@ -19,6 +19,7 @@ final class EditorTextView: NSTextView {
     }
 
     private var isBatchingTypography = false
+    private var currentParagraphStyle: NSParagraphStyle = NSParagraphStyle.default
 
     func updateTypography(
         font: NSFont,
@@ -209,8 +210,34 @@ final class EditorTextView: NSTextView {
 
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting stillSelectingFlag: Bool) {
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelectingFlag)
+        enforceBaseTypingAttributes()
         if highlightsCurrentLines {
             setNeedsDisplay(visibleRect, avoidAdditionalLayout: true)
+        }
+    }
+
+    private func enforceBaseTypingAttributes() {
+        var typing = typingAttributes
+        var changed = false
+        if (typing[.font] as? NSFont) != editorFont {
+            typing[.font] = editorFont
+            changed = true
+        }
+        if (typing[.paragraphStyle] as? NSParagraphStyle) != currentParagraphStyle {
+            typing[.paragraphStyle] = currentParagraphStyle
+            changed = true
+        }
+        let expectedLigature = usesLigatures ? 1 : 0
+        if (typing[.ligature] as? Int) != expectedLigature {
+            typing[.ligature] = expectedLigature
+            changed = true
+        }
+        if let theme, (typing[.foregroundColor] as? NSColor) != theme.text.color {
+            typing[.foregroundColor] = theme.text.color
+            changed = true
+        }
+        if changed {
+            typingAttributes = typing
         }
     }
 
@@ -254,15 +281,33 @@ final class EditorTextView: NSTextView {
     }
 
     func applyTypography() {
+        let clampedMultiple = max(0.8, lineHeightMultiple)
         if let customLM = layoutManager as? LayoutManager {
             customLM.textFont = editorFont
-            customLM.lineHeightMultiple = max(0.8, lineHeightMultiple)
+            customLM.lineHeightMultiple = clampedMultiple
+        }
+
+        let targetLineHeight: CGFloat
+        if let customLM = layoutManager as? LayoutManager {
+            targetLineHeight = customLM.lineHeight
+        } else {
+            let baseLineHeight = layoutManager?.defaultLineHeight(for: editorFont)
+                ?? ceil(editorFont.ascender - editorFont.descender)
+            targetLineHeight = ceil(clampedMultiple * baseLineHeight)
         }
 
         let paragraphStyle = NSMutableParagraphStyle()
         let spaceWidth = (" " as NSString).size(withAttributes: [.font: editorFont]).width
         paragraphStyle.tabStops = []
         paragraphStyle.defaultTabInterval = max(spaceWidth * CGFloat(max(1, tabWidth)), 8)
+        paragraphStyle.minimumLineHeight = targetLineHeight
+        paragraphStyle.maximumLineHeight = targetLineHeight
+        paragraphStyle.lineSpacing = 0
+        currentParagraphStyle = paragraphStyle
+
+        if let editorStorage = textStorage as? EditorTextStorage {
+            editorStorage.baseFont = editorFont
+        }
 
         font = editorFont
         defaultParagraphStyle = paragraphStyle
@@ -291,6 +336,8 @@ final class EditorTextView: NSTextView {
             if let theme {
                 layoutManager?.invalidateHighlight(theme: theme)
             }
+        } else if let layoutManager, let textContainer {
+            layoutManager.ensureLayout(for: textContainer)
         }
 
         enclosingScrollView?.verticalRulerView?.needsDisplay = true

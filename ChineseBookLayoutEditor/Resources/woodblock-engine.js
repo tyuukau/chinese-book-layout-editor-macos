@@ -7844,6 +7844,7 @@ ${getLineText(lines[cursor])}`;
       commandName: "paragraph",
       textStyle: {},
       annotations: [],
+      noteCounters: { meipi: 0, sidenote: 0, sidetext: 0 },
       ...overrides
     };
   }
@@ -7917,6 +7918,7 @@ ${getLineText(lines[cursor])}`;
           if (!content) {
             throw createSyntaxError("\\sidetext requires braced base text.", lineNumber);
           }
+          const sidetextNoteIndex = context.noteCounters.sidetext++;
           const baseTokens = parseInlineText(
             content.value,
             lineNumber,
@@ -7932,6 +7934,7 @@ ${getLineText(lines[cursor])}`;
           }
           const sidetextSpan = {
             id: nextSidetextSpanId++,
+            noteIndex: sidetextNoteIndex,
             options,
             lineNumber
           };
@@ -7970,6 +7973,7 @@ ${getLineText(lines[cursor])}`;
             throw createSyntaxError("\\sidenote requires braced content with at least one renderable character.", lineNumber);
           }
           const entry = {
+            noteIndex: context.noteCounters.sidenote++,
             options,
             tokens: sidenoteTokens,
             lineNumber
@@ -8009,6 +8013,7 @@ ${getLineText(lines[cursor])}`;
             throw createSyntaxError("\\meipi requires braced content with at least one renderable character.", lineNumber);
           }
           const entry = {
+            noteIndex: context.noteCounters.meipi++,
             options,
             tokens: meipiTokens,
             lineNumber
@@ -8042,6 +8047,7 @@ ${getLineText(lines[cursor])}`;
               defaultTokenMeta: name === "dcol" ? { smallVariant: parseDoubleColumnVariant(opt, lineNumber) } : {},
               sizeVariant: context.sizeVariant,
               textStyle: context.textStyle,
+              noteCounters: context.noteCounters,
               commandName: `\\${name}`
             })
           });
@@ -11355,8 +11361,9 @@ ${getLineText(lines[cursor])}`;
         const anchorRightX = colLeft + colWidth;
         const anchorTopY = box.top;
         const anchorMidY = box.top + box.height * 0.5;
+        const origin = s.segment?.origin ?? null;
         for (const note of notes) {
-          entries.push({ note, normalColWidth, normalColRightX, anchorX, anchorRightX, anchorTopY, anchorMidY });
+          entries.push({ note, origin, normalColWidth, normalColRightX, anchorX, anchorRightX, anchorTopY, anchorMidY });
         }
       }
     }
@@ -11364,7 +11371,7 @@ ${getLineText(lines[cursor])}`;
     const placedBoxes = [];
     const placedBusRuns = [];
     const items = [];
-    for (const { note, normalColWidth, normalColRightX, anchorX, anchorRightX, anchorTopY, anchorMidY } of entries) {
+    for (const { note, origin, normalColWidth, normalColRightX, anchorX, anchorRightX, anchorTopY, anchorMidY } of entries) {
       const preset = note.options?.preset ? meipis?.[note.options.preset] : null;
       const cfg = { ...baseSetup, ...preset ?? {}, ...note.options ?? {} };
       const fontSize = cfg.size ?? 0.5 * fullFontSize;
@@ -11417,6 +11424,7 @@ ${getLineText(lines[cursor])}`;
       }
       placedBoxes.push(currentBox());
       const glyphs = [];
+      let glyphCharIndex = 0;
       for (let colIdx = 0; colIdx < columns.length; colIdx++) {
         const colCenterX = rightX - (colIdx + 0.5) * colWidth;
         const colTokens = columns[colIdx];
@@ -11424,6 +11432,7 @@ ${getLineText(lines[cursor])}`;
           const t2 = colTokens[rowIdx];
           glyphs.push({
             character: t2.content,
+            charIndex: glyphCharIndex++,
             trailingMarks: t2.trailingMarks ?? null,
             x: colCenterX,
             y: yTop + (rowIdx + 0.5) * cellHeight,
@@ -11471,7 +11480,9 @@ ${getLineText(lines[cursor])}`;
         headY: yTop,
         leaderPoints,
         linewidth: cfg.linewidth,
-        lineNumber: note.lineNumber
+        lineNumber: note.lineNumber,
+        origin,
+        noteIndex: note.noteIndex ?? null
       });
     }
     return items;
@@ -11537,6 +11548,8 @@ ${getLineText(lines[cursor])}`;
           if (activeRun) runs.push(activeRun);
           activeRun = {
             id: st.id,
+            noteIndex: st.noteIndex ?? null,
+            origin: s.segment?.origin ?? null,
             colKey,
             options: st.options,
             lineNumber: st.lineNumber,
@@ -11586,6 +11599,7 @@ ${getLineText(lines[cursor])}`;
           side,
           glyphs: chars.map((ch, i) => ({
             character: ch,
+            charIndex: i,
             x: centerX,
             y: startY + (i + 0.5) * step
           })),
@@ -11595,7 +11609,9 @@ ${getLineText(lines[cursor])}`;
           colWidth: glossColWidth,
           cellHeight: step,
           box,
-          lineNumber: run.lineNumber
+          lineNumber: run.lineNumber,
+          origin: run.origin ?? null,
+          noteIndex: run.noteIndex ?? null
         });
       };
       addSide(cfg.right, "right");
@@ -11621,15 +11637,16 @@ ${getLineText(lines[cursor])}`;
         const box = getPlacementBoxMetrics(context, borderColumns, major, p.row);
         const majorColLeft = majorColumnToLeftIndex(context, major) * G.cellWidth;
         const majorColWidth = G.cellWidth * 2;
+        const origin = s.segment?.origin ?? null;
         for (const note of notes) {
-          entries.push({ note, majorColLeft, majorColWidth, anchorTopY: box.top });
+          entries.push({ note, origin, majorColLeft, majorColWidth, anchorTopY: box.top });
         }
       }
     }
     if (!entries.length) return [];
     const placedBoxes = [];
     const items = [];
-    for (const { note, majorColLeft, majorColWidth, anchorTopY } of entries) {
+    for (const { note, origin, majorColLeft, majorColWidth, anchorTopY } of entries) {
       const preset = note.options?.preset ? sidenotes?.[note.options.preset] : null;
       const cfg = { ...baseSetup, ...preset ?? {}, ...note.options ?? {} };
       const fontSize = cfg.size ?? 0.45 * fullFontSize;
@@ -11701,6 +11718,7 @@ ${getLineText(lines[cursor])}`;
       }
       placedBoxes.push(resolved.box);
       const glyphs = [];
+      let glyphCharIndex = 0;
       for (let i = 0; i < columns.length; i++) {
         const col = columns[i];
         const cb = resolved.colBoxes[i];
@@ -11711,6 +11729,7 @@ ${getLineText(lines[cursor])}`;
           const t2 = col.tokens[r];
           glyphs.push({
             character: t2.content,
+            charIndex: glyphCharIndex++,
             trailingMarks: t2.trailingMarks ?? null,
             x: cb.cx,
             y: cb.top + (r + 0.5) * cellHeight,
@@ -11726,7 +11745,9 @@ ${getLineText(lines[cursor])}`;
         colWidth,
         cellHeight,
         box: resolved.box,
-        lineNumber: note.lineNumber
+        lineNumber: note.lineNumber,
+        origin,
+        noteIndex: note.noteIndex ?? null
       });
     }
     return items;
@@ -13585,7 +13606,7 @@ ${getLineText(lines[cursor])}`;
             return text(item.character, item.x, item.y, isHalf ? halfFontSize : fullFontSize, isHalf ? halfFont : fullFont, {
               baselineMode: "svg-middle",
               source: {
-                line: item.lineNumber,
+                line: item.origin?.line ?? item.lineNumber,
                 ...item.origin?.file ? { file: item.origin.file } : {},
                 charIndex: i
               }
@@ -13684,7 +13705,14 @@ ${getLineText(lines[cursor])}`;
               text(g.character, g.x, g.y, item.fontSize, itemFont, {
                 fill: item.color,
                 baselineMode: "linebox",
-                source: { line: item.lineNumber }
+                source: {
+                  line: item.origin?.line ?? item.lineNumber,
+                  ...item.origin?.file ? { file: item.origin.file } : {},
+                  noteKind: groupName,
+                  ...Number.isInteger(item.noteIndex) ? { noteIndex: item.noteIndex } : {},
+                  ...item.side ? { side: item.side } : {},
+                  ...Number.isInteger(g.charIndex) ? { charIndex: g.charIndex } : {}
+                }
               })
             );
             if (g.trailingMarks?.length) {
@@ -13782,7 +13810,13 @@ ${getLineText(lines[cursor])}`;
               text(g.character, g.x, g.y, item.fontSize, meipiFont, {
                 fill: item.color,
                 baselineMode: "svg-middle",
-                source: { line: item.lineNumber }
+                source: {
+                  line: item.origin?.line ?? item.lineNumber,
+                  ...item.origin?.file ? { file: item.origin.file } : {},
+                  noteKind: "meipi",
+                  ...Number.isInteger(item.noteIndex) ? { noteIndex: item.noteIndex } : {},
+                  ...Number.isInteger(g.charIndex) ? { charIndex: g.charIndex } : {}
+                }
               })
             );
             if (g.trailingMarks?.length) {
@@ -13827,7 +13861,14 @@ ${getLineText(lines[cursor])}`;
             meipiNodes.push(
               text(item.headLabel, item.headX, item.headY - item.fontSize * 0.6, item.fontSize * 0.68, meipiFont, {
                 fill: item.color,
-                baselineMode: "svg-middle"
+                baselineMode: "svg-middle",
+                source: {
+                  line: item.origin?.line ?? item.lineNumber,
+                  ...item.origin?.file ? { file: item.origin.file } : {},
+                  noteKind: "meipi",
+                  ...Number.isInteger(item.noteIndex) ? { noteIndex: item.noteIndex } : {},
+                  charIndex: 0
+                }
               })
             );
           } else if (item.headMark) {
@@ -14304,7 +14345,10 @@ ${getLineText(lines[cursor])}`;
                 pageLabel: `Pg ${pageIndex + 1}`,
                 file: source?.file ?? null,
                 line: Number.isInteger(source?.line) ? source.line : null,
-                charIndex: Number.isInteger(source?.charIndex) ? source.charIndex : null
+                charIndex: Number.isInteger(source?.charIndex) ? source.charIndex : null,
+                ...source?.noteKind ? { noteKind: source.noteKind } : {},
+                ...Number.isInteger(source?.noteIndex) ? { noteIndex: source.noteIndex } : {},
+                ...source?.side ? { side: source.side } : {}
               });
             } else if (entry.displayCharacter !== entry.character) {
               items.push({
@@ -14318,7 +14362,10 @@ ${getLineText(lines[cursor])}`;
                 pageLabel: `Pg ${pageIndex + 1}`,
                 file: source?.file ?? null,
                 line: Number.isInteger(source?.line) ? source.line : null,
-                charIndex: Number.isInteger(source?.charIndex) ? source.charIndex : null
+                charIndex: Number.isInteger(source?.charIndex) ? source.charIndex : null,
+                ...source?.noteKind ? { noteKind: source.noteKind } : {},
+                ...Number.isInteger(source?.noteIndex) ? { noteIndex: source.noteIndex } : {},
+                ...source?.side ? { side: source.side } : {}
               });
             }
           }
@@ -14389,7 +14436,108 @@ ${getLineText(lines[cursor])}`;
     const trimmed = uncommented.trim();
     return !trimmed || /^[{}]\s*$/u.test(trimmed) || STOP_LINE_RE.test(uncommented);
   }
-  function scanInlineSlice(docText, sliceStart, sliceEnd, lineEntries, entries) {
+  function scanPlainNonWhitespaceChars(docText, sliceStart, sliceEnd) {
+    const out = [];
+    let index = sliceStart;
+    while (index < sliceEnd) {
+      const codePoint = docText.codePointAt(index);
+      const charStr = String.fromCodePoint(codePoint);
+      const charEnd = index + charStr.length;
+      if (!/\s/u.test(charStr)) {
+        out.push({
+          charIndex: out.length,
+          from: index,
+          to: charEnd,
+          text: charStr
+        });
+      }
+      index = charEnd;
+    }
+    return out;
+  }
+  function scanSidetextBracketSpans(docText, openBracketIndex, closeBracketIndex) {
+    const result = { right: [], left: [] };
+    let start = openBracketIndex + 1;
+    let end = closeBracketIndex;
+    while (start < end && ASCII_WS_RE.test(docText[start])) start += 1;
+    while (end > start && ASCII_WS_RE.test(docText[end - 1])) end -= 1;
+    if (start >= end) return result;
+    if (docText[start] === "{") {
+      const closeBrace = findBraceClose(docText, start);
+      if (closeBrace !== -1 && closeBrace < end) {
+        let after = closeBrace + 1;
+        while (after < end && ASCII_WS_RE.test(docText[after])) after += 1;
+        if (after === end) {
+          result.right = scanPlainNonWhitespaceChars(docText, start + 1, closeBrace);
+          return result;
+        }
+      }
+    }
+    let cursor = start;
+    let firstSemi = -1;
+    let hasColonBeforeSemi = false;
+    for (let i = start; i < end; i += 1) {
+      const ch = docText[i];
+      if (ch === "{") break;
+      if (ch === ":") hasColonBeforeSemi = true;
+      if (ch === ";") {
+        firstSemi = i;
+        break;
+      }
+    }
+    if (firstSemi !== -1 && !hasColonBeforeSemi) {
+      let probe = firstSemi + 1;
+      while (probe < end && ASCII_WS_RE.test(docText[probe])) probe += 1;
+      if (probe < end && docText[probe] === "{") {
+        const closeBrace = findBraceClose(docText, probe);
+        if (closeBrace !== -1 && closeBrace < end) {
+          let after = closeBrace + 1;
+          while (after < end && ASCII_WS_RE.test(docText[after])) after += 1;
+          if (after === end) {
+            result.right = scanPlainNonWhitespaceChars(docText, probe + 1, closeBrace);
+            return result;
+          }
+        }
+      }
+      cursor = firstSemi + 1;
+    }
+    while (cursor < end) {
+      while (cursor < end && (ASCII_WS_RE.test(docText[cursor]) || docText[cursor] === ";")) cursor += 1;
+      if (cursor >= end) break;
+      const keyStart = cursor;
+      while (cursor < end && /[A-Za-z0-9_-]/u.test(docText[cursor])) cursor += 1;
+      const key = docText.slice(keyStart, cursor).toLowerCase();
+      while (cursor < end && ASCII_WS_RE.test(docText[cursor])) cursor += 1;
+      if (cursor < end && docText[cursor] === ":") {
+        cursor += 1;
+        while (cursor < end && ASCII_WS_RE.test(docText[cursor])) cursor += 1;
+        if (cursor < end && docText[cursor] === "{") {
+          const closeBrace = findBraceClose(docText, cursor);
+          if (closeBrace !== -1 && closeBrace < end) {
+            if (key === "r" || key === "right") {
+              result.right = scanPlainNonWhitespaceChars(docText, cursor + 1, closeBrace);
+            } else if (key === "l" || key === "left") {
+              result.left = scanPlainNonWhitespaceChars(docText, cursor + 1, closeBrace);
+            }
+            cursor = closeBrace + 1;
+            continue;
+          }
+        }
+      }
+      while (cursor < end && docText[cursor] !== ";") {
+        if (docText[cursor] === "{") {
+          const closeBrace = findBraceClose(docText, cursor);
+          if (closeBrace !== -1 && closeBrace < end) {
+            cursor = closeBrace + 1;
+            continue;
+          }
+        }
+        cursor += 1;
+      }
+    }
+    return result;
+  }
+  function scanInlineSlice(docText, sliceStart, sliceEnd, lineEntries, entries, noteBuckets = null) {
     let lineCursor = 0;
     let cachedLineIndex = -1;
     let cachedCommentStart = -1;
@@ -14455,6 +14603,42 @@ ${getLineText(lines[cursor])}`;
           index = afterBracket;
           continue;
         }
+        if (cmdName === "meipi" || cmdName === "sidenote") {
+          cursor = skipBracketGroup(docText, cursor);
+          while (cursor < sliceEnd && ASCII_WS_RE.test(docText[cursor])) cursor += 1;
+          if (cursor < sliceEnd && docText[cursor] === "{") {
+            const closeBrace = findBraceClose(docText, cursor);
+            if (closeBrace !== -1 && closeBrace < sliceEnd) {
+              if (noteBuckets) {
+                const noteEntries = [];
+                scanInlineSlice(docText, cursor + 1, closeBrace, lineEntries, noteEntries, null);
+                if (cmdName === "meipi") noteBuckets.meipi.push(noteEntries);
+                else noteBuckets.sidenote.push(noteEntries);
+              }
+              index = closeBrace + 1;
+              continue;
+            }
+          }
+          index = cursor;
+          continue;
+        }
+        if (cmdName === "sidetext") {
+          let probe = cursor;
+          while (probe < sliceEnd && ASCII_WS_RE.test(docText[probe])) probe += 1;
+          if (probe < sliceEnd && docText[probe] === "[") {
+            const bracket = parseBracketArgument(docText, probe);
+            if (bracket) {
+              if (noteBuckets) {
+                const closeBracket = bracket.nextIndex - 1;
+                noteBuckets.sidetext.push(scanSidetextBracketSpans(docText, probe, closeBracket));
+              }
+              cursor = bracket.nextIndex;
+            }
+          }
+          while (cursor < sliceEnd && ASCII_WS_RE.test(docText[cursor])) cursor += 1;
+          index = docText[cursor] === "{" ? cursor + 1 : cursor;
+          continue;
+        }
         if (WRAPPED_COMMANDS.has(cmdName)) {
           cursor = skipBracketGroup(docText, cursor);
           while (cursor < sliceEnd && ASCII_WS_RE.test(docText[cursor])) cursor += 1;
@@ -14486,10 +14670,11 @@ ${getLineText(lines[cursor])}`;
       index = charEnd;
     }
   }
-  function scanParagraphCharOffsets(docText, startLine, preSplitLines = null) {
+  function scanParagraphSourceSpans(docText, startLine, preSplitLines = null) {
+    const empty = { body: [], meipi: [], sidenote: [], sidetext: [] };
     const lines = preSplitLines ?? splitLinesWithOffsets(docText);
     const startIdx = Math.max(0, Number(startLine) - 1);
-    if (startIdx >= lines.length) return [];
+    if (startIdx >= lines.length) return empty;
     const firstLine = lines[startIdx];
     const firstUncommented = firstLine.raw.slice(0, getCommentIndex(firstLine.raw));
     const cmdMatch = firstUncommented.match(
@@ -14508,20 +14693,21 @@ ${getLineText(lines[cursor])}`;
         if (sub[relCursor] === "{") {
           const closeRel = findBraceClose(sub, relCursor);
           if (closeRel !== -1) {
-            const entries2 = [];
+            const buckets2 = { body: [], meipi: [], sidenote: [], sidetext: [] };
             scanInlineSlice(
               docText,
               sliceStart + relCursor + 1,
               sliceStart + closeRel,
               lines.slice(startIdx, endIdx2 + 1),
-              entries2
+              buckets2.body,
+              buckets2
             );
-            return entries2;
+            return buckets2;
           }
         }
         endIdx2 += 1;
       }
-      return [];
+      return empty;
     }
     let endIdx = startIdx;
     let braceDepth = 0;
@@ -14550,15 +14736,19 @@ ${getLineText(lines[cursor])}`;
       }
       endIdx = i;
     }
-    const entries = [];
+    const buckets = { body: [], meipi: [], sidenote: [], sidetext: [] };
     scanInlineSlice(
       docText,
       lines[startIdx].start,
       lines[endIdx].end,
       lines.slice(startIdx, endIdx + 1),
-      entries
+      buckets.body,
+      buckets
     );
-    return entries;
+    return buckets;
+  }
+  function scanParagraphCharOffsets(docText, startLine, preSplitLines = null) {
+    return scanParagraphSourceSpans(docText, startLine, preSplitLines).body;
   }
   function findParagraphsForEditorRange(docText, selFrom, selTo) {
     const from = Math.min(selFrom, selTo);
@@ -14642,12 +14832,35 @@ ${getLineText(lines[cursor])}`;
       const blockEnd = lines[endIdx].end;
       if (blockEnd >= from && blockStart <= to && !visitedStartLines.has(startLine)) {
         visitedStartLines.add(startLine);
-        const entries = scanParagraphCharOffsets(docText, startLine);
-        for (const entry of entries) {
+        const spans = scanParagraphSourceSpans(docText, startLine, lines);
+        for (const entry of spans.body) {
           if (entry.to > from && entry.from < to) {
             results.push({ line: startLine, charIndex: entry.charIndex });
           }
         }
+        spans.meipi.forEach((noteEntries, noteIndex) => {
+          for (const entry of noteEntries) {
+            if (entry.to > from && entry.from < to) {
+              results.push({ line: startLine, charIndex: entry.charIndex, noteKind: "meipi", noteIndex });
+            }
+          }
+        });
+        spans.sidenote.forEach((noteEntries, noteIndex) => {
+          for (const entry of noteEntries) {
+            if (entry.to > from && entry.from < to) {
+              results.push({ line: startLine, charIndex: entry.charIndex, noteKind: "sidenote", noteIndex });
+            }
+          }
+        });
+        spans.sidetext.forEach((st, noteIndex) => {
+          for (const side of ["right", "left"]) {
+            for (const entry of st[side] ?? []) {
+              if (entry.to > from && entry.from < to) {
+                results.push({ line: startLine, charIndex: entry.charIndex, noteKind: "sidetext", noteIndex, side });
+              }
+            }
+          }
+        });
       }
       i = endIdx + 1;
     }
@@ -16828,14 +17041,17 @@ ${formatSchemaFields("font", {}, "  ")}
     return Math.max(1, hi + 1);
   }
   function render(payloadJson, host, onSuccess, onError) {
+    let pdfPreview = false;
+    let entryPath = "main.ctex";
+    let activeSourceMap = null;
     Promise.resolve().then(async () => {
       const input = JSON.parse(payloadJson);
       const hasProjectRoot = Boolean(input.hasProjectRoot);
-      const entryPath = input.entryPath || "main.ctex";
+      entryPath = input.entryPath || "main.ctex";
       const activePath = input.activePath || "main.ctex";
       const activeText = input.activeText ?? "";
       const sceneOnly = Boolean(input.sceneOnly);
-      const pdfPreview = Boolean(input.pdfPreview);
+      pdfPreview = Boolean(input.pdfPreview);
       const debugOptions = input.debugOptions ?? null;
       const loadedFiles = /* @__PURE__ */ new Map();
       const loadFile = makeFileLoader(host, activePath, activeText, hasProjectRoot, loadedFiles);
@@ -16845,10 +17061,11 @@ ${formatSchemaFields("font", {}, "  ")}
         sourceText: activeText,
         loadFile
       });
+      activeSourceMap = prepared.sourceMap ?? null;
       const documentModel = parseTextCommandDocument(
         prepared.sourceText ?? activeText,
         prepared.inheritedSetup ?? null,
-        { sourceMap: prepared.sourceMap ?? null }
+        { sourceMap: activeSourceMap }
       );
       await resolveDocumentImages(documentModel, {
         sourcePath: prepared.previewPath ?? activePath,
@@ -17142,7 +17359,10 @@ ${formatSchemaFields("font", {}, "  ")}
                         font: node.font,
                         file: source?.file ?? null,
                         line: Number.isInteger(source?.line) ? source.line : null,
-                        charIndex: Number.isInteger(source?.charIndex) ? source.charIndex : null
+                        charIndex: Number.isInteger(source?.charIndex) ? source.charIndex : null,
+                        noteKind: source?.noteKind ?? null,
+                        noteIndex: Number.isInteger(source?.noteIndex) ? source.noteIndex : null,
+                        side: source?.side ?? null
                       });
                     } else if (needsSubs && Object.hasOwn(subMap, ch)) {
                       const target = subMap[ch];
@@ -17156,7 +17376,10 @@ ${formatSchemaFields("font", {}, "  ")}
                           font: node.font,
                           file: source?.file ?? null,
                           line: Number.isInteger(source?.line) ? source.line : null,
-                          charIndex: Number.isInteger(source?.charIndex) ? source.charIndex : null
+                          charIndex: Number.isInteger(source?.charIndex) ? source.charIndex : null,
+                          noteKind: source?.noteKind ?? null,
+                          noteIndex: Number.isInteger(source?.noteIndex) ? source.noteIndex : null,
+                          side: source?.side ?? null
                         });
                       }
                     }
@@ -17186,7 +17409,10 @@ ${formatSchemaFields("font", {}, "  ")}
             scaleX: item.scaleX ?? 1,
             file: item.source?.file ?? null,
             line: item.source?.line ?? null,
-            charIndex: item.source?.charIndex ?? null
+            charIndex: item.source?.charIndex ?? null,
+            noteKind: item.source?.noteKind ?? null,
+            noteIndex: Number.isInteger(item.source?.noteIndex) ? item.source.noteIndex : null,
+            side: item.source?.side ?? null
           });
         }
         const dirtyPdfSet = new Set(dirtyPdfIndices ?? []);
@@ -17225,7 +17451,7 @@ ${formatSchemaFields("font", {}, "  ")}
       const lineStartsByFile = /* @__PURE__ */ new Map();
       const splitLinesByFile = /* @__PURE__ */ new Map();
       const paragraphOffsetsCache = /* @__PURE__ */ new Map();
-      const resolveSourceSpan = (file, line, charIndex) => {
+      const resolveSourceSpan = (file, line, charIndex, noteKind = null, noteIndex = null, side = null) => {
         if (!Number.isInteger(line) || line <= 0) return null;
         const fileKey = String(file || activePath).replaceAll("\\", "/");
         const fileText = loadedFiles.get(fileKey) ?? (fileKey === activePath ? activeText : null);
@@ -17238,20 +17464,30 @@ ${formatSchemaFields("font", {}, "  ")}
             preSplit = splitLinesWithOffsets(fileText);
             splitLinesByFile.set(fileKey, preSplit);
           }
-          const entries2 = scanParagraphCharOffsets(fileText, line, preSplit);
-          const metaEntry2 = entries2.find((e) => e.isMeta) ?? null;
-          cached = { entries: entries2, metaEntry: metaEntry2 };
+          const spans = scanParagraphSourceSpans(fileText, line, preSplit);
+          const metaEntry2 = spans.body.find((e) => e.isMeta) ?? null;
+          cached = { ...spans, metaEntry: metaEntry2 };
           paragraphOffsetsCache.set(cacheKey, cached);
         }
-        const { entries, metaEntry } = cached;
+        let entries;
+        if (noteKind === "meipi" && Number.isInteger(noteIndex)) {
+          entries = cached.meipi[noteIndex] ?? [];
+        } else if (noteKind === "sidenote" && Number.isInteger(noteIndex)) {
+          entries = cached.sidenote[noteIndex] ?? [];
+        } else if (noteKind === "sidetext" && Number.isInteger(noteIndex) && (side === "right" || side === "left")) {
+          entries = cached.sidetext[noteIndex]?.[side] ?? [];
+        } else {
+          entries = cached.body;
+        }
         if (!entries.length) return null;
+        const metaEntry = noteKind ? null : cached.metaEntry;
         const entry = Number.isInteger(charIndex) && charIndex >= 0 ? entries[charIndex] ?? metaEntry ?? entries[entries.length - 1] : metaEntry ?? entries[0];
         if (!entry || !Number.isFinite(entry.from) || !Number.isFinite(entry.to)) return null;
         return { fileKey, fileText, from: entry.from, to: entry.to };
       };
       const inspectorItems = rawInspectorItems.map((item) => {
         let displayLine = item.line ?? null;
-        const span = resolveSourceSpan(item.file, item.line, item.charIndex);
+        const span = resolveSourceSpan(item.file, item.line, item.charIndex, item.noteKind, item.noteIndex, item.side);
         if (span) {
           let lineStarts = lineStartsByFile.get(span.fileKey);
           if (!lineStarts) {
@@ -17280,7 +17516,7 @@ ${formatSchemaFields("font", {}, "  ")}
           });
           if (!tmpl?.syncTemplates?.length) continue;
           for (const item of tmpl.syncTemplates) {
-            const span = resolveSourceSpan(item.file, item.line, item.charIndex);
+            const span = resolveSourceSpan(item.file, item.line, item.charIndex, item.noteKind, item.noteIndex, item.side);
             syncGeometry2.push({
               pageIndex: i,
               text: item.text,
@@ -17297,6 +17533,7 @@ ${formatSchemaFields("font", {}, "  ")}
           }
         }
         deduplicateSceneSVGs(scene);
+        const problems = collectLayoutProblems(layoutModel, activeSourceMap, entryPath);
         onSuccess(JSON.stringify({
           type: "result",
           scene,
@@ -17306,6 +17543,7 @@ ${formatSchemaFields("font", {}, "  ")}
           pages: [],
           fonts,
           inspectorItems,
+          problems,
           syncGeometry: syncGeometry2
         }));
         return;
@@ -17314,7 +17552,10 @@ ${formatSchemaFields("font", {}, "  ")}
         const srcFile = item.source?.file ?? null;
         const srcLine = item.source?.line ?? null;
         const srcCharIndex = item.source?.charIndex ?? null;
-        const span = resolveSourceSpan(srcFile, srcLine, srcCharIndex);
+        const srcNoteKind = item.source?.noteKind ?? null;
+        const srcNoteIndex = Number.isInteger(item.source?.noteIndex) ? item.source.noteIndex : null;
+        const srcSide = item.source?.side ?? null;
+        const span = resolveSourceSpan(srcFile, srcLine, srcCharIndex, srcNoteKind, srcNoteIndex, srcSide);
         return {
           pageIndex: item.pageIndex,
           text: item.text ?? null,
@@ -17373,8 +17614,49 @@ ${formatSchemaFields("font", {}, "  ")}
       onSuccess(JSON.stringify({ type: "result", pages, fonts, inspectorItems, syncGeometry, selectionModel }));
     }).catch((error) => {
       const msg = error instanceof Error ? error.message : String(error);
+      if (pdfPreview) {
+        const problem = formatEngineErrorAsProblem(error, activeSourceMap, entryPath);
+        onSuccess(JSON.stringify({ type: "error", error: msg, problems: [problem] }));
+        return;
+      }
       onError(msg);
     });
+  }
+  function collectLayoutProblems(layoutModel, sourceMap, fallbackFile) {
+    const problems = [];
+    for (const w of layoutModel?.warnings ?? []) {
+      const loc = resolveLocation(w?.origin ?? null, w?.lineNumber ?? w?.line ?? null, sourceMap, fallbackFile);
+      problems.push({
+        level: w?.level === "error" ? "error" : "warning",
+        source: w?.source ?? "layout",
+        file: loc.file,
+        line: loc.line,
+        message: String(w?.message ?? w)
+      });
+    }
+    return problems;
+  }
+  function formatEngineErrorAsProblem(error, sourceMap, fallbackFile) {
+    const source = inferErrorSource(error);
+    const rawMessage = error instanceof Error ? error.message : String(error);
+    const parsedPrefix = parseIncludeLocation(rawMessage, fallbackFile);
+    if (parsedPrefix.line !== null) {
+      return {
+        level: "error",
+        source: source === "render" && rawMessage.includes("Image ") ? "image" : source,
+        file: parsedPrefix.file,
+        line: parsedPrefix.line,
+        message: parsedPrefix.message
+      };
+    }
+    const loc = resolveLocation(error?.origin ?? null, error?.lineNumber ?? null, sourceMap, fallbackFile);
+    return {
+      level: "error",
+      source,
+      file: loc.file,
+      line: loc.line,
+      message: rawMessage
+    };
   }
   function inferErrorSource(error) {
     if (error?.name === "IncludeResolutionError") return "include";
@@ -17436,38 +17718,9 @@ ${formatSchemaFields("font", {}, "  ")}
         setFrameMetrics(context, documentModel.geometry?.frame ?? {});
         const pageMode = documentModel.banxinSetup ? "folio" : documentModel.layoutSetup?.format ?? "page";
         const layoutModel = layoutDocument(documentModel, pageMode, { context });
-        for (const w of layoutModel?.warnings ?? []) {
-          const loc = resolveLocation(w?.origin ?? null, w?.lineNumber ?? w?.line ?? null, sourceMap, entryPath);
-          problems.push({
-            level: w?.level === "error" ? "error" : "warning",
-            source: w?.source ?? "layout",
-            file: loc.file,
-            line: loc.line,
-            message: String(w?.message ?? w)
-          });
-        }
+        problems.push(...collectLayoutProblems(layoutModel, sourceMap, entryPath));
       } catch (error) {
-        const source = inferErrorSource(error);
-        const rawMessage = error instanceof Error ? error.message : String(error);
-        const parsedPrefix = parseIncludeLocation(rawMessage, entryPath);
-        if (parsedPrefix.line !== null) {
-          problems.push({
-            level: "error",
-            source: source === "render" && rawMessage.includes("Image ") ? "image" : source,
-            file: parsedPrefix.file,
-            line: parsedPrefix.line,
-            message: parsedPrefix.message
-          });
-        } else {
-          const loc = resolveLocation(error?.origin ?? null, error?.lineNumber ?? null, sourceMap, entryPath);
-          problems.push({
-            level: "error",
-            source,
-            file: loc.file,
-            line: loc.line,
-            message: rawMessage
-          });
-        }
+        problems.push(formatEngineErrorAsProblem(error, sourceMap, entryPath));
       }
       onSuccess(JSON.stringify({ problems }));
     }).catch((error) => {

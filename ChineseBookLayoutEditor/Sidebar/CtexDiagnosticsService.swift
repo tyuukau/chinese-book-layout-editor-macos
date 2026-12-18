@@ -33,16 +33,16 @@ enum CtexDiagnosticsService {
         let activeText: String
     }
 
-    private struct EngineOutputPayload: Decodable {
-        struct RawProblem: Decodable {
-            let level: String
-            let source: String?
-            let file: String?
-            let line: Int?
-            let message: String
-        }
+    struct RawEngineProblem: Decodable, Sendable {
+        let level: String
+        let source: String?
+        let file: String?
+        let line: Int?
+        let message: String
+    }
 
-        let problems: [RawProblem]
+    private struct EngineOutputPayload: Decodable {
+        let problems: [RawEngineProblem]
     }
 
     private static let logger = Logger(subsystem: "com.tyuukau.ChineseBookLayoutEditor", category: "CtexDiagnostics")
@@ -150,6 +150,37 @@ enum CtexDiagnosticsService {
         return deduplicate(engineProblems + fontSetupWarnings)
     }
 
+    static func mapEngineProblems(_ rawProblems: [RawEngineProblem]) -> [CtexProblem] {
+        rawProblems.enumerated().map { idx, raw in
+            CtexProblem(
+                id: "\(raw.level)|\(raw.source ?? "")|\(raw.file ?? "")|\(raw.line ?? 0)|\(idx)|\(raw.message)",
+                severity: raw.level == "warning" ? .warning : .error,
+                source: raw.source,
+                file: raw.file,
+                lineNumber: raw.line,
+                column: nil,
+                message: raw.message
+            )
+        }
+    }
+
+    static func mergeEngineProblems(
+        _ rawProblems: [RawEngineProblem],
+        activeText: String,
+        fileURL: URL?,
+        projectRootURL: URL?,
+        fileOverrides: [URL: String] = [:]
+    ) -> [CtexProblem] {
+        let mapped = mapEngineProblems(rawProblems)
+        let fontSetupWarnings = detectMissingInstalledFonts(
+            activeText: activeText,
+            fileURL: fileURL,
+            projectRootURL: projectRootURL,
+            fileOverrides: fileOverrides
+        )
+        return deduplicate(mapped + fontSetupWarnings)
+    }
+
     // MARK: - Engine Resource & JavaScriptCore Bridge
 
     static func resolveEngineRootURL() -> URL? {
@@ -222,17 +253,7 @@ enum CtexDiagnosticsService {
             return nil
         }
 
-        return decoded.problems.enumerated().map { idx, raw in
-            CtexProblem(
-                id: "\(raw.level)|\(raw.source ?? "")|\(raw.file ?? "")|\(raw.line ?? 0)|\(idx)|\(raw.message)",
-                severity: raw.level == "warning" ? .warning : .error,
-                source: raw.source,
-                file: raw.file,
-                lineNumber: raw.line,
-                column: nil,
-                message: raw.message
-            )
-        }
+        return mapEngineProblems(decoded.problems)
     }
 
     // MARK: - Native Setup & Fallback Checks

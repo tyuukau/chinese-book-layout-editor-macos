@@ -289,12 +289,13 @@ enum RawJSONExtractor {
 enum PreviewRenderError: LocalizedError {
     case engineNotFound
     case renderFailed(String)
+    case engineFailed(message: String, problems: [CtexProblem])
 
     var errorDescription: String? {
         switch self {
         case .engineNotFound:
             "Could not locate the Woodblock JS engine bundle."
-        case .renderFailed(let message):
+        case .renderFailed(let message), .engineFailed(let message, _):
             message
         }
     }
@@ -403,6 +404,7 @@ struct NodePreviewRenderService: PreviewRenderService {
         let pageKeys: [String]?
         let dirtyPageIndices: [Int]?
         let inspectorItems: [RawInspectorItem]?
+        let problems: [CtexDiagnosticsService.RawEngineProblem]?
         let error: String?
     }
 
@@ -469,8 +471,16 @@ struct NodePreviewRenderService: PreviewRenderService {
             fileOverrides: fileOverrides
         )
 
+        let mergedProblems = CtexDiagnosticsService.mergeEngineProblems(
+            decoded.problems ?? [],
+            activeText: ctexSource,
+            fileURL: activeFileURL,
+            projectRootURL: projectRoot,
+            fileOverrides: fileOverrides
+        )
+
         if let errorMessage = decoded.error, !errorMessage.isEmpty {
-            throw PreviewRenderError.renderFailed(errorMessage)
+            throw PreviewRenderError.engineFailed(message: errorMessage, problems: mergedProblems)
         }
         guard let sceneData = rawSceneData else {
             throw PreviewRenderError.renderFailed("Scene payload missing for PDF preview.")
@@ -518,6 +528,7 @@ struct NodePreviewRenderService: PreviewRenderService {
             pageMetrics: metrics,
             renderDurationMs: (CFAbsoluteTimeGetCurrent() - startTime) * 1000.0,
             inspectorItems: Self.mapInspectorItems(decoded.inspectorItems),
+            problems: mergedProblems,
             syncGeometryJSON: syncGeometryJSON,
             pdfURL: returnedPDFURL,
             pageKeys: pageKeys,

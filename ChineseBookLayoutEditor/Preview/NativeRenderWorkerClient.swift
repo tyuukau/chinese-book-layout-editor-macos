@@ -60,6 +60,11 @@ actor NativeRenderWorkerClient {
         process?.isRunning == true
     }
 
+    var workerProcessIdentifier: Int32? {
+        guard let proc = process, proc.isRunning else { return nil }
+        return proc.processIdentifier
+    }
+
     func warmUp(engineRoot: URL?) async {
         guard process?.isRunning != true,
               let executableURL = Self.workerURL(engineRoot: engineRoot) else {
@@ -286,6 +291,9 @@ actor NativeRenderWorkerClient {
                 stdoutHandle: stdoutHandle,
                 timeoutSeconds: timeoutSeconds
             )
+            // Let the worker finish its in-flight frame cleanly; if the caller cancelled while
+            // waiting, discard the stale response without tearing down the warm worker.
+            try Task.checkCancellation()
 
             guard let json = try JSONSerialization.jsonObject(with: responseData) as? [String: Any] else {
                 throw NativeRenderWorkerError.protocolError("Non-object JSON response from worker.")
@@ -304,7 +312,6 @@ actor NativeRenderWorkerClient {
             close()
             throw workerErr
         } catch is CancellationError {
-            close()
             throw CancellationError()
         } catch {
             close()
@@ -366,62 +373,58 @@ actor NativeRenderWorkerClient {
         let bufferLock = stderrBuffer
         let maxFrame = Self.maxFrameBytes
 
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                let finished = OSAllocatedUnfairLock(initialState: false)
-                let completeOnce: @Sendable (Result<Data, Error>) -> Bool = { result in
-                    let shouldResume = finished.withLock { done -> Bool in
-                        if done { return false }
-                        done = true
-                        return true
-                    }
-                    guard shouldResume else { return false }
-                    continuation.resume(with: result)
+        return try await withCheckedThrowingContinuation { continuation in
+            let finished = OSAllocatedUnfairLock(initialState: false)
+            let completeOnce: @Sendable (Result<Data, Error>) -> Bool = { result in
+                let shouldResume = finished.withLock { done -> Bool in
+                    if done { return false }
+                    done = true
                     return true
                 }
+                guard shouldResume else { return false }
+                continuation.resume(with: result)
+                return true
+            }
 
-                let timeoutTask = Task.detached(priority: .userInitiated) { [weak self] in
-                    try? await Task.sleep(nanoseconds: UInt64(max(1.0, timeoutSeconds) * 1_000_000_000))
-                    guard !Task.isCancelled else { return }
-                    if completeOnce(.failure(NativeRenderWorkerError.timedOut(timeoutSeconds))) {
-                        self?.terminateImmediately()
-                    }
-                }
-
-                queue.async {
-                    defer { timeoutTask.cancel() }
-                    do {
-                        var lengthBE = UInt32(payloadData.count).bigEndian
-                        let headerData = Data(bytes: &lengthBE, count: 4)
-                        try stdinHandle.write(contentsOf: headerData)
-                        try stdinHandle.write(contentsOf: payloadData)
-
-                        while true {
-                            let responseHeader = try Self.readExactly(4, from: stdoutHandle, stderrBuffer: bufferLock)
-                            let responseLength = responseHeader.withUnsafeBytes { raw -> Int in
-                                Int(UInt32(bigEndian: raw.load(as: UInt32.self)))
-                            }
-                            guard responseLength > 0, responseLength <= maxFrame else {
-                                throw NativeRenderWorkerError.protocolError("Invalid frame length \(responseLength).")
-                            }
-                            let responseData = try Self.readExactly(responseLength, from: stdoutHandle, stderrBuffer: bufferLock)
-                            guard let json = try JSONSerialization.jsonObject(with: responseData) as? [String: Any] else {
-                                throw NativeRenderWorkerError.protocolError("Non-object JSON response from worker.")
-                            }
-                            // Skip intermediate progress frames if streamed
-                            if json["progress"] != nil && json["ok"] == nil && json["error"] == nil {
-                                continue
-                            }
-                            _ = completeOnce(.success(responseData))
-                            return
-                        }
-                    } catch {
-                        _ = completeOnce(.failure(error))
-                    }
+            let timeoutTask = Task.detached(priority: .userInitiated) { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(max(1.0, timeoutSeconds) * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                if completeOnce(.failure(NativeRenderWorkerError.timedOut(timeoutSeconds))) {
+                    self?.terminateImmediately()
                 }
             }
-        } onCancel: {
-            self.terminateImmediately()
+
+            queue.async {
+                defer { timeoutTask.cancel() }
+                do {
+                    var lengthBE = UInt32(payloadData.count).bigEndian
+                    let headerData = Data(bytes: &lengthBE, count: 4)
+                    try stdinHandle.write(contentsOf: headerData)
+                    try stdinHandle.write(contentsOf: payloadData)
+
+                    while true {
+                        let responseHeader = try Self.readExactly(4, from: stdoutHandle, stderrBuffer: bufferLock)
+                        let responseLength = responseHeader.withUnsafeBytes { raw -> Int in
+                            Int(UInt32(bigEndian: raw.load(as: UInt32.self)))
+                        }
+                        guard responseLength > 0, responseLength <= maxFrame else {
+                            throw NativeRenderWorkerError.protocolError("Invalid frame length \(responseLength).")
+                        }
+                        let responseData = try Self.readExactly(responseLength, from: stdoutHandle, stderrBuffer: bufferLock)
+                        guard let json = try JSONSerialization.jsonObject(with: responseData) as? [String: Any] else {
+                            throw NativeRenderWorkerError.protocolError("Non-object JSON response from worker.")
+                        }
+                        // Skip intermediate progress frames if streamed
+                        if json["progress"] != nil && json["ok"] == nil && json["error"] == nil {
+                            continue
+                        }
+                        _ = completeOnce(.success(responseData))
+                        return
+                    }
+                } catch {
+                    _ = completeOnce(.failure(error))
+                }
+            }
         }
     }
 

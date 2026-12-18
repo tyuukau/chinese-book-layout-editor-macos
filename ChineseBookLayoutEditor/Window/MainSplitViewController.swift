@@ -92,6 +92,7 @@ final class MainSplitViewController: NSSplitViewController {
         addSplitViewItem(sidebarItem)
         addSplitViewItem(textItem)
         addSplitViewItem(previewItem)
+        document.state.isPreviewPaneVisible = !previewItem.isCollapsed
 
         if #available(macOS 26.0, *) {
             textItem.titlebarSeparatorStyle = .none
@@ -171,6 +172,7 @@ final class MainSplitViewController: NSSplitViewController {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         previewItem.isCollapsed.toggle()
+        document.state.isPreviewPaneVisible = !previewItem.isCollapsed
         view.window?.contentView?.superview?.layoutSubtreeIfNeeded()
         if let anchor {
             textEditorViewController.editorTextViewController.restoreTopScrollAnchor(anchor)

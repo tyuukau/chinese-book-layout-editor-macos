@@ -324,10 +324,28 @@ final class CtexDocumentState {
         scheduleDiagnostics(debounceMs: 800)
     }
 
-    func scheduleDiagnostics(debounceMs: UInt64 = 250) {
+    var isPreviewPaneVisible: Bool = false {
+        didSet {
+            guard isPreviewPaneVisible != oldValue else { return }
+            if !isPreviewPaneVisible {
+                scheduleDiagnostics(debounceMs: 250)
+            }
+        }
+    }
+
+    func applyPiggybackedDiagnostics(_ found: [CtexProblem]) {
+        diagnosticsTask?.cancel()
+        diagnosticsTask = nil
+        problems = found
+    }
+
+    func scheduleDiagnostics(debounceMs: UInt64 = 250, force: Bool = false) {
         diagnosticsTask?.cancel()
         guard isActiveFileCtex else {
             problems = []
+            return
+        }
+        if !force && isPreviewPaneVisible && previewAssetURL == nil {
             return
         }
         let snapshotText = text
@@ -668,7 +686,7 @@ final class CtexDocumentState {
 
 final class CtexDocument: NSDocument {
     @MainActor let state = CtexDocumentState()
-    @MainActor let textStorage = NSTextStorage()
+    @MainActor let textStorage = EditorTextStorage()
     @MainActor lazy var syntaxController = SyntaxController(
         textStorage: textStorage,
         isEnabledProvider: { [weak self] in self?.state.isActiveFileCtex ?? true }
