@@ -46,10 +46,12 @@ actor WoodblockJSEngine {
     private var vm: JSVirtualMachine?
     private var context: JSContext?
     private var isExecuting = false
-    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var highPriorityWaiters: [CheckedContinuation<Void, Never>] = []
+    private var lowPriorityWaiters: [CheckedContinuation<Void, Never>] = []
     private var pendingGCTask: Task<Void, Never>?
+    private var didWarmUp = false
 
-    private func acquireGate() async {
+    private func acquireGate(highPriority: Bool = true) async {
         pendingGCTask?.cancel()
         pendingGCTask = nil
         if !isExecuting {
@@ -57,13 +59,20 @@ actor WoodblockJSEngine {
             return
         }
         await withCheckedContinuation { continuation in
-            waiters.append(continuation)
+            if highPriority {
+                highPriorityWaiters.append(continuation)
+            } else {
+                lowPriorityWaiters.append(continuation)
+            }
         }
     }
 
     private func releaseGate() {
-        if !waiters.isEmpty {
-            let next = waiters.removeFirst()
+        if !highPriorityWaiters.isEmpty {
+            let next = highPriorityWaiters.removeFirst()
+            next.resume()
+        } else if !lowPriorityWaiters.isEmpty {
+            let next = lowPriorityWaiters.removeFirst()
             next.resume()
         } else {
             isExecuting = false
@@ -179,6 +188,32 @@ actor WoodblockJSEngine {
         return ctx
     }
 
+    func warmUp() async {
+        guard !didWarmUp else { return }
+        didWarmUp = true
+        let sampleText = String(repeating: "天地玄黃、宇宙洪荒。日月盈昃、辰宿列張。", count: 40)
+        let payload: [String: Any] = [
+            "hasProjectRoot": false,
+            "entryPath": "warmup.ctex",
+            "activePath": "warmup.ctex",
+            "activeText": sampleText,
+            "sceneOnly": false,
+            "pdfPreview": true
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let payloadJSON = String(data: data, encoding: .utf8) else {
+            return
+        }
+        _ = try? await invoke(
+            method: "render",
+            payloadJSON: payloadJSON,
+            projectRoot: nil,
+            engineRoot: nil,
+            fileOverrides: [:],
+            highPriority: false
+        )
+    }
+
     func render(
         payloadJSON: String,
         projectRoot: URL?,
@@ -190,7 +225,8 @@ actor WoodblockJSEngine {
             payloadJSON: payloadJSON,
             projectRoot: projectRoot,
             engineRoot: engineRoot,
-            fileOverrides: fileOverrides
+            fileOverrides: fileOverrides,
+            highPriority: true
         )
     }
 
@@ -204,7 +240,8 @@ actor WoodblockJSEngine {
             payloadJSON: payloadJSON,
             projectRoot: projectRoot,
             engineRoot: nil,
-            fileOverrides: fileOverrides
+            fileOverrides: fileOverrides,
+            highPriority: false
         )
     }
 
@@ -316,9 +353,10 @@ actor WoodblockJSEngine {
         payloadJSON: String,
         projectRoot: URL?,
         engineRoot: URL?,
-        fileOverrides: [URL: String] = [:]
+        fileOverrides: [URL: String] = [:],
+        highPriority: Bool = true
     ) async throws -> Data {
-        await acquireGate()
+        await acquireGate(highPriority: highPriority)
         defer { releaseGate() }
 
         let ctx = try ensureContext()

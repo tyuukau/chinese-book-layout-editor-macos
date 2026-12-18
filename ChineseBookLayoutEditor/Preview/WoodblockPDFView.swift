@@ -372,6 +372,137 @@ final class WoodblockPDFView: PDFView, NSMenuItemValidation {
     }
 }
 
+/// Bounded in-memory LRU cache mapping content-addressed `pageKey` fingerprints to
+/// `PDFPage` slices backed by immutable `PDFDocument(data:)` buffers.
+@MainActor
+final class PreviewPDFPageCache {
+    private struct BackingDoc {
+        let id: UUID
+        let doc: PDFDocument
+        let byteCount: Int
+        var lastUsed: UInt64
+        var referencedKeys: Set<String>
+    }
+
+    private struct PageEntry {
+        let docID: UUID
+        let pageIndex: Int
+        var lastUsed: UInt64
+    }
+
+    let maxPages: Int
+    let maxBackingBytes: Int
+
+    private var clock: UInt64 = 0
+    private var entries: [String: PageEntry] = [:]
+    private var backingDocs: [UUID: BackingDoc] = [:]
+    private(set) var totalBackingBytes: Int = 0
+
+    init(maxPages: Int = 250, maxBackingBytes: Int = 16 * 1024 * 1024) {
+        self.maxPages = max(1, maxPages)
+        self.maxBackingBytes = max(1, maxBackingBytes)
+    }
+
+    var knownPageKeys: Set<String> {
+        Set(entries.keys)
+    }
+
+    var cachedPageCount: Int {
+        entries.count
+    }
+
+    @discardableResult
+    func ingest(deltaPDFData: Data, pageKeys: [String], dirtyPageIndices: [Int]) -> Bool {
+        guard !dirtyPageIndices.isEmpty,
+              let doc = PDFDocument(data: deltaPDFData),
+              doc.pageCount == dirtyPageIndices.count else {
+            return false
+        }
+        clock += 1
+        let now = clock
+        let docID = UUID()
+        var referenced = Set<String>()
+        referenced.reserveCapacity(dirtyPageIndices.count)
+
+        for (localIdx, origIdx) in dirtyPageIndices.enumerated() {
+            guard origIdx >= 0, origIdx < pageKeys.count else { continue }
+            let key = pageKeys[origIdx]
+            if let old = entries[key] {
+                detachKey(key, from: old.docID)
+            }
+            entries[key] = PageEntry(docID: docID, pageIndex: localIdx, lastUsed: now)
+            referenced.insert(key)
+        }
+
+        guard !referenced.isEmpty else { return false }
+        let backing = BackingDoc(
+            id: docID,
+            doc: doc,
+            byteCount: deltaPDFData.count,
+            lastUsed: now,
+            referencedKeys: referenced
+        )
+        backingDocs[docID] = backing
+        totalBackingBytes += deltaPDFData.count
+
+        evictIfNeeded(protectingKeys: Set(pageKeys))
+        return true
+    }
+
+    func assembleDocument(pageKeys: [String]) -> PDFDocument? {
+        guard !pageKeys.isEmpty else { return nil }
+        clock += 1
+        let now = clock
+        let assembled = PDFDocument()
+        for (idx, key) in pageKeys.enumerated() {
+            guard var entry = entries[key],
+                  var backing = backingDocs[entry.docID],
+                  let sourcePage = backing.doc.page(at: entry.pageIndex),
+                  let copiedPage = sourcePage.copy() as? PDFPage else {
+                return nil
+            }
+            entry.lastUsed = now
+            entries[key] = entry
+            backing.lastUsed = now
+            backingDocs[entry.docID] = backing
+            assembled.insert(copiedPage, at: idx)
+        }
+        return assembled
+    }
+
+    func clear() {
+        entries.removeAll()
+        backingDocs.removeAll()
+        totalBackingBytes = 0
+    }
+
+    private func detachKey(_ key: String, from docID: UUID) {
+        guard var backing = backingDocs[docID] else { return }
+        backing.referencedKeys.remove(key)
+        if backing.referencedKeys.isEmpty {
+            totalBackingBytes = max(0, totalBackingBytes - backing.byteCount)
+            backingDocs.removeValue(forKey: docID)
+        } else {
+            backingDocs[docID] = backing
+        }
+    }
+
+    private func evictIfNeeded(protectingKeys: Set<String>) {
+        let protectedDocIDs: Set<UUID> = Set(protectingKeys.compactMap { entries[$0]?.docID })
+        while entries.count > maxPages || totalBackingBytes > maxBackingBytes {
+            let candidate = backingDocs.values
+                .filter { !protectedDocIDs.contains($0.id) }
+                .min { $0.lastUsed < $1.lastUsed }
+            guard let victim = candidate else { break }
+            for key in victim.referencedKeys {
+                entries.removeValue(forKey: key)
+            }
+            totalBackingBytes = max(0, totalBackingBytes - victim.byteCount)
+            backingDocs.removeValue(forKey: victim.id)
+        }
+    }
+}
+
 /// Coordinates PDF document loading, temp file lifecycle, zoom/page sync,
 /// vertical-rl subcolumn selection, CoreGraphics highlight rects, and bidirectional `Go to Source`.
 @MainActor
@@ -402,6 +533,11 @@ final class PreviewPDFCoordinator {
     private let tempSessionID = UUID().uuidString
     private var activePDFURL: URL?
     private var previousPDFURL: URL?
+    private let pageCache = PreviewPDFPageCache()
+
+    var knownPageKeys: Set<String> {
+        pageCache.knownPageKeys
+    }
 
     private var pageChangedObserver: NSObjectProtocol?
     private var scaleChangedObserver: NSObjectProtocol?
@@ -496,6 +632,7 @@ final class PreviewPDFCoordinator {
             self.scaleChangedObserver = nil
         }
         pdfView = nil
+        pageCache.clear()
         cleanupSessionDirectory()
     }
 
@@ -521,7 +658,10 @@ final class PreviewPDFCoordinator {
     }
 
     func loadIfNeeded(
-        pdfURL: URL,
+        pdfURL: URL?,
+        pageKeys: [String] = [],
+        dirtyPageIndices: [Int] = [],
+        deltaPDFData: Data? = nil,
         syncGeometryJSON: Data,
         fillColor: NSColor,
         outlineColor: NSColor,
@@ -542,8 +682,18 @@ final class PreviewPDFCoordinator {
         pdfView.highlightFillColor = fillColor
         pdfView.highlightOutlineColor = outlineColor
 
-        guard let pdfDoc = PDFDocument(url: pdfURL) else {
-            Self.logger.error("Failed to open PDFDocument at \(pdfURL.path, privacy: .public)")
+        let pdfDoc: PDFDocument?
+        if !pageKeys.isEmpty {
+            if let deltaPDFData, !dirtyPageIndices.isEmpty {
+                pageCache.ingest(deltaPDFData: deltaPDFData, pageKeys: pageKeys, dirtyPageIndices: dirtyPageIndices)
+            }
+            pdfDoc = pageCache.assembleDocument(pageKeys: pageKeys) ?? pdfURL.flatMap { PDFDocument(url: $0) }
+        } else {
+            pdfDoc = pdfURL.flatMap { PDFDocument(url: $0) }
+        }
+
+        guard let pdfDoc else {
+            Self.logger.error("Failed to open or assemble PDFDocument for revision \(revision)")
             return
         }
 
@@ -784,7 +934,13 @@ final class PreviewPDFCoordinator {
         guard let range = selectionRange else { return false }
         let targets = syncGeometry[range].compactMap { item -> PreviewSyncTarget? in
             guard let line = item.line else { return nil }
-            return PreviewSyncTarget(file: item.file, line: line, charIndex: item.charIndex)
+            return PreviewSyncTarget(
+                file: item.file,
+                line: line,
+                charIndex: item.charIndex,
+                from: item.from,
+                to: item.to
+            )
         }
         guard !targets.isEmpty else { return false }
         clearSelection()

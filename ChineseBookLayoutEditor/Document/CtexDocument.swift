@@ -287,7 +287,7 @@ final class CtexDocumentState {
         projectRootURL = url
         reloadProjectFiles()
         recomputeGlyphInspector()
-        scheduleDiagnostics()
+        scheduleDiagnostics(debounceMs: 800)
     }
 
     func scheduleDiagnostics(debounceMs: UInt64 = 250) {

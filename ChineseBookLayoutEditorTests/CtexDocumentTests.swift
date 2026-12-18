@@ -1,4 +1,5 @@
 import AppKit
+import PDFKit
 import SwiftUI
 import XCTest
 @testable import ChineseBookLayoutEditor
@@ -1730,5 +1731,249 @@ final class CtexDocumentTests: XCTestCase {
             let roundTripped = nsSample.substring(with: NSRange(location: minFrom, length: maxTo - minFrom))
             XCTAssertTrue(roundTripped.contains(phrase), "Round-trip for \(phrase) got \(roundTripped)")
         }
+    }
+
+    func testRenderPDFPreviewUsesFastPreviewModeAndPreservesSyncGeometry() async throws {
+        let engineRoot = try XCTUnwrap(CtexDiagnosticsService.resolveEngineRootURL())
+        try XCTSkipUnless(
+            NativeRenderWorkerClient.isAvailable(engineRoot: engineRoot),
+            "render-worker binary not built"
+        )
+
+        let sample = """
+        \\setup[font][main[installed:{Songti TC};];]
+        \\setup[geometry][width:646; height:414;]
+        \\setup[layout][format:.page; grid[cols:8; rows:18;]; text[full[normal[font:.main;];];];]
+        \\begin{document}
+        天地玄黃\\dcol{宇宙}洪荒。
+        \\end{document}
+        """
+        let previewURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("woodblock-preview-fast-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: previewURL) }
+
+        let service = NodePreviewRenderService()
+        let output = try await service.renderPDFPreview(
+            ctexSource: sample,
+            activeFileURL: nil,
+            projectRoot: nil,
+            outputURL: previewURL
+        )
+
+        XCTAssertEqual(output.pageMetrics.count, 1)
+        XCTAssertFalse(output.syncGeometry.isEmpty)
+        let pdfData = try Data(contentsOf: previewURL)
+        XCTAssertGreaterThan(pdfData.count, 400)
+        XCTAssertEqual(String(data: pdfData.prefix(5), encoding: .ascii), "%PDF-")
+    }
+
+    func testNativeRenderWorkerClientIdleRecycleAndRespawn() async throws {
+        let engineRoot = try XCTUnwrap(CtexDiagnosticsService.resolveEngineRootURL())
+        try XCTSkipUnless(
+            NativeRenderWorkerClient.isAvailable(engineRoot: engineRoot),
+            "render-worker binary not built"
+        )
+
+        let sample = """
+        \\setup[font][main[installed:{Songti TC};];]
+        \\setup[geometry][width:646; height:414;]
+        \\setup[layout][format:.page; grid[cols:8; rows:18;]; text[full[normal[font:.main;];];];]
+        \\begin{document}
+        天地玄黃。
+        \\end{document}
+        """
+        let payloadJSON = """
+        {"hasProjectRoot":false,"entryPath":"main.ctex","activePath":"main.ctex","activeText":\(String(data: try JSONEncoder().encode(sample), encoding: .utf8)!),"sceneOnly":true}
+        """
+        let outputData = try await WoodblockJSEngine.shared.render(
+            payloadJSON: payloadJSON,
+            projectRoot: nil,
+            engineRoot: engineRoot
+        )
+        let sceneData = try XCTUnwrap(RawJSONExtractor.extractValue(forKey: "scene", in: outputData))
+        let (resolvedFonts, _) = try NativeFontCatalog.shared.resolve(
+            names: ["main"],
+            definitions: ["main": FontDefinitionInput(file: nil, installed: "Songti TC", face: nil, opticalCorrection: false, substitutions: nil)],
+            projectRoot: nil,
+            engineRoot: engineRoot
+        )
+
+        let client = NativeRenderWorkerClient(idleTimeoutSeconds: 0.25)
+        let out1 = FileManager.default.temporaryDirectory.appendingPathComponent("worker-idle-1-\(UUID().uuidString).pdf")
+        let out2 = FileManager.default.temporaryDirectory.appendingPathComponent("worker-idle-2-\(UUID().uuidString).pdf")
+        defer {
+            try? FileManager.default.removeItem(at: out1)
+            try? FileManager.default.removeItem(at: out2)
+        }
+
+        try await client.exportPDF(sceneData: sceneData, fonts: resolvedFonts, outputURL: out1, preview: true, engineRoot: engineRoot)
+        let runningRightAfter = await client.isWorkerRunning
+        XCTAssertTrue(runningRightAfter)
+
+        // Wait past the 0.25s idle timeout; worker should terminate cleanly.
+        try await Task.sleep(nanoseconds: 550_000_000)
+        let runningAfterIdle = await client.isWorkerRunning
+        XCTAssertFalse(runningAfterIdle, "Worker should exit after idle timeout")
+
+        // Next call should transparently respawn the worker and succeed.
+        try await client.exportPDF(sceneData: sceneData, fonts: resolvedFonts, outputURL: out2, preview: true, engineRoot: engineRoot)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: out2.path))
+        await client.close()
+    }
+
+    func testZeroCopyScenePayloadSpliceAndReadOnlyInspectorCollection() async throws {
+        let rawScene = Data("{\"version\":1,\"pages\":[{\"width\":646,\"height\":414}]}".utf8)
+        let payload = try NativeRenderWorkerClient.buildPayload(
+            envelope: ["op": "pdf", "resolved": false, "preview": true, "output": "/tmp/out.pdf"],
+            rawSceneData: rawScene
+        )
+        let decoded = try XCTUnwrap(JSONSerialization.jsonObject(with: payload) as? [String: Any])
+        XCTAssertEqual(decoded["op"] as? String, "pdf")
+        XCTAssertEqual(decoded["preview"] as? Bool, true)
+        let scene = try XCTUnwrap(decoded["scene"] as? [String: Any])
+        XCTAssertEqual(scene["version"] as? Int, 1)
+
+        // Verify pdfPreview still collects substitution and missing glyph inspectorItems with from/to offsets.
+        let engineRoot = try XCTUnwrap(CtexDiagnosticsService.resolveEngineRootURL())
+        try XCTSkipUnless(
+            NativeRenderWorkerClient.isAvailable(engineRoot: engineRoot),
+            "render-worker binary not built"
+        )
+        let sample = """
+        \\setup[font][main[installed:{Songti TC}; substitutions[{為}:{爲};];];]
+        \\setup[geometry][width:646; height:414;]
+        \\setup[layout][format:.page; grid[cols:8; rows:18;]; text[full[normal[font:.main;];];];]
+        \\begin{document}
+        為人也。
+        \\end{document}
+        """
+        let previewURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("woodblock-readonly-inspector-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: previewURL) }
+
+        let service = NodePreviewRenderService()
+        let output = try await service.renderPDFPreview(
+            ctexSource: sample,
+            activeFileURL: nil,
+            projectRoot: nil,
+            outputURL: previewURL
+        )
+        let sub = try XCTUnwrap(output.inspectorItems.first(where: { $0.kind == .substitution && $0.character == "為" }))
+        XCTAssertEqual(sub.displayCharacter, "爲")
+        XCTAssertNotNil(sub.from)
+        XCTAssertNotNil(sub.to)
+    }
+
+    @MainActor
+    func testPreviewPDFPageCacheIngestAssembleAndEviction() throws {
+        func makePDFData(pageCount: Int) throws -> Data {
+            let doc = PDFDocument()
+            for i in 0..<pageCount {
+                let img = NSImage(size: NSSize(width: 40, height: 40), flipped: false) { rect in
+                    NSColor.white.setFill()
+                    rect.fill()
+                    return true
+                }
+                let page = try XCTUnwrap(PDFPage(image: img))
+                doc.insert(page, at: i)
+            }
+            return try XCTUnwrap(doc.dataRepresentation())
+        }
+
+        let cache = PreviewPDFPageCache(maxPages: 3, maxBackingBytes: 1024 * 1024)
+        let data2 = try makePDFData(pageCount: 2)
+        XCTAssertTrue(cache.ingest(deltaPDFData: data2, pageKeys: ["k1", "k2"], dirtyPageIndices: [0, 1]))
+        XCTAssertEqual(cache.cachedPageCount, 2)
+
+        let assembled = try XCTUnwrap(cache.assembleDocument(pageKeys: ["k2", "k1"]))
+        XCTAssertEqual(assembled.pageCount, 2)
+
+        // Ingesting 2 more pages should evict the oldest backing doc when over maxPages (3)
+        let data2b = try makePDFData(pageCount: 2)
+        XCTAssertTrue(cache.ingest(deltaPDFData: data2b, pageKeys: ["k3", "k4"], dirtyPageIndices: [0, 1]))
+        XCTAssertEqual(cache.cachedPageCount, 2)
+        XCTAssertEqual(cache.knownPageKeys, Set(["k3", "k4"]))
+    }
+
+    @MainActor
+    func testIncrementalDirtyPagePreviewAndUTF16OffsetUpdate() async throws {
+        let engineRoot = try XCTUnwrap(CtexDiagnosticsService.resolveEngineRootURL())
+        try XCTSkipUnless(
+            NativeRenderWorkerClient.isAvailable(engineRoot: engineRoot),
+            "render-worker binary not built"
+        )
+        let baseSample = """
+        \\setup[geometry][width:646; height:414;]
+        \\setup[layout][format:.page; grid[cols:4; rows:6;];]
+        \\begin{document}
+        天地玄黃。
+        \\newpage
+        宇宙洪荒。
+        \\end{document}
+        """
+        let editedSample = baseSample.replacingOccurrences(of: "天地玄黃。", with: "龍天地玄黃。")
+
+        let service = NodePreviewRenderService()
+        let cache = PreviewPDFPageCache()
+
+        // 1. Initial full render (2 pages)
+        let url1 = FileManager.default.temporaryDirectory.appendingPathComponent("woodblock-inc-1-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: url1) }
+        let out1 = try await service.renderPDFPreview(
+            ctexSource: baseSample,
+            activeFileURL: nil,
+            projectRoot: nil,
+            knownPageKeys: cache.knownPageKeys,
+            outputURL: url1
+        )
+        XCTAssertEqual(out1.pageKeys.count, 2)
+        XCTAssertEqual(out1.dirtyPageIndices, [0, 1])
+        let delta1 = try XCTUnwrap(out1.deltaPDFData)
+        XCTAssertTrue(cache.ingest(deltaPDFData: delta1, pageKeys: out1.pageKeys, dirtyPageIndices: out1.dirtyPageIndices))
+
+        // 2. Unchanged re-render (simulating tab switch back): 0 dirty pages, worker skipped
+        let url2 = FileManager.default.temporaryDirectory.appendingPathComponent("woodblock-inc-2-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: url2) }
+        let out2 = try await service.renderPDFPreview(
+            ctexSource: baseSample,
+            activeFileURL: nil,
+            projectRoot: nil,
+            knownPageKeys: cache.knownPageKeys,
+            outputURL: url2
+        )
+        XCTAssertEqual(out2.pageKeys, out1.pageKeys)
+        XCTAssertTrue(out2.dirtyPageIndices.isEmpty)
+        XCTAssertNil(out2.deltaPDFData)
+
+        // 3. Edit +1 char on page 1: only page 0 is dirty, page 1 reused from cache,
+        //    AND page 1's UTF-16 syncGeometry offset ("宇") shifts by +1 accurately!
+        let url3 = FileManager.default.temporaryDirectory.appendingPathComponent("woodblock-inc-3-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: url3) }
+        let out3 = try await service.renderPDFPreview(
+            ctexSource: editedSample,
+            activeFileURL: nil,
+            projectRoot: nil,
+            knownPageKeys: cache.knownPageKeys,
+            outputURL: url3
+        )
+        XCTAssertEqual(out3.pageKeys.count, 2)
+        XCTAssertEqual(out3.dirtyPageIndices, [0], "Only page 0 should be dirty after editing page 1")
+        XCTAssertEqual(out3.pageKeys[1], out1.pageKeys[1], "Page 1 visual key should stay unchanged")
+        let delta3 = try XCTUnwrap(out3.deltaPDFData)
+        XCTAssertEqual(PDFDocument(data: delta3)?.pageCount, 1, "Worker should only render the 1 dirty page")
+        XCTAssertTrue(cache.ingest(deltaPDFData: delta3, pageKeys: out3.pageKeys, dirtyPageIndices: out3.dirtyPageIndices))
+        XCTAssertEqual(cache.assembleDocument(pageKeys: out3.pageKeys)?.pageCount, 2)
+
+        // Verify UTF-16 offset on unchanged page 2 ("宇") shifted by +1 and matches editedSample exactly
+        let geom1 = out1.syncGeometry
+        let geom3 = out3.syncGeometry
+        let yu1 = try XCTUnwrap(geom1.first(where: { $0.text == "宇" }))
+        let yu3 = try XCTUnwrap(geom3.first(where: { $0.text == "宇" }))
+        XCTAssertEqual(yu3.from, (yu1.from ?? -1) + 1)
+        let yuFrom = try XCTUnwrap(yu3.from)
+        let yuTo = try XCTUnwrap(yu3.to)
+        let nsEdited = editedSample as NSString
+        let sliced = nsEdited.substring(with: NSRange(location: yuFrom, length: yuTo - yuFrom))
+        XCTAssertEqual(sliced, "宇")
     }
 }

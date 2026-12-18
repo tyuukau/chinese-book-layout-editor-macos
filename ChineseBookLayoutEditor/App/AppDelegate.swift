@@ -26,10 +26,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func applicationDidFinishLaunching(_ notification: Notification) {
         pruneDuplicateOpenRecentItems()
         let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-        if !isRunningTests,
-           AppSettings.shared.showsWelcomeOnLaunch,
-           NSDocumentController.shared.documents.isEmpty {
-            WelcomeWindowController.shared.show()
+        if !isRunningTests {
+            if AppSettings.shared.showsWelcomeOnLaunch,
+               NSDocumentController.shared.documents.isEmpty {
+                WelcomeWindowController.shared.show()
+            }
+            Task.detached(priority: .utility) {
+                async let jsWarm: Void = WoodblockJSEngine.shared.warmUp()
+                async let workerWarm: Void = NativeRenderWorkerClient.shared.warmUp(engineRoot: nil)
+                _ = await (jsWarm, workerWarm)
+            }
         }
     }
 

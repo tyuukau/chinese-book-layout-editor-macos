@@ -8785,6 +8785,18 @@ ${getLineText(lines[cursor])}`;
       endIndex: command.endIndex
     };
   }
+  var PARAGRAPH_PARSE_CACHE = /* @__PURE__ */ new Map();
+  var PARAGRAPH_PARSE_CACHE_MAX = 500;
+  var INLINE_CONTEXT_KEY_CACHE = /* @__PURE__ */ new WeakMap();
+  var STATEFUL_INLINE_RE = /\\(?:meta|meipi|sidetext|sidenote)\b/u;
+  function getInlineContextCacheKey(context) {
+    let key = INLINE_CONTEXT_KEY_CACHE.get(context);
+    if (key === void 0) {
+      key = JSON.stringify(context);
+      INLINE_CONTEXT_KEY_CACHE.set(context, key);
+    }
+    return key;
+  }
   function parseParagraphBlock(blockLines, directives, lineNumber, maxPushUp = DEFAULT_GRID_CONFIG.reserveRows, context = createInlineParseContext()) {
     const source = blockLines.join("\n");
     if (isStandalonePageBreakLine(source)) {
@@ -8797,10 +8809,41 @@ ${getLineText(lines[cursor])}`;
       const parsedJuan = parseJuanBlock(blockLines.map((text) => ({ text })), 0, lineNumber);
       return parsedJuan.node;
     }
+    if (!STATEFUL_INLINE_RE.test(source)) {
+      const cacheKey = `${maxPushUp}|${getInlineContextCacheKey(context)}|${source}`;
+      const cached = PARAGRAPH_PARSE_CACHE.get(cacheKey);
+      if (cached) {
+        return createParagraphNode({
+          pushUp: cached.pushUp,
+          tokens: cached.tokens,
+          source,
+          lineNumber,
+          directives
+        });
+      }
+      const parsed = parseTextParagraph(source, directives, lineNumber, maxPushUp, context);
+      if (PARAGRAPH_PARSE_CACHE.size >= PARAGRAPH_PARSE_CACHE_MAX) {
+        const oldest = PARAGRAPH_PARSE_CACHE.keys().next().value;
+        if (oldest !== void 0) PARAGRAPH_PARSE_CACHE.delete(oldest);
+      }
+      PARAGRAPH_PARSE_CACHE.set(cacheKey, { pushUp: parsed.pushUp, tokens: parsed.tokens });
+      return parsed;
+    }
     return parseTextParagraph(source, directives, lineNumber, maxPushUp, context);
   }
+  function countLineBraceDelta(line) {
+    let delta = 0;
+    for (let i = 0; i < line.length; i += 1) {
+      const c = line.charCodeAt(i);
+      if (c === 123) delta += 1;
+      else if (c === 125) delta -= 1;
+    }
+    return delta;
+  }
   function collectParagraphBlock(lines, startIndex, stopPredicate) {
-    const blockLines = [lines[startIndex].text];
+    const firstText = lines[startIndex].text;
+    const blockLines = [firstText];
+    let scopeDepth = countLineBraceDelta(firstText);
     let cursor = startIndex + 1;
     while (cursor < lines.length) {
       const line = lines[cursor];
@@ -8813,11 +8856,11 @@ ${getLineText(lines[cursor])}`;
         cursor += 1;
         break;
       }
-      const scopeDepth = blockLines.join("\n").split("").reduce((depth, c) => depth + (c === "{" ? 1 : c === "}" ? -1 : 0), 0);
       if (scopeDepth === 0 && stopPredicate(rawLine)) {
         break;
       }
       blockLines.push(rawLine);
+      scopeDepth += countLineBraceDelta(rawLine);
       cursor += 1;
     }
     return {
@@ -9492,18 +9535,23 @@ ${getLineText(lines[cursor])}`;
   }
 
   // web/js/project/preview.js
+  var CONFIG_HINT_RE = /\\(?:setup|defineprofile|fontsetup|banxinsetup|titlepagesetup|geometry|metadata)\b/u;
   async function prepareProjectPreview({ entryPath, sourcePath, sourceText, loadFile }) {
     const load = (path2) => path2 === sourcePath ? Promise.resolve(sourceText) : loadFile(path2);
     const current = await resolveProjectIncludes({ entryPath: sourcePath, sourceText, loadFile: load });
     if (!entryPath || sourcePath === entryPath) return { ...current, inheritedSetup: null, previewPath: sourcePath };
-    const preamble = await resolveProjectIncludes({ entryPath, sourceText: projectPreambleSource(await load(entryPath)), loadFile: load });
-    const inheritedSetup = parseTextCommandDocument(preamble.sourceText);
-    const kind = parseTextCommandFragment(current.sourceText, inheritedSetup).contentKind;
     const full = await resolveProjectIncludes({ entryPath, sourceText: await load(entryPath), loadFile: load });
-    if (kind === "configuration") return { ...full, inheritedSetup: null, previewPath: entryPath };
+    if (CONFIG_HINT_RE.test(current.sourceText)) {
+      const preamble2 = await resolveProjectIncludes({ entryPath, sourceText: projectPreambleSource(await load(entryPath)), loadFile: load });
+      const inheritedSetup2 = parseTextCommandDocument(preamble2.sourceText);
+      const kind = parseTextCommandFragment(current.sourceText, inheritedSetup2).contentKind;
+      if (kind === "configuration") return { ...full, inheritedSetup: null, previewPath: entryPath };
+    }
     const occurrences = full.includedPaths.filter((path2) => path2 === sourcePath).length;
     if (occurrences > 1) throw new Error(`Cannot preview "${sourcePath}" unambiguously: included more than once.`);
     if (occurrences === 1) return { ...full, inheritedSetup: null, previewPath: sourcePath, previewFile: sourcePath };
+    const preamble = await resolveProjectIncludes({ entryPath, sourceText: projectPreambleSource(await load(entryPath)), loadFile: load });
+    const inheritedSetup = parseTextCommandDocument(preamble.sourceText);
     return { ...current, includedPaths: [.../* @__PURE__ */ new Set([...preamble.includedPaths, ...current.includedPaths])], inheritedSetup, previewPath: sourcePath };
   }
 
@@ -12816,17 +12864,38 @@ ${getLineText(lines[cursor])}`;
 
   // engine/scene/primitives.js
   var FRONTEND_ROOT_URL = new URL("../../", "file:///woodblock/engine/scene/primitives.js");
+  var TRAILING_MARK_ASSET_CACHE = /* @__PURE__ */ new Map();
   function getTrailingMarkAsset(kind, mark) {
+    const key = `${kind}:${mark}`;
+    if (TRAILING_MARK_ASSET_CACHE.has(key)) {
+      return TRAILING_MARK_ASSET_CACHE.get(key);
+    }
     const config = PUNCTUATION_ASSET_CONFIG[kind]?.[mark] ?? null;
-    return config ? { ...config, url: new URL(config.path, FRONTEND_ROOT_URL).href } : null;
+    const resolved = config ? { ...config, url: new URL(config.path, FRONTEND_ROOT_URL).href } : null;
+    TRAILING_MARK_ASSET_CACHE.set(key, resolved);
+    return resolved;
   }
   function createScenePrimitives(context, segmentCharCounts = /* @__PURE__ */ new Map()) {
     const { grid: G, frame: F, token: T } = context;
-    const getBaseTokenFontSize2 = (...args) => getBaseTokenFontSize(context, ...args);
-    const getTokenTextFont2 = (...args) => getTokenTextFont(context, ...args);
-    const getPlacementBoxMetrics2 = (...args) => getPlacementBoxMetrics(context, ...args);
-    const majorColumnToLeftIndex2 = (...args) => majorColumnToLeftIndex(context, ...args);
-    const rightColumnToLeftIndex2 = (...args) => rightColumnToLeftIndex(context, ...args);
+    const getBaseTokenFontSize2 = (kind, cjk, variant) => getBaseTokenFontSize(context, kind, cjk, variant);
+    const getTokenTextFont2 = (kind, variant) => getTokenTextFont(context, kind, variant);
+    const getPlacementBoxMetrics2 = (borderColumns, major, row) => getPlacementBoxMetrics(context, borderColumns, major, row);
+    const majorColumnToLeftIndex2 = (major) => majorColumnToLeftIndex(context, major);
+    const rightColumnToLeftIndex2 = (col) => rightColumnToLeftIndex(context, col);
+    const resolvedSvgCache = /* @__PURE__ */ new Map();
+    function resolveAssetMarkup(asset, color) {
+      let byColor = resolvedSvgCache.get(asset);
+      if (!byColor) {
+        byColor = /* @__PURE__ */ new Map();
+        resolvedSvgCache.set(asset, byColor);
+      }
+      let markup = byColor.get(color);
+      if (markup === void 0) {
+        markup = asset.innerMarkup.replaceAll("currentColor", color);
+        byColor.set(color, markup);
+      }
+      return markup;
+    }
     const group = (children, x = 0, y = 0, name = "") => ({
       type: "group",
       name,
@@ -12950,7 +13019,7 @@ ${getLineText(lines[cursor])}`;
             width: asset.viewBoxWidth / (asset.unitsPerEm || 1024) * size,
             height: asset.viewBoxHeight / (asset.unitsPerEm || 1024) * size,
             viewBox: [0, 0, asset.viewBoxWidth, asset.viewBoxHeight],
-            markup: asset.innerMarkup.replaceAll("currentColor", THEME_CONFIG.frame)
+            markup: resolveAssetMarkup(asset, THEME_CONFIG.frame)
           };
         return text(mark, 0, 0, size, fontFor(kind, scoped?.[variant]?.font, variant), {
           placement: "trailing",
@@ -13004,135 +13073,159 @@ ${getLineText(lines[cursor])}`;
         out.push(outline);
       }
       const tokenAnns = getTokenAnnotations(model);
-      const sideStacks = { left: [], right: [] };
-      for (const ann of tokenAnns) {
-        if (isContinuousLineAnnotation(ann.type) || ann.type.endsWith("-box")) continue;
-        if (ann.type === "meipi-label" && ann.label) {
-          const annotationSizeRatio = scopedKind?.annotation?.size ?? (kind === "full" ? T.fullAnnotationSizeRatio : T.halfAnnotationSizeRatio);
-          const annotationXRatio = ann.center ? 0.5 : scopedKind?.annotation?.rightx ?? scopedKind?.annotation?.x ?? (kind === "full" ? T.fullAnnotationXRatio : T.halfAnnotationXRatio);
-          const annotationYRatio2 = ann.center ? 0.5 : scopedKind?.annotation?.y ?? (kind === "full" ? T.fullAnnotationYRatio : T.halfAnnotationYRatio);
-          const labelSize = size * annotationSizeRatio * 0.44;
-          const labelX = model.left + model.width * annotationXRatio;
-          const labelY = model.top + (model.height - labelSize) * annotationYRatio2 + labelSize * 0.5;
-          out.push(
-            text(
-              ann.label,
-              labelX,
-              labelY,
-              labelSize,
-              fontFor(kind, scoped?.font ?? model.font, variant),
-              {
-                fill: ann.color || "#7c1823",
-                baselineMode: "svg-middle"
+      let hasFilledBox = false;
+      if (tokenAnns.length > 0) {
+        const leftStack = [];
+        const rightStack = [];
+        for (const ann of tokenAnns) {
+          if (ann.type?.startsWith("filled-") && ann.type?.endsWith("-box")) {
+            hasFilledBox = true;
+          }
+          if (isContinuousLineAnnotation(ann.type) || ann.type.endsWith("-box")) continue;
+          if (ann.type === "meipi-label" && ann.label) {
+            const annotationSizeRatio = scopedKind?.annotation?.size ?? (kind === "full" ? T.fullAnnotationSizeRatio : T.halfAnnotationSizeRatio);
+            const annotationXRatio = ann.center ? 0.5 : scopedKind?.annotation?.rightx ?? scopedKind?.annotation?.x ?? (kind === "full" ? T.fullAnnotationXRatio : T.halfAnnotationXRatio);
+            const annotationYRatio = ann.center ? 0.5 : scopedKind?.annotation?.y ?? (kind === "full" ? T.fullAnnotationYRatio : T.halfAnnotationYRatio);
+            const labelSize = size * annotationSizeRatio * 0.44;
+            const labelX = model.left + model.width * annotationXRatio;
+            const labelY = model.top + (model.height - labelSize) * annotationYRatio + labelSize * 0.5;
+            out.push(
+              text(
+                ann.label,
+                labelX,
+                labelY,
+                labelSize,
+                fontFor(kind, scoped?.font ?? model.font, variant),
+                {
+                  fill: ann.color || "#7c1823",
+                  baselineMode: "svg-middle"
+                }
+              )
+            );
+            continue;
+          }
+          const asset = getAnnotationAsset(ann.type);
+          if (asset) {
+            const annotationSizeRatio = scopedKind?.annotation?.size ?? (kind === "full" ? T.fullAnnotationSizeRatio : T.halfAnnotationSizeRatio);
+            const centerSizeRatio = scopedKind?.annotation?.centersize ?? (kind === "full" ? T.fullAnnotationCenterSizeRatio : T.halfAnnotationCenterSizeRatio);
+            const centerOpacity = scopedKind?.annotation?.centeropacity ?? (kind === "full" ? T.fullAnnotationCenterOpacity : T.halfAnnotationCenterOpacity);
+            const cornerCfg = scopedKind?.annotation?.corner;
+            const cornerSizeRatio = cornerCfg?.size ?? (kind === "full" ? T.fullAnnotationCornerSizeRatio : T.halfAnnotationCornerSizeRatio);
+            const markScale = ann.center ? Math.min(
+              model.height * centerSizeRatio / asset.viewBoxHeight,
+              model.width * centerSizeRatio / asset.viewBoxWidth
+            ) : size * annotationSizeRatio * (ann.corner ? cornerSizeRatio : 1) / (asset.unitsPerEm || 1024);
+            const markW = asset.viewBoxWidth * markScale;
+            const markH = asset.viewBoxHeight * markScale;
+            const resolvedMarkup = resolveAssetMarkup(asset, ann.color || (F.ruleColor ?? THEME_CONFIG.frame));
+            if (ann.center || ann.corner) {
+              let centerX;
+              let markY;
+              if (ann.corner) {
+                const specX = cornerCfg?.x ?? (kind === "full" ? T.fullAnnotationCornerX : T.halfAnnotationCornerX);
+                const specY = cornerCfg?.y ?? (kind === "full" ? T.fullAnnotationCornerY : T.halfAnnotationCornerY);
+                const dx = specX.mode === "ratio" ? model.width * specX.value : specX.value;
+                const dy = specY.mode === "ratio" ? model.height * specY.value : specY.value;
+                const isLeft = ann.corner === "bl" || ann.corner === "tl";
+                const isTop = ann.corner === "tl" || ann.corner === "tr";
+                centerX = model.left + model.width / 2 + (isLeft ? -dx : dx);
+                markY = model.top + model.height / 2 + (isTop ? -dy : dy) - markH / 2;
+              } else {
+                centerX = model.left + model.width * 0.5;
+                markY = model.top + (model.height - markH) * 0.5;
               }
-            )
-          );
-          continue;
-        }
-        const asset = getAnnotationAsset(ann.type);
-        if (asset) {
-          const annotationSizeRatio = scopedKind?.annotation?.size ?? (kind === "full" ? T.fullAnnotationSizeRatio : T.halfAnnotationSizeRatio);
-          const centerSizeRatio = scopedKind?.annotation?.centersize ?? (kind === "full" ? T.fullAnnotationCenterSizeRatio : T.halfAnnotationCenterSizeRatio);
-          const centerOpacity = scopedKind?.annotation?.centeropacity ?? (kind === "full" ? T.fullAnnotationCenterOpacity : T.halfAnnotationCenterOpacity);
-          const cornerCfg = scopedKind?.annotation?.corner;
-          const cornerSizeRatio = cornerCfg?.size ?? (kind === "full" ? T.fullAnnotationCornerSizeRatio : T.halfAnnotationCornerSizeRatio);
-          const markScale = ann.center ? Math.min(
-            model.height * centerSizeRatio / asset.viewBoxHeight,
-            model.width * centerSizeRatio / asset.viewBoxWidth
-          ) : size * annotationSizeRatio * (ann.corner ? cornerSizeRatio : 1) / (asset.unitsPerEm || 1024);
-          const markW = asset.viewBoxWidth * markScale;
-          const markH = asset.viewBoxHeight * markScale;
-          const resolvedMarkup = asset.innerMarkup.replaceAll("currentColor", ann.color || (F.ruleColor ?? THEME_CONFIG.frame));
-          if (ann.center || ann.corner) {
-            let centerX;
-            let markY;
-            if (ann.corner) {
-              const specX = cornerCfg?.x ?? (kind === "full" ? T.fullAnnotationCornerX : T.halfAnnotationCornerX);
-              const specY = cornerCfg?.y ?? (kind === "full" ? T.fullAnnotationCornerY : T.halfAnnotationCornerY);
-              const dx = specX.mode === "ratio" ? model.width * specX.value : specX.value;
-              const dy = specY.mode === "ratio" ? model.height * specY.value : specY.value;
-              const isLeft = ann.corner === "bl" || ann.corner === "tl";
-              const isTop = ann.corner === "tl" || ann.corner === "tr";
-              centerX = model.left + model.width / 2 + (isLeft ? -dx : dx);
-              markY = model.top + model.height / 2 + (isTop ? -dy : dy) - markH / 2;
+              out.push({
+                type: "svg",
+                x: centerX - markW / 2,
+                y: markY,
+                width: markW,
+                height: markH,
+                viewBox: [0, 0, asset.viewBoxWidth, asset.viewBoxHeight],
+                markup: ann.center && centerOpacity < 1 ? `<g opacity="${centerOpacity}">${resolvedMarkup}</g>` : resolvedMarkup
+              });
+            } else if (ann.side === "left") {
+              leftStack.push({ markW, markH, asset, resolvedMarkup });
             } else {
-              centerX = model.left + model.width * 0.5;
-              markY = model.top + (model.height - markH) * 0.5;
+              rightStack.push({ markW, markH, asset, resolvedMarkup });
             }
-            out.push({
-              type: "svg",
-              x: centerX - markW / 2,
-              y: markY,
-              width: markW,
-              height: markH,
-              viewBox: [0, 0, asset.viewBoxWidth, asset.viewBoxHeight],
-              markup: ann.center && centerOpacity < 1 ? `<g opacity="${centerOpacity}">${resolvedMarkup}</g>` : resolvedMarkup
-            });
-          } else {
-            const side = ann.side === "left" ? "left" : "right";
-            sideStacks[side].push({ markW, markH, asset, resolvedMarkup });
           }
         }
-      }
-      const annotationYRatio = scopedKind?.annotation?.y ?? (kind === "full" ? T.fullAnnotationYRatio : T.halfAnnotationYRatio);
-      const stackMode = scopedKind?.annotation?.stack ?? (kind === "full" ? T.fullAnnotationStack : T.halfAnnotationStack);
-      const stackGap = scopedKind?.annotation?.stackgap ?? (kind === "full" ? T.fullAnnotationStackGap : T.halfAnnotationStackGap);
-      for (const [side, items] of Object.entries(sideStacks)) {
-        if (items.length === 0) continue;
-        const annotationXRatio = side === "left" ? scopedKind?.annotation?.leftx ?? (kind === "full" ? T.fullAnnotationLeftXRatio : T.halfAnnotationLeftXRatio) : scopedKind?.annotation?.rightx ?? scopedKind?.annotation?.x ?? (kind === "full" ? T.fullAnnotationXRatio : T.halfAnnotationXRatio);
-        const centerX = model.left + model.width * annotationXRatio;
-        let cursorY;
-        if (items.length === 1 || stackMode === "below") {
-          cursorY = model.top + (model.height - items[0].markH) * annotationYRatio;
-        } else {
-          const totalH = items.reduce((sum, it) => sum + it.markH, 0) + (items.length - 1) * stackGap;
-          cursorY = model.top + (model.height - totalH) * annotationYRatio;
+        if (leftStack.length > 0 || rightStack.length > 0) {
+          const annotationYRatio = scopedKind?.annotation?.y ?? (kind === "full" ? T.fullAnnotationYRatio : T.halfAnnotationYRatio);
+          const stackMode = scopedKind?.annotation?.stack ?? (kind === "full" ? T.fullAnnotationStack : T.halfAnnotationStack);
+          const stackGap = scopedKind?.annotation?.stackgap ?? (kind === "full" ? T.fullAnnotationStackGap : T.halfAnnotationStackGap);
+          const emitStack = (side, items) => {
+            const annotationXRatio = side === "left" ? scopedKind?.annotation?.leftx ?? (kind === "full" ? T.fullAnnotationLeftXRatio : T.halfAnnotationLeftXRatio) : scopedKind?.annotation?.rightx ?? scopedKind?.annotation?.x ?? (kind === "full" ? T.fullAnnotationXRatio : T.halfAnnotationXRatio);
+            const centerX = model.left + model.width * annotationXRatio;
+            let cursorY;
+            if (items.length === 1 || stackMode === "below") {
+              cursorY = model.top + (model.height - items[0].markH) * annotationYRatio;
+            } else {
+              let totalH = (items.length - 1) * stackGap;
+              for (let i = 0; i < items.length; i += 1) totalH += items[i].markH;
+              cursorY = model.top + (model.height - totalH) * annotationYRatio;
+            }
+            for (let i = 0; i < items.length; i += 1) {
+              const item = items[i];
+              out.push({
+                type: "svg",
+                x: centerX - item.markW / 2,
+                y: cursorY,
+                width: item.markW,
+                height: item.markH,
+                viewBox: [0, 0, item.asset.viewBoxWidth, item.asset.viewBoxHeight],
+                markup: item.resolvedMarkup
+              });
+              cursorY += item.markH + stackGap;
+            }
+          };
+          if (leftStack.length > 0) emitStack("left", leftStack);
+          if (rightStack.length > 0) emitStack("right", rightStack);
         }
-        for (const item of items) {
-          out.push({
-            type: "svg",
-            x: centerX - item.markW / 2,
-            y: cursorY,
-            width: item.markW,
-            height: item.markH,
-            viewBox: [0, 0, item.asset.viewBoxWidth, item.asset.viewBoxHeight],
-            markup: item.resolvedMarkup
-          });
-          cursorY += item.markH + stackGap;
-        }
       }
-      out.push(
-        text(
-          value,
-          model.left + model.width / 2 + offset,
-          model.spacing === "metrics" ? model.top : model.top + model.height / 2,
-          size,
-          fontFor(kind, scoped?.font ?? model.font, variant),
-          {
-            availableWidth: w,
-            opticalCorrection: !!cjk && model.spacing !== "metrics",
-            ...model.spacing === "metrics" ? { direction: "ttb", features: { vpal: 1, vkrn: 1 } } : {},
-            fill: tokenAnns.some((a) => a.type?.startsWith("filled-") && a.type?.endsWith("-box")) ? "#ffffff" : options.plainText ? THEME_CONFIG.plainTextFill : THEME_CONFIG.tokenTextFill,
-            shadow: options.plainText ? null : { fill: THEME_CONFIG.tokenTextShadow, dy: T.textShadowOffsetY },
-            baselineMode: model.spacing === "bounds" && model.boundsMidRatio != null ? "bounds-center" : isTitle ? "svg-middle" : "linebox",
-            ...model.spacing === "bounds" && model.boundsMidRatio != null ? { boundsMidRatio: model.boundsMidRatio } : {},
-            source: model.source ?? { token: model.placement?.label ?? null }
+      const textOpts = {
+        availableWidth: w,
+        opticalCorrection: !!cjk && model.spacing !== "metrics",
+        fill: hasFilledBox ? "#ffffff" : options.plainText ? THEME_CONFIG.plainTextFill : THEME_CONFIG.tokenTextFill,
+        shadow: options.plainText ? null : { fill: THEME_CONFIG.tokenTextShadow, dy: T.textShadowOffsetY },
+        baselineMode: model.spacing === "bounds" && model.boundsMidRatio != null ? "bounds-center" : isTitle ? "svg-middle" : "linebox",
+        source: model.source ?? { token: model.placement?.label ?? null }
+      };
+      if (model.spacing === "metrics") {
+        textOpts.direction = "ttb";
+        textOpts.features = { vpal: 1, vkrn: 1 };
+      }
+      if (model.spacing === "bounds" && model.boundsMidRatio != null) {
+        textOpts.boundsMidRatio = model.boundsMidRatio;
+      }
+      const primaryTextNode = text(
+        value,
+        model.left + model.width / 2 + offset,
+        model.spacing === "metrics" ? model.top : model.top + model.height / 2,
+        size,
+        fontFor(kind, scoped?.font ?? model.font, variant),
+        textOpts
+      );
+      out.push(primaryTextNode);
+      const trailingMarkValues = isTitle ? model.placement?.token?.trailingMarks : model.trailingMarks;
+      if (trailingMarkValues?.length) {
+        const markGroups = marks(trailingMarkValues, kind, model, variant);
+        if (markGroups.length) {
+          let suffix = "";
+          for (let i = 0; i < markGroups.length; i += 1) {
+            const mg = markGroups[i];
+            out.push(mg);
+            const mgChildren = mg.children;
+            if (mgChildren) {
+              for (let j = 0; j < mgChildren.length; j += 1) {
+                if (mgChildren[j].copyText) suffix += mgChildren[j].copyText;
+              }
+            }
           }
-        )
-      );
-      out.push(
-        ...marks(
-          isTitle ? model.placement?.token?.trailingMarks : model.trailingMarks,
-          kind,
-          model,
-          variant
-        )
-      );
-      let previousText;
-      for (const node of out.flatMap((n) => n.name === "trailing-marks" ? n.children : [n])) {
-        if (node.type === "text") previousText = node;
-        else if (node.copyText && previousText)
-          previousText.copySuffix = (previousText.copySuffix ?? "") + node.copyText;
+          if (suffix) {
+            primaryTextNode.copySuffix = (primaryTextNode.copySuffix ?? "") + suffix;
+          }
+        }
       }
       return group(out, 0, 0, "token");
     }
@@ -13519,12 +13612,18 @@ ${getLineText(lines[cursor])}`;
           });
           continue;
         }
-        const segKey = s.segment?.paragraphId ?? `${s.segment?.origin?.file ?? ""}:${s.segment?.origin?.line ?? s.segment?.lineNumber ?? ""}`;
+        const segLine = s.segment?.origin?.line ?? s.segment?.lineNumber ?? null;
+        const segFile = s.segment?.origin ? s.segment.origin.file : void 0;
+        const segParagraph = s.segment?.paragraphId || void 0;
+        const segKey = segParagraph ?? `${segFile ?? ""}:${segLine ?? ""}`;
         for (const p of s.placements) {
           const full = p.kind === "full", major = s.startMajorColumn + (full ? p.majorColumn : p.column - p.column % 2);
           const b = getPlacementBoxMetrics2(model.borderColumns, major, p.row);
           const charIndex = segmentCharCounts.get(segKey) ?? 0;
           segmentCharCounts.set(segKey, charIndex + 1);
+          const source = { line: segLine, token: p.label, charIndex };
+          if (segFile !== void 0) source.file = segFile;
+          if (segParagraph !== void 0) source.paragraph = segParagraph;
           const m = {
             kind: p.kind,
             label: getResolvedLabel(p, labels),
@@ -13539,7 +13638,7 @@ ${getLineText(lines[cursor])}`;
             height: b.height,
             side: full ? null : p.column % 2 === 0 ? "right" : "left",
             placement: p,
-            source: { line: s.segment?.origin?.line ?? s.segment?.lineNumber ?? null, ...s.segment?.origin ? { file: s.segment.origin.file } : {}, ...s.segment?.paragraphId ? { paragraph: s.segment.paragraphId } : {}, token: p.label, charIndex }
+            source
           };
           out.push(token(m, options, labels));
         }
@@ -13868,6 +13967,30 @@ ${getLineText(lines[cursor])}`;
     }
     return renderItem;
   }
+  function advancePageSegmentCharCounts(model, segmentCharCounts) {
+    if (!model || model.titleLayout) return;
+    for (const s of model.segments ?? []) {
+      if (s.attributions || s.image) continue;
+      const segLine = s.segment?.origin?.line ?? s.segment?.lineNumber ?? null;
+      const segFile = s.segment?.origin ? s.segment.origin.file : void 0;
+      const segParagraph = s.segment?.paragraphId || void 0;
+      const segKey = segParagraph ?? `${segFile ?? ""}:${segLine ?? ""}`;
+      const count = s.placements?.length ?? 0;
+      if (count > 0) {
+        segmentCharCounts.set(segKey, (segmentCharCounts.get(segKey) ?? 0) + count);
+      }
+    }
+  }
+  function advanceItemSegmentCharCounts(item, segmentCharCounts) {
+    if (item.type === "page") {
+      advancePageSegmentCharCounts(item.pageModel, segmentCharCounts);
+    } else if (item.type === "title-folio") {
+      advancePageSegmentCharCounts(item.rightPage, segmentCharCounts);
+    } else {
+      advancePageSegmentCharCounts(item.rightPage, segmentCharCounts);
+      advancePageSegmentCharCounts(item.leftPage, segmentCharCounts);
+    }
+  }
   function buildScene(layout, options, labels = /* @__PURE__ */ new Map(), revision = 0) {
     console.time("[scene] a-render-items");
     console.log(`[scene] items: ${layout.items.length}, types: ${layout.items.map((i) => i.type).join(",")}`);
@@ -13876,40 +13999,62 @@ ${getLineText(lines[cursor])}`;
       fontBounds: layout.fontBounds ?? null,
       fontDefinitions: layout.fontDefinitions ?? null
     };
-    const pages = layout.items.map((item, index) => createSceneRenderer(item.context ?? layout.context ?? createLayoutContext(), segmentCharCounts, boundsOptions)(item, index, options, labels));
-    console.timeEnd("[scene] a-render-items");
-    console.time("[scene] b-identify");
-    function identify(nodes, prefix) {
-      nodes.forEach((n, i) => {
-        n.id = `${prefix}/${i}`;
-        if (n.children) identify(n.children, n.id);
-      });
+    const onlyPageIndices = options?.onlyPageIndices ?? null;
+    const skipReadingOrder = Boolean(options?.skipReadingOrder);
+    const pages = [];
+    for (let index = 0; index < layout.items.length; index += 1) {
+      const item = layout.items[index];
+      if (onlyPageIndices && !onlyPageIndices.has(index)) {
+        advanceItemSegmentCharCounts(item, segmentCharCounts);
+        continue;
+      }
+      const built = createSceneRenderer(
+        item.context ?? layout.context ?? createLayoutContext(),
+        segmentCharCounts,
+        boundsOptions
+      )(item, index, options, labels);
+      if (onlyPageIndices) {
+        built._sourcePageIndex = index;
+      }
+      pages.push(built);
     }
-    pages.forEach((p, i) => {
-      identify(p.children, `page-${i}`);
-      p.readingOrder = createReadingOrder(p.children);
-    });
-    console.timeEnd("[scene] b-identify");
-    console.time("[scene] c-collect-text");
-    const textById = /* @__PURE__ */ new Map();
-    const collectText = (nodes) => nodes.forEach((node) => {
-      if (node.type === "text") textById.set(node.id, node);
-      collectText(node.children ?? []);
-    });
-    pages.forEach((page) => collectText(page.children));
-    console.timeEnd("[scene] c-collect-text");
-    console.time("[scene] d-paragraph-ends");
-    const bodyFlows = pages.flatMap(
-      (page) => page.readingOrder.filter((flow) => flow.kind === "body")
-    );
-    const sourceLine = (flow) => flow?.nodes.map((id) => sourceParagraph(textById.get(id)?.source)).find((line) => line != null);
-    bodyFlows.forEach((flow, i) => {
-      const line = sourceLine(flow);
-      if (line != null && line === sourceLine(bodyFlows[i + 1])) return;
-      const last = textById.get(flow.nodes.at(-1));
-      if (last) last.pdfParagraphEnd = true;
-    });
-    console.timeEnd("[scene] d-paragraph-ends");
+    console.timeEnd("[scene] a-render-items");
+    let textByIdSize = 0;
+    if (!skipReadingOrder) {
+      let identify = function(nodes, prefix) {
+        nodes.forEach((n, i) => {
+          n.id = `${prefix}/${i}`;
+          if (n.children) identify(n.children, n.id);
+        });
+      };
+      console.time("[scene] b-identify");
+      pages.forEach((p, i) => {
+        identify(p.children, `page-${i}`);
+        p.readingOrder = createReadingOrder(p.children);
+      });
+      console.timeEnd("[scene] b-identify");
+      console.time("[scene] c-collect-text");
+      const textById = /* @__PURE__ */ new Map();
+      const collectText = (nodes) => nodes.forEach((node) => {
+        if (node.type === "text") textById.set(node.id, node);
+        collectText(node.children ?? []);
+      });
+      pages.forEach((page) => collectText(page.children));
+      textByIdSize = textById.size;
+      console.timeEnd("[scene] c-collect-text");
+      console.time("[scene] d-paragraph-ends");
+      const bodyFlows = pages.flatMap(
+        (page) => page.readingOrder.filter((flow) => flow.kind === "body")
+      );
+      const sourceLine = (flow) => flow?.nodes.map((id) => sourceParagraph(textById.get(id)?.source)).find((line) => line != null);
+      bodyFlows.forEach((flow, i) => {
+        const line = sourceLine(flow);
+        if (line != null && line === sourceLine(bodyFlows[i + 1])) return;
+        const last = textById.get(flow.nodes.at(-1));
+        if (last) last.pdfParagraphEnd = true;
+      });
+      console.timeEnd("[scene] d-paragraph-ends");
+    }
     console.time("[scene] e-resolve-fonts");
     const fontDefinitions = layout.documentModel?.fontSetup ?? {};
     const used = /* @__PURE__ */ new Set();
@@ -13928,7 +14073,7 @@ ${getLineText(lines[cursor])}`;
       if (n.children) countNodes(n.children);
     });
     pages.forEach((p) => countNodes(p.children));
-    console.log(`[scene] pages: ${pages.length}, total nodes: ${totalNodes}, textById: ${textById.size}`);
+    console.log(`[scene] pages: ${pages.length}, total nodes: ${totalNodes}, textById: ${textByIdSize}`);
     return {
       version: 1,
       revision,
@@ -14246,14 +14391,20 @@ ${getLineText(lines[cursor])}`;
   }
   function scanInlineSlice(docText, sliceStart, sliceEnd, lineEntries, entries) {
     let lineCursor = 0;
+    let cachedLineIndex = -1;
+    let cachedCommentStart = -1;
     function getCommentStartForOffset(offset) {
       while (lineCursor < lineEntries.length - 1 && offset > lineEntries[lineCursor].end) {
         lineCursor += 1;
       }
       const line = lineEntries[lineCursor];
       if (!line || offset < line.start || offset > line.end) return -1;
-      const commentRel = getCommentIndex(line.raw);
-      return commentRel < line.raw.length ? line.start + commentRel : -1;
+      if (lineCursor !== cachedLineIndex) {
+        cachedLineIndex = lineCursor;
+        const commentRel = getCommentIndex(line.raw);
+        cachedCommentStart = commentRel < line.raw.length ? line.start + commentRel : -1;
+      }
+      return cachedCommentStart;
     }
     let index = sliceStart;
     let pushupProbe = sliceStart;
@@ -14335,8 +14486,8 @@ ${getLineText(lines[cursor])}`;
       index = charEnd;
     }
   }
-  function scanParagraphCharOffsets(docText, startLine) {
-    const lines = splitLinesWithOffsets(docText);
+  function scanParagraphCharOffsets(docText, startLine, preSplitLines = null) {
+    const lines = preSplitLines ?? splitLinesWithOffsets(docText);
     const startIdx = Math.max(0, Number(startLine) - 1);
     if (startIdx >= lines.length) return [];
     const firstLine = lines[startIdx];
@@ -16341,6 +16492,233 @@ ${formatSchemaFields("font", {}, "  ")}
   }
 
   // scripts/woodblock-engine-entry.js
+  var PAGE_TEMPLATE_CACHE = /* @__PURE__ */ new Map();
+  var PAGE_TEMPLATE_CACHE_MAX = 300;
+  function hashString64(str) {
+    let h1 = 2166136261;
+    let h2 = 2654435769;
+    for (let i = 0; i < str.length; i += 1) {
+      const ch = str.charCodeAt(i);
+      h1 ^= ch;
+      h1 = Math.imul(h1, 16777619);
+      h2 ^= ch + (i & 255);
+      h2 = Math.imul(h2, 2246822507);
+    }
+    return `${(h1 >>> 0).toString(36)}_${(h2 >>> 0).toString(36)}`;
+  }
+  function hashVisualLayoutItem(item, contextHashCache) {
+    let h1 = 2166136261;
+    let h2 = 2654435769;
+    const mixInt = (n) => {
+      const v = n | 0;
+      h1 ^= v;
+      h1 = Math.imul(h1, 16777619);
+      h2 ^= v + 2654435769;
+      h2 = Math.imul(h2, 2246822507);
+    };
+    const mixNum = (x) => {
+      mixInt(Number.isFinite(x) ? Math.round(x * 1e3) : 2147483647);
+    };
+    const mixStr = (s) => {
+      if (!s) {
+        mixInt(0);
+        return;
+      }
+      mixInt(s.length);
+      for (let i = 0; i < s.length; i += 1) {
+        const ch = s.charCodeAt(i);
+        h1 ^= ch;
+        h1 = Math.imul(h1, 16777619);
+        h2 ^= ch + (i & 255);
+        h2 = Math.imul(h2, 2246822507);
+      }
+    };
+    const mixContext = (ctx) => {
+      if (!ctx) {
+        mixInt(0);
+        return;
+      }
+      let cached = contextHashCache.get(ctx);
+      if (cached === void 0) {
+        cached = hashString64(JSON.stringify(ctx));
+        contextHashCache.set(ctx, cached);
+      }
+      mixStr(cached);
+    };
+    const mixBorderColumns = (cols) => {
+      if (!cols || !cols.length) {
+        mixInt(0);
+        return;
+      }
+      mixInt(cols.length);
+      for (let i = 0; i < cols.length; i += 1) {
+        const c = cols[i];
+        mixNum(c.x ?? 0);
+        mixNum(c.top ?? 0);
+        mixNum(c.width ?? 0);
+        mixNum(c.height ?? 0);
+        mixInt(c.majorColumn ?? -1);
+      }
+    };
+    const mixAnnotation = (a) => {
+      mixStr(a.type);
+      if (a.side) mixStr(a.side);
+      if (a.color) mixStr(a.color);
+      if (a.label) mixStr(a.label);
+      if (a.center) mixInt(31);
+      if (a.corner) mixStr(a.corner);
+    };
+    const hashPageModel = (m) => {
+      if (!m) {
+        mixInt(0);
+        return;
+      }
+      mixInt(11);
+      mixNum(m.width ?? 0);
+      mixNum(m.height ?? 0);
+      mixContext(m.context);
+      if (m.titleLayout) {
+        mixInt(12);
+        mixStr(JSON.stringify(m.titleLayout));
+      }
+      if (m.borderColumns?.length) {
+        mixInt(13);
+        mixBorderColumns(m.borderColumns);
+      }
+      if (m.meipiItems?.length) {
+        mixInt(14);
+        mixStr(JSON.stringify(m.meipiItems));
+      }
+      if (m.sidetextItems?.length) {
+        mixInt(15);
+        mixStr(JSON.stringify(m.sidetextItems));
+      }
+      if (m.sidenoteItems?.length) {
+        mixInt(16);
+        mixStr(JSON.stringify(m.sidenoteItems));
+      }
+      const segs = m.segments;
+      if (segs) {
+        mixInt(segs.length);
+        for (let si = 0; si < segs.length; si += 1) {
+          const s = segs[si];
+          mixInt(s.startMajorColumn ?? -1);
+          mixInt(s.firstMajorColumnTopRow ?? -1);
+          mixInt(s.defaultTopRow ?? -1);
+          if (s.attributions) {
+            mixInt(21);
+            for (let ai = 0; ai < s.attributions.length; ai += 1) {
+              const a = s.attributions[ai];
+              mixStr(a.character);
+              mixNum(a.x);
+              mixNum(a.y);
+              mixStr(a.kind);
+            }
+            continue;
+          }
+          if (s.image) {
+            const img = s.image;
+            mixInt(22);
+            mixNum(img.left);
+            mixNum(img.top);
+            mixNum(img.width);
+            mixNum(img.height);
+            mixStr(img.markup);
+            continue;
+          }
+          const placements = s.placements;
+          if (placements) {
+            mixInt(placements.length);
+            for (let pi = 0; pi < placements.length; pi += 1) {
+              const p = placements[pi];
+              mixInt(p.kind === "full" ? 1 : 2);
+              mixInt(p.majorColumn ?? -1);
+              mixInt(p.column ?? -1);
+              mixInt(p.row ?? -1);
+              const tok = p.token;
+              if (tok) {
+                mixStr(tok.content);
+                if (tok.sizeVariant && tok.sizeVariant !== "normal") mixStr(tok.sizeVariant);
+                const tm = tok.trailingMarks;
+                if (tm && tm.length > 0) {
+                  mixInt(tm.length);
+                  for (let ti = 0; ti < tm.length; ti += 1) mixStr(tm[ti]);
+                }
+                if (tok.annotations && tok.annotations.length > 0) {
+                  mixInt(tok.annotations.length);
+                  for (let ai = 0; ai < tok.annotations.length; ai += 1) mixAnnotation(tok.annotations[ai]);
+                } else if (tok.annotation) {
+                  mixInt(1);
+                  mixAnnotation(tok.annotation);
+                }
+                if (tok.textStyle) {
+                  let tsHash = contextHashCache.get(tok.textStyle);
+                  if (tsHash === void 0) {
+                    tsHash = hashString64(JSON.stringify(tok.textStyle));
+                    contextHashCache.set(tok.textStyle, tsHash);
+                  }
+                  mixStr(tsHash);
+                }
+              }
+            }
+          }
+        }
+      }
+    };
+    mixStr(item.type);
+    mixNum(item.width ?? 0);
+    mixNum(item.height ?? 0);
+    mixNum(item.gapWidth ?? 0);
+    mixNum(item.leftPageWidth ?? 0);
+    mixNum(item.rightPageWidth ?? 0);
+    mixContext(item.context);
+    if (item.banxin) mixStr(JSON.stringify(item.banxin));
+    if (item.borderColumns?.length) mixBorderColumns(item.borderColumns);
+    if (item.type === "page") {
+      hashPageModel(item.pageModel);
+    } else if (item.type === "title-folio") {
+      hashPageModel(item.rightPage);
+    } else {
+      hashPageModel(item.rightPage);
+      hashPageModel(item.leftPage);
+    }
+    return `${(h1 >>> 0).toString(36)}_${(h2 >>> 0).toString(36)}`;
+  }
+  function extractPageSyncSignature(item) {
+    const parts = [];
+    const visitModel = (m) => {
+      if (!m) return;
+      if (m.segments) {
+        for (const s of m.segments) {
+          const line = s.segment?.origin?.line ?? s.segment?.lineNumber ?? "";
+          const file = s.segment?.origin?.file ?? "";
+          const para = s.segment?.paragraphId ?? "";
+          const len = s.placements?.length ?? s.attributions?.length ?? (s.image ? 1 : 0);
+          parts.push(`${file}:${line}:${para}:${len}`);
+        }
+      }
+      for (const notes of [m.notes, m.meipi, m.headerNotes]) {
+        if (!notes) continue;
+        for (const n of notes) {
+          parts.push(`n:${n.lineNumber ?? ""}:${n.glyphs?.length ?? 0}`);
+        }
+      }
+    };
+    if (item.type === "page") visitModel(item.pageModel);
+    else if (item.type === "title-folio") visitModel(item.rightPage);
+    else {
+      visitModel(item.rightPage);
+      visitModel(item.leftPage);
+    }
+    return parts.join("|");
+  }
+  function putPageTemplateCache(key, value) {
+    if (PAGE_TEMPLATE_CACHE.size >= PAGE_TEMPLATE_CACHE_MAX) {
+      const oldest = PAGE_TEMPLATE_CACHE.keys().next().value;
+      if (oldest !== void 0) PAGE_TEMPLATE_CACHE.delete(oldest);
+    }
+    PAGE_TEMPLATE_CACHE.set(key, value);
+  }
   if (typeof globalThis.TextEncoder === "undefined") {
     globalThis.TextEncoder = class TextEncoder {
       encode(str) {
@@ -16505,19 +16883,83 @@ ${formatSchemaFields("font", {}, "  ")}
         borderFromReserveRows,
         fontBounds
       });
+      const knownPageKeys = pdfPreview && Array.isArray(input.knownPageKeys) ? new Set(input.knownPageKeys) : null;
+      let pageKeys = null;
+      let syncKeys = null;
+      let dirtyPdfIndices = null;
+      let onlyPageIndices = null;
+      if (pdfPreview && !sceneOnly) {
+        const globalVisualKey = hashString64(JSON.stringify({
+          fontDefinitions: documentModel.fontSetup ?? {},
+          debug: Boolean(debugOptions?.enabled),
+          borderFromReserveRows: Boolean(borderFromReserveRows),
+          geometry: documentModel.geometry ?? null,
+          fontBounds: fontBounds ?? null
+        }));
+        const totalLayoutPages = layoutModel.items.length;
+        pageKeys = new Array(totalLayoutPages);
+        syncKeys = new Array(totalLayoutPages);
+        dirtyPdfIndices = [];
+        const buildSet = /* @__PURE__ */ new Set();
+        const contextHashCache = /* @__PURE__ */ new Map();
+        for (let i = 0; i < totalLayoutPages; i += 1) {
+          const item = layoutModel.items[i];
+          const pKey = `${globalVisualKey}:${hashVisualLayoutItem(item, contextHashCache)}`;
+          const sKey = `${pKey}:${hashString64(extractPageSyncSignature(item))}`;
+          pageKeys[i] = pKey;
+          syncKeys[i] = sKey;
+          const isPdfDirty = !knownPageKeys || !knownPageKeys.has(pKey);
+          if (isPdfDirty) {
+            dirtyPdfIndices.push(i);
+            buildSet.add(i);
+          } else if (!PAGE_TEMPLATE_CACHE.has(sKey)) {
+            buildSet.add(i);
+          }
+        }
+        onlyPageIndices = buildSet;
+      }
       const scene = buildScene(layoutModel, {
         plainText: true,
         borderMode: true,
         debug: pdfPreview ? Boolean(debugOptions?.enabled) : false,
         borderFromReserveRows,
         displayOptions: {},
-        geometry: documentModel.geometry ?? null
+        geometry: documentModel.geometry ?? null,
+        skipReadingOrder: Boolean(pdfPreview && !sceneOnly),
+        onlyPageIndices
       });
+      const deduplicateSceneSVGs = (targetScene) => {
+        const defs = [];
+        const indexByMarkup = /* @__PURE__ */ new Map();
+        const visit = (nodes) => {
+          for (const n of nodes ?? []) {
+            if (n.type === "svg" && typeof n.markup === "string") {
+              let idx = indexByMarkup.get(n.markup);
+              if (idx === void 0) {
+                idx = defs.length;
+                defs.push(n.markup);
+                indexByMarkup.set(n.markup, idx);
+              }
+              n.svgRef = idx;
+              delete n.markup;
+            }
+            if (n.children?.length) {
+              visit(n.children);
+            }
+          }
+        };
+        for (const p of targetScene.pages ?? []) {
+          visit(p.children);
+        }
+        if (defs.length > 0) {
+          targetScene.svgDefs = defs;
+        }
+      };
       if (sceneOnly) {
+        deduplicateSceneSVGs(scene);
         onSuccess(JSON.stringify({ type: "result", scene, pages: [], fonts: [], inspectorItems: [] }));
         return;
       }
-      const cleanScene = pdfPreview ? JSON.parse(JSON.stringify(scene)) : null;
       const fontDefs = scene.fontDefinitions ?? {};
       const fonts = [];
       for (const [alias, def] of Object.entries(fontDefs)) {
@@ -16658,11 +17100,130 @@ ${formatSchemaFields("font", {}, "  ")}
           }
         }
       };
-      for (const p of scene.pages) {
-        assignFamilies(p.children);
+      let rawInspectorItems;
+      if (pdfPreview) {
+        const formatCP = (ch) => {
+          const cp = ch?.codePointAt?.(0);
+          if (cp == null) return "";
+          return `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
+        };
+        const subMapByFont = /* @__PURE__ */ new Map();
+        for (const [fontName, fontDef] of Object.entries(fontDefs)) {
+          const subMap = fontDef?.substitutions;
+          if (subMap && typeof subMap === "object" && Object.keys(subMap).length > 0) {
+            subMapByFont.set(fontName, subMap);
+          }
+        }
+        const hasAnyMissing = [...missingSetByFont.values()].some((s) => s && s.size > 0);
+        const builtRawInspectorByLocalPage = /* @__PURE__ */ new Map();
+        if (hasAnyMissing || subMapByFont.size > 0) {
+          const visitInspectorNodes = (nodes, localIdx) => {
+            for (const node of nodes ?? []) {
+              if (node.type === "text" && typeof node.text === "string" && node.text.length > 0 && node.font) {
+                const missingSet = missingSetByFont.get(node.font);
+                const subMap = subMapByFont.get(node.font);
+                const needsMissing = Boolean(missingSet && missingSet.size > 0);
+                const needsSubs = Boolean(subMap);
+                if (needsMissing || needsSubs) {
+                  const source = node.source ?? null;
+                  let bucket = builtRawInspectorByLocalPage.get(localIdx);
+                  if (!bucket) {
+                    bucket = [];
+                    builtRawInspectorByLocalPage.set(localIdx, bucket);
+                  }
+                  for (const ch of node.text) {
+                    if (needsMissing && missingSet.has(ch)) {
+                      bucket.push({
+                        kind: "missing",
+                        character: ch,
+                        displayCharacter: "\u3007",
+                        codePoint: formatCP(ch),
+                        targetCodePoint: null,
+                        font: node.font,
+                        file: source?.file ?? null,
+                        line: Number.isInteger(source?.line) ? source.line : null,
+                        charIndex: Number.isInteger(source?.charIndex) ? source.charIndex : null
+                      });
+                    } else if (needsSubs && Object.hasOwn(subMap, ch)) {
+                      const target = subMap[ch];
+                      if (target && target !== ch) {
+                        bucket.push({
+                          kind: "substitution",
+                          character: ch,
+                          displayCharacter: target,
+                          codePoint: formatCP(ch),
+                          targetCodePoint: formatCP(target),
+                          font: node.font,
+                          file: source?.file ?? null,
+                          line: Number.isInteger(source?.line) ? source.line : null,
+                          charIndex: Number.isInteger(source?.charIndex) ? source.charIndex : null
+                        });
+                      }
+                    }
+                  }
+                }
+              }
+              if (node.children?.length) {
+                visitInspectorNodes(node.children, localIdx);
+              }
+            }
+          };
+          scene.pages.forEach((p, idx) => visitInspectorNodes(p.children, idx));
+        }
+        const builtSyncByLocalPage = /* @__PURE__ */ new Map();
+        const builtSyncAll = collectSceneTextGeometry(scene);
+        for (const item of builtSyncAll) {
+          let bucket = builtSyncByLocalPage.get(item.pageIndex);
+          if (!bucket) {
+            bucket = [];
+            builtSyncByLocalPage.set(item.pageIndex, bucket);
+          }
+          bucket.push({
+            text: item.text ?? null,
+            x: item.x,
+            y: item.y,
+            size: item.size,
+            scaleX: item.scaleX ?? 1,
+            file: item.source?.file ?? null,
+            line: item.source?.line ?? null,
+            charIndex: item.source?.charIndex ?? null
+          });
+        }
+        const dirtyPdfSet = new Set(dirtyPdfIndices ?? []);
+        const filteredPdfPages = [];
+        for (let localIdx = 0; localIdx < scene.pages.length; localIdx += 1) {
+          const p = scene.pages[localIdx];
+          const origIdx = Number.isInteger(p._sourcePageIndex) ? p._sourcePageIndex : localIdx;
+          delete p._sourcePageIndex;
+          const sKey = syncKeys[origIdx];
+          putPageTemplateCache(sKey, {
+            width: p.width,
+            height: p.height,
+            syncTemplates: builtSyncByLocalPage.get(localIdx) ?? [],
+            rawInspectorTemplates: builtRawInspectorByLocalPage.get(localIdx) ?? []
+          });
+          if (dirtyPdfSet.has(origIdx)) {
+            filteredPdfPages.push(p);
+          }
+        }
+        scene.pages = filteredPdfPages;
+        rawInspectorItems = [];
+        for (let i = 0; i < syncKeys.length; i += 1) {
+          const tmpl = PAGE_TEMPLATE_CACHE.get(syncKeys[i]);
+          if (!tmpl?.rawInspectorTemplates?.length) continue;
+          const pageLabel = `Pg ${i + 1}`;
+          for (const it of tmpl.rawInspectorTemplates) {
+            rawInspectorItems.push({ ...it, pageIndex: i, pageLabel });
+          }
+        }
+      } else {
+        for (const p of scene.pages) {
+          assignFamilies(p.children);
+        }
+        rawInspectorItems = collectSceneInspectorItems(scene);
       }
-      const rawInspectorItems = collectSceneInspectorItems(scene);
       const lineStartsByFile = /* @__PURE__ */ new Map();
+      const splitLinesByFile = /* @__PURE__ */ new Map();
       const paragraphOffsetsCache = /* @__PURE__ */ new Map();
       const resolveSourceSpan = (file, line, charIndex) => {
         if (!Number.isInteger(line) || line <= 0) return null;
@@ -16670,22 +17231,21 @@ ${formatSchemaFields("font", {}, "  ")}
         const fileText = loadedFiles.get(fileKey) ?? (fileKey === activePath ? activeText : null);
         if (typeof fileText !== "string") return null;
         const cacheKey = `${fileKey}:${line}`;
-        let entries = paragraphOffsetsCache.get(cacheKey);
-        if (!entries) {
-          entries = scanParagraphCharOffsets(fileText, line);
-          paragraphOffsetsCache.set(cacheKey, entries);
-        }
-        if (!entries.length) return null;
-        let entry = null;
-        if (Number.isInteger(charIndex) && charIndex >= 0) {
-          if (entries[charIndex]?.charIndex === charIndex) {
-            entry = entries[charIndex];
-          } else {
-            entry = entries.find((e) => e.charIndex === charIndex) ?? entries.find((e) => e.isMeta) ?? entries[Math.min(charIndex, entries.length - 1)];
+        let cached = paragraphOffsetsCache.get(cacheKey);
+        if (!cached) {
+          let preSplit = splitLinesByFile.get(fileKey);
+          if (!preSplit) {
+            preSplit = splitLinesWithOffsets(fileText);
+            splitLinesByFile.set(fileKey, preSplit);
           }
-        } else {
-          entry = entries.find((e) => e.isMeta) ?? entries[0];
+          const entries2 = scanParagraphCharOffsets(fileText, line, preSplit);
+          const metaEntry2 = entries2.find((e) => e.isMeta) ?? null;
+          cached = { entries: entries2, metaEntry: metaEntry2 };
+          paragraphOffsetsCache.set(cacheKey, cached);
         }
+        const { entries, metaEntry } = cached;
+        if (!entries.length) return null;
+        const entry = Number.isInteger(charIndex) && charIndex >= 0 ? entries[charIndex] ?? metaEntry ?? entries[entries.length - 1] : metaEntry ?? entries[0];
         if (!entry || !Number.isFinite(entry.from) || !Number.isFinite(entry.to)) return null;
         return { fileKey, fileText, from: entry.from, to: entry.to };
       };
@@ -16707,6 +17267,49 @@ ${formatSchemaFields("font", {}, "  ")}
           to: span?.to ?? null
         };
       });
+      if (pdfPreview) {
+        const syncGeometry2 = [];
+        const pageMetrics = [];
+        for (let i = 0; i < syncKeys.length; i += 1) {
+          const tmpl = PAGE_TEMPLATE_CACHE.get(syncKeys[i]);
+          pageMetrics.push({
+            index: i,
+            width: tmpl?.width ?? 0,
+            height: tmpl?.height ?? 0,
+            hasDebugOverlay: Boolean(debugOptions?.enabled)
+          });
+          if (!tmpl?.syncTemplates?.length) continue;
+          for (const item of tmpl.syncTemplates) {
+            const span = resolveSourceSpan(item.file, item.line, item.charIndex);
+            syncGeometry2.push({
+              pageIndex: i,
+              text: item.text,
+              x: item.x,
+              y: item.y,
+              size: item.size,
+              scaleX: item.scaleX,
+              file: item.file,
+              line: item.line,
+              charIndex: item.charIndex,
+              from: span?.from ?? null,
+              to: span?.to ?? null
+            });
+          }
+        }
+        deduplicateSceneSVGs(scene);
+        onSuccess(JSON.stringify({
+          type: "result",
+          scene,
+          pageMetrics,
+          pageKeys,
+          dirtyPageIndices: dirtyPdfIndices,
+          pages: [],
+          fonts,
+          inspectorItems,
+          syncGeometry: syncGeometry2
+        }));
+        return;
+      }
       const syncGeometry = collectSceneTextGeometry(scene).map((item) => {
         const srcFile = item.source?.file ?? null;
         const srcLine = item.source?.line ?? null;
@@ -16726,24 +17329,6 @@ ${formatSchemaFields("font", {}, "  ")}
           to: span?.to ?? null
         };
       });
-      if (pdfPreview && cleanScene) {
-        const pageMetrics = cleanScene.pages.map((page, idx) => ({
-          index: idx,
-          width: page.width,
-          height: page.height,
-          hasDebugOverlay: Boolean(debugOptions?.enabled)
-        }));
-        onSuccess(JSON.stringify({
-          type: "result",
-          scene: cleanScene,
-          pageMetrics,
-          pages: [],
-          fonts,
-          inspectorItems,
-          syncGeometry
-        }));
-        return;
-      }
       const textModel = previewTextModel(scene);
       const selectionModel = textModel.entries.map((entry) => ({
         id: entry.id,

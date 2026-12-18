@@ -117,6 +117,9 @@ struct PreviewRenderOutput: Sendable {
     let problems: [CtexProblem]
     let syncGeometryJSON: Data
     let pdfURL: URL?
+    let pageKeys: [String]
+    let dirtyPageIndices: [Int]
+    let deltaPDFData: Data?
 
     static let emptyJSONArray = Data("[]".utf8)
 
@@ -131,7 +134,10 @@ struct PreviewRenderOutput: Sendable {
         inspectorItems: [GlyphInspectorItem] = [],
         problems: [CtexProblem] = [],
         syncGeometryJSON: Data = PreviewRenderOutput.emptyJSONArray,
-        pdfURL: URL? = nil
+        pdfURL: URL? = nil,
+        pageKeys: [String] = [],
+        dirtyPageIndices: [Int] = [],
+        deltaPDFData: Data? = nil
     ) {
         self.pageMetrics = pageMetrics
         self.renderDurationMs = renderDurationMs
@@ -139,6 +145,9 @@ struct PreviewRenderOutput: Sendable {
         self.problems = problems
         self.syncGeometryJSON = syncGeometryJSON
         self.pdfURL = pdfURL
+        self.pageKeys = pageKeys
+        self.dirtyPageIndices = dirtyPageIndices
+        self.deltaPDFData = deltaPDFData
     }
 }
 
@@ -300,6 +309,37 @@ protocol PreviewRenderService: Sendable {
         fileOverrides: [URL: String],
         outputURL: URL
     ) async throws -> PreviewRenderOutput
+
+    func renderPDFPreview(
+        ctexSource: String,
+        activeFileURL: URL?,
+        projectRoot: URL?,
+        debugOptions: PreviewDebugOptions,
+        fileOverrides: [URL: String],
+        knownPageKeys: Set<String>,
+        outputURL: URL
+    ) async throws -> PreviewRenderOutput
+}
+
+extension PreviewRenderService {
+    func renderPDFPreview(
+        ctexSource: String,
+        activeFileURL: URL?,
+        projectRoot: URL?,
+        debugOptions: PreviewDebugOptions,
+        fileOverrides: [URL: String],
+        knownPageKeys: Set<String>,
+        outputURL: URL
+    ) async throws -> PreviewRenderOutput {
+        try await renderPDFPreview(
+            ctexSource: ctexSource,
+            activeFileURL: activeFileURL,
+            projectRoot: projectRoot,
+            debugOptions: debugOptions,
+            fileOverrides: fileOverrides,
+            outputURL: outputURL
+        )
+    }
 }
 
 struct NodePreviewRenderService: PreviewRenderService {
@@ -311,6 +351,7 @@ struct NodePreviewRenderService: PreviewRenderService {
         let sceneOnly: Bool
         let pdfPreview: Bool?
         let debugOptions: PreviewDebugOptions?
+        let knownPageKeys: [String]?
 
         init(
             hasProjectRoot: Bool,
@@ -319,7 +360,8 @@ struct NodePreviewRenderService: PreviewRenderService {
             activeText: String,
             sceneOnly: Bool,
             pdfPreview: Bool? = nil,
-            debugOptions: PreviewDebugOptions?
+            debugOptions: PreviewDebugOptions?,
+            knownPageKeys: [String]? = nil
         ) {
             self.hasProjectRoot = hasProjectRoot
             self.entryPath = entryPath
@@ -328,6 +370,7 @@ struct NodePreviewRenderService: PreviewRenderService {
             self.sceneOnly = sceneOnly
             self.pdfPreview = pdfPreview
             self.debugOptions = debugOptions
+            self.knownPageKeys = knownPageKeys
         }
     }
 
@@ -357,6 +400,8 @@ struct NodePreviewRenderService: PreviewRenderService {
         }
 
         let pageMetrics: [RawPageMetric]?
+        let pageKeys: [String]?
+        let dirtyPageIndices: [Int]?
         let inspectorItems: [RawInspectorItem]?
         let error: String?
     }
@@ -367,6 +412,26 @@ struct NodePreviewRenderService: PreviewRenderService {
         projectRoot: URL?,
         debugOptions: PreviewDebugOptions = PreviewDebugOptions(),
         fileOverrides: [URL: String] = [:],
+        outputURL: URL
+    ) async throws -> PreviewRenderOutput {
+        try await renderPDFPreview(
+            ctexSource: ctexSource,
+            activeFileURL: activeFileURL,
+            projectRoot: projectRoot,
+            debugOptions: debugOptions,
+            fileOverrides: fileOverrides,
+            knownPageKeys: [],
+            outputURL: outputURL
+        )
+    }
+
+    func renderPDFPreview(
+        ctexSource: String,
+        activeFileURL: URL?,
+        projectRoot: URL?,
+        debugOptions: PreviewDebugOptions = PreviewDebugOptions(),
+        fileOverrides: [URL: String] = [:],
+        knownPageKeys: Set<String>,
         outputURL: URL
     ) async throws -> PreviewRenderOutput {
         let startTime = CFAbsoluteTimeGetCurrent()
@@ -393,7 +458,8 @@ struct NodePreviewRenderService: PreviewRenderService {
             activeText: ctexSource,
             sceneOnly: false,
             pdfPreview: true,
-            debugOptions: debugOptions.enabled ? debugOptions : nil
+            debugOptions: debugOptions.enabled ? debugOptions : nil,
+            knownPageKeys: knownPageKeys.isEmpty ? nil : Array(knownPageKeys)
         )
 
         let (decoded, rawSceneData, syncGeometryJSON) = try await runJSRender(
@@ -410,17 +476,35 @@ struct NodePreviewRenderService: PreviewRenderService {
             throw PreviewRenderError.renderFailed("Scene payload missing for PDF preview.")
         }
 
-        let resolvedFonts = try resolveFontsForScene(
-            sceneData: sceneData,
-            projectRoot: projectRoot,
-            engineRoot: engineRoot
-        )
-        try await NativeRenderWorkerClient.shared.exportPDF(
-            sceneData: sceneData,
-            fonts: resolvedFonts,
-            outputURL: outputURL,
-            engineRoot: engineRoot
-        )
+        let pageKeys = decoded.pageKeys ?? []
+        let dirtyIndices = decoded.dirtyPageIndices ?? Array(0..<pageKeys.count)
+        let deltaPDFData: Data?
+        let returnedPDFURL: URL?
+
+        if dirtyIndices.isEmpty && !pageKeys.isEmpty {
+            deltaPDFData = nil
+            returnedPDFURL = nil
+        } else {
+            let resolvedFonts = try resolveFontsForScene(
+                sceneData: sceneData,
+                projectRoot: projectRoot,
+                engineRoot: engineRoot
+            )
+            try await NativeRenderWorkerClient.shared.exportPDF(
+                sceneData: sceneData,
+                fonts: resolvedFonts,
+                outputURL: outputURL,
+                preview: true,
+                engineRoot: engineRoot
+            )
+            deltaPDFData = try Data(contentsOf: outputURL)
+            if knownPageKeys.isEmpty {
+                returnedPDFURL = outputURL
+            } else {
+                try? FileManager.default.removeItem(at: outputURL)
+                returnedPDFURL = nil
+            }
+        }
 
         let metrics = (decoded.pageMetrics ?? []).map {
             PreviewPageMetric(
@@ -435,7 +519,10 @@ struct NodePreviewRenderService: PreviewRenderService {
             renderDurationMs: (CFAbsoluteTimeGetCurrent() - startTime) * 1000.0,
             inspectorItems: Self.mapInspectorItems(decoded.inspectorItems),
             syncGeometryJSON: syncGeometryJSON,
-            pdfURL: outputURL
+            pdfURL: returnedPDFURL,
+            pageKeys: pageKeys,
+            dirtyPageIndices: dirtyIndices,
+            deltaPDFData: deltaPDFData
         )
     }
 
@@ -568,6 +655,7 @@ struct NodePreviewRenderService: PreviewRenderService {
             sceneData: sceneData,
             fonts: resolvedFonts,
             outputURL: outputURL,
+            preview: false,
             engineRoot: engineRoot
         )
     }

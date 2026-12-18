@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import PDFKit
 import SwiftUI
 
@@ -7,6 +8,7 @@ final class PreviewViewController: NSViewController {
     private let document: CtexDocument
     private let renderService: any PreviewRenderService
     private var renderTask: Task<Void, Never>?
+    private var memoryReliefTask: Task<Void, Never>?
     private var previewStateObservationTask: Task<Void, Never>?
     private var documentObservationTask: Task<Void, Never>?
     private var renderGeneration: Int = 0
@@ -38,6 +40,7 @@ final class PreviewViewController: NSViewController {
 
     isolated deinit {
         renderTask?.cancel()
+        memoryReliefTask?.cancel()
         previewStateObservationTask?.cancel()
         documentObservationTask?.cancel()
         pdfCoordinator?.teardown()
@@ -341,6 +344,8 @@ final class PreviewViewController: NSViewController {
 
     func refreshPreview(debounceMs: UInt64 = 0) {
         renderTask?.cancel()
+        memoryReliefTask?.cancel()
+        memoryReliefTask = nil
         renderGeneration += 1
         let generation = renderGeneration
         let source = document.state.text
@@ -366,6 +371,7 @@ final class PreviewViewController: NSViewController {
 
             let outputPDFURL = self.pdfCoordinator?.makeOutputPDFURL()
                 ?? FileManager.default.temporaryDirectory.appendingPathComponent("woodblock-pdf-preview-\(UUID().uuidString).pdf")
+            let knownPageKeys = self.pdfCoordinator?.knownPageKeys ?? []
             do {
                 let output = try await service.renderPDFPreview(
                     ctexSource: source,
@@ -373,6 +379,7 @@ final class PreviewViewController: NSViewController {
                     projectRoot: root,
                     debugOptions: debugOptions,
                     fileOverrides: fileOverrides,
+                    knownPageKeys: knownPageKeys,
                     outputURL: outputPDFURL
                 )
                 guard !Task.isCancelled, self.renderGeneration == generation else {
@@ -403,11 +410,14 @@ final class PreviewViewController: NSViewController {
             document.state.applySceneInspectorItems(output.inspectorItems)
         }
 
-        if let pdfURL = output.pdfURL, !metrics.isEmpty, let pdfCoordinator {
+        if (!metrics.isEmpty && (output.pdfURL != nil || !output.pageKeys.isEmpty)), let pdfCoordinator {
             let settings = AppSettings.shared
             let sourceKey = (document.state.previewAssetURL ?? document.state.fileURL)?.standardizedFileURL.path ?? ""
             pdfCoordinator.loadIfNeeded(
-                pdfURL: pdfURL,
+                pdfURL: output.pdfURL,
+                pageKeys: output.pageKeys,
+                dirtyPageIndices: output.dirtyPageIndices,
+                deltaPDFData: output.deltaPDFData,
                 syncGeometryJSON: output.syncGeometryJSON,
                 fillColor: settings.resolvedPreviewHighlightFillNSColor,
                 outlineColor: settings.resolvedPreviewHighlightOutlineNSColor,
@@ -417,6 +427,20 @@ final class PreviewViewController: NSViewController {
             )
         }
         syncPreviewState()
+        scheduleDeferredMemoryRelief()
+    }
+
+    private func scheduleDeferredMemoryRelief() {
+        memoryReliefTask?.cancel()
+        memoryReliefTask = Task(priority: .utility) {
+            await Self.runDeferredMemoryRelief()
+        }
+    }
+
+    private nonisolated static func runDeferredMemoryRelief() async {
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        guard !Task.isCancelled else { return }
+        malloc_zone_pressure_relief(nil, 0)
     }
 }
 

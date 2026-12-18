@@ -36,10 +36,12 @@ actor NativeRenderWorkerClient {
     private static let maxFrameBytes = 64 * 1024 * 1024
     private static let maxStderrBytes = 64 * 1024
     private static let defaultTimeoutSeconds: TimeInterval = 120
+    static let defaultIdleTimeoutSeconds: TimeInterval = 60
 
     private let ioQueue = DispatchQueue(label: "com.tyuukau.woodblock.render-worker-io", qos: .userInitiated)
     private let activeProcessBox = OSAllocatedUnfairLock<Process?>(initialState: nil)
     private let stderrBuffer = OSAllocatedUnfairLock<Data>(initialState: Data())
+    private let idleTimeoutSeconds: TimeInterval
 
     private var process: Process?
     private var stdinHandle: FileHandle?
@@ -48,8 +50,29 @@ actor NativeRenderWorkerClient {
     private var activeExecutablePath: String?
     private var isBusy = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var idleShutdownTask: Task<Void, Never>?
+
+    init(idleTimeoutSeconds: TimeInterval = NativeRenderWorkerClient.defaultIdleTimeoutSeconds) {
+        self.idleTimeoutSeconds = idleTimeoutSeconds
+    }
+
+    var isWorkerRunning: Bool {
+        process?.isRunning == true
+    }
+
+    func warmUp(engineRoot: URL?) async {
+        guard process?.isRunning != true,
+              let executableURL = Self.workerURL(engineRoot: engineRoot) else {
+            return
+        }
+        await acquireGate()
+        defer { releaseGate() }
+        try? ensureRunning(executableURL: executableURL)
+    }
 
     private func acquireGate() async {
+        idleShutdownTask?.cancel()
+        idleShutdownTask = nil
         if !isBusy {
             isBusy = true
             return
@@ -65,7 +88,27 @@ actor NativeRenderWorkerClient {
             next.resume()
         } else {
             isBusy = false
+            scheduleIdleShutdown()
         }
+    }
+
+    private func scheduleIdleShutdown() {
+        idleShutdownTask?.cancel()
+        guard idleTimeoutSeconds > 0, process?.isRunning == true else {
+            idleShutdownTask = nil
+            return
+        }
+        let delayNs = UInt64(max(0.05, idleTimeoutSeconds) * 1_000_000_000)
+        idleShutdownTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: delayNs)
+            guard !Task.isCancelled, let self else { return }
+            await self.closeIfIdle()
+        }
+    }
+
+    private func closeIfIdle() {
+        guard !isBusy, waiters.isEmpty else { return }
+        close()
     }
 
     static func workerURL(engineRoot: URL?) -> URL? {
@@ -97,6 +140,8 @@ actor NativeRenderWorkerClient {
     }
 
     func close() {
+        idleShutdownTask?.cancel()
+        idleShutdownTask = nil
         stderrHandle?.readabilityHandler = nil
         if let proc = process {
             activeProcessBox.withLock { current in
@@ -143,22 +188,37 @@ actor NativeRenderWorkerClient {
         }
     }
 
+    static func buildPayload(envelope: [String: Any], rawSceneData: Data) throws -> Data {
+        let envelopeData = try JSONSerialization.data(withJSONObject: envelope, options: [])
+        guard envelopeData.last == 0x7D else { // '}'
+            throw NativeRenderWorkerError.protocolError("Invalid request envelope JSON.")
+        }
+        let sceneKey = Data(",\"scene\":".utf8)
+        var payload = Data(capacity: envelopeData.count + sceneKey.count + rawSceneData.count)
+        payload.append(envelopeData.dropLast())
+        payload.append(sceneKey)
+        payload.append(rawSceneData)
+        payload.append(0x7D)
+        return payload
+    }
+
     func exportPDF(
         sceneData: Data,
         fonts: [String: ResolvedFontSpec],
         outputURL: URL,
+        preview: Bool = false,
         engineRoot: URL?
     ) async throws {
-        let sceneJSON = try JSONSerialization.jsonObject(with: sceneData)
         let encodedFonts = try jsonObject(from: fonts)
-        let request: [String: Any] = [
+        let envelope: [String: Any] = [
             "op": "pdf",
             "resolved": false,
-            "scene": sceneJSON,
+            "preview": preview,
             "fonts": encodedFonts,
             "output": outputURL.standardizedFileURL.path
         ]
-        _ = try await call(request: request, engineRoot: engineRoot)
+        let payloadData = try Self.buildPayload(envelope: envelope, rawSceneData: sceneData)
+        _ = try await call(payloadData: payloadData, engineRoot: engineRoot)
     }
 
     func exportSVG(
@@ -168,7 +228,6 @@ actor NativeRenderWorkerClient {
         background: String = "#ffffff",
         engineRoot: URL?
     ) async throws {
-        let sceneJSON = try JSONSerialization.jsonObject(with: sceneData)
         let encodedFonts = try jsonObject(from: fonts)
         let pagesPayload: [[String: Any]] = pages.map { item in
             [
@@ -176,19 +235,28 @@ actor NativeRenderWorkerClient {
                 "output": item.outputURL.standardizedFileURL.path
             ]
         }
-        let request: [String: Any] = [
+        let envelope: [String: Any] = [
             "op": "svg",
             "resolved": false,
-            "scene": sceneJSON,
             "fonts": encodedFonts,
             "pages": pagesPayload,
             "background": background
         ]
-        _ = try await call(request: request, engineRoot: engineRoot)
+        let payloadData = try Self.buildPayload(envelope: envelope, rawSceneData: sceneData)
+        _ = try await call(payloadData: payloadData, engineRoot: engineRoot)
     }
 
     func call(
         request: [String: Any],
+        engineRoot: URL?,
+        timeoutSeconds: TimeInterval = NativeRenderWorkerClient.defaultTimeoutSeconds
+    ) async throws -> [String: Any] {
+        let payloadData = try JSONSerialization.data(withJSONObject: request, options: [])
+        return try await call(payloadData: payloadData, engineRoot: engineRoot, timeoutSeconds: timeoutSeconds)
+    }
+
+    func call(
+        payloadData: Data,
         engineRoot: URL?,
         timeoutSeconds: TimeInterval = NativeRenderWorkerClient.defaultTimeoutSeconds
     ) async throws -> [String: Any] {
@@ -198,7 +266,6 @@ actor NativeRenderWorkerClient {
             throw NativeRenderWorkerError.workerBinaryNotFound(engineRoot?.path ?? "Woodblock.app/Contents/Helpers")
         }
 
-        let payloadData = try JSONSerialization.data(withJSONObject: request, options: [])
         guard payloadData.count <= Self.maxFrameBytes else {
             throw NativeRenderWorkerError.payloadTooLarge
         }
