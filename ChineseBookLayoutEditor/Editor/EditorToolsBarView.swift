@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 
 private enum EditorPopoverKind: Int, Hashable {
@@ -9,6 +10,7 @@ private enum EditorPopoverKind: Int, Hashable {
     case flow = 5
     case image = 6
     case font = 7
+    case fishtail = 8
 }
 
 @MainActor
@@ -21,10 +23,13 @@ final class EditorToolsBarView: NSView, NSPopoverDelegate {
     private let svgFilesProvider: () -> [ProjectSVGFile]
     private let configuredFontsProvider: @MainActor @Sendable () async -> [String: String]
     private let onSelectFont: (InstalledCJKFont) -> Void
+    private let fishtailTargetFileProvider: @MainActor @Sendable () async -> String?
+    private let onAddFishtail: (FishtailSetupEntryRequest) -> Void
     private let onShowTabActions: ((NSView) -> Void)?
 
     private let popover: NSPopover
     private var activePopoverKind: EditorPopoverKind?
+    private weak var activePopoverAnchor: NSView?
     private var contentTrailingConstraint: NSLayoutConstraint?
     private var tabActionsContainer: NSView?
     private(set) var tabActionsButton: NSButton?
@@ -45,6 +50,8 @@ final class EditorToolsBarView: NSView, NSPopoverDelegate {
         svgFilesProvider: @escaping () -> [ProjectSVGFile],
         configuredFontsProvider: @escaping @MainActor @Sendable () async -> [String: String],
         onSelectFont: @escaping (InstalledCJKFont) -> Void,
+        fishtailTargetFileProvider: @escaping @MainActor @Sendable () async -> String? = { nil },
+        onAddFishtail: @escaping (FishtailSetupEntryRequest) -> Void = { _ in },
         onShowTabActions: ((NSView) -> Void)? = nil,
         scrollable: Bool = true
     ) {
@@ -54,6 +61,8 @@ final class EditorToolsBarView: NSView, NSPopoverDelegate {
         self.svgFilesProvider = svgFilesProvider
         self.configuredFontsProvider = configuredFontsProvider
         self.onSelectFont = onSelectFont
+        self.fishtailTargetFileProvider = fishtailTargetFileProvider
+        self.onAddFishtail = onAddFishtail
         self.onShowTabActions = onShowTabActions
 
         let popover = NSPopover()
@@ -65,6 +74,7 @@ final class EditorToolsBarView: NSView, NSPopoverDelegate {
         popover.delegate = self
 
         setupView(scrollable: scrollable)
+        FishtailPreviewCache.shared.preloadIfNeeded()
     }
 
     @available(*, unavailable)
@@ -227,7 +237,7 @@ final class EditorToolsBarView: NSView, NSPopoverDelegate {
             makePopoverButton(kind: .annotation, systemImage: "circle.inset.filled", toolTip: "Insert annotation mark (\\m[...])")
         ])
 
-        // Group 3: Comment, Image, Font (3)
+        // Group 3: Comment, Image, Font, Fishtail (4)
         let group3 = makeGroupStack([
             makeActionButton(
                 systemImage: "percent",
@@ -235,7 +245,13 @@ final class EditorToolsBarView: NSView, NSPopoverDelegate {
                 action: #selector(handleToggleCommentButton(_:))
             ),
             makePopoverButton(kind: .image, systemImage: "photo", toolTip: "Insert column image (\\image)"),
-            makePopoverButton(kind: .font, systemImage: "textformat", toolTip: "Insert font into \\setup[font]")
+            makePopoverButton(kind: .font, systemImage: "textformat", toolTip: "Insert font into \\setup[font]"),
+            makeBarButton(
+                image: Self.makeFishtailMenuIconImage(accessibilityDescription: "Add fishtail to \\setup[fishtail]"),
+                toolTip: "Add fishtail to \\setup[fishtail]",
+                action: #selector(handlePopoverButton(_:)),
+                tag: EditorPopoverKind.fishtail.rawValue
+            )
         ])
 
         let outer = NSStackView(views: [
@@ -256,7 +272,7 @@ final class EditorToolsBarView: NSView, NSPopoverDelegate {
         let stack = NSStackView(views: views)
         stack.orientation = .horizontal
         stack.alignment = .centerY
-        stack.spacing = 4
+        stack.spacing = 2
         stack.translatesAutoresizingMaskIntoConstraints = false
         return stack
     }
@@ -345,6 +361,48 @@ final class EditorToolsBarView: NSView, NSPopoverDelegate {
         return composite
     }
 
+    private static func makeFishtailMenuIconImage(accessibilityDescription: String) -> NSImage {
+        let chevronConfig = NSImage.SymbolConfiguration(pointSize: 8, weight: .semibold)
+        let chevronIcon = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
+            .withSymbolConfiguration(chevronConfig)
+
+        let totalSize = NSSize(width: 24, height: 14)
+        let composite = NSImage(size: totalSize, flipped: false) { _ in
+            // Classic woodblock fishtail silhouette (y = 2.5...11.5, vertically centered at y = 7.0)
+            let path = NSBezierPath()
+            path.move(to: NSPoint(x: 2.0, y: 9.5))
+            path.line(to: NSPoint(x: 12.0, y: 9.5))
+            path.line(to: NSPoint(x: 12.0, y: 2.5))
+            path.line(to: NSPoint(x: 7.0, y: 5.8))
+            path.line(to: NSPoint(x: 2.0, y: 2.5))
+            path.close()
+            NSColor.black.setFill()
+            path.fill()
+
+            let rule = NSBezierPath()
+            rule.move(to: NSPoint(x: 2.0, y: 11.0))
+            rule.line(to: NSPoint(x: 12.0, y: 11.0))
+            rule.lineWidth = 1.0
+            NSColor.black.setStroke()
+            rule.stroke()
+
+            if let chevronIcon {
+                let s = chevronIcon.size
+                let rect = NSRect(
+                    x: 16 + (8 - s.width) / 2,
+                    y: (14 - s.height) / 2,
+                    width: s.width,
+                    height: s.height
+                )
+                chevronIcon.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 0.65)
+            }
+            return true
+        }
+        composite.isTemplate = true
+        composite.accessibilityDescription = accessibilityDescription
+        return composite
+    }
+
     // MARK: - Actions & Popovers
 
     @objc private func handleSmallButton(_ sender: NSButton) {
@@ -369,10 +427,70 @@ final class EditorToolsBarView: NSView, NSPopoverDelegate {
         guard sender.window != nil else { return }
 
         let contentController = makePopoverContentController(for: kind)
-        popover.contentSize = kind == .font ? FontSetupPickerPopoverView.popoverSize : .zero
+        activePopoverAnchor = sender
+        switch kind {
+        case .font:
+            popover.contentSize = FontSetupPickerPopoverView.popoverSize
+        case .fishtail:
+            let fishtailVC = contentController as? FishtailSetupPopoverController
+            let naturalH = fishtailVC?.computeNaturalHeight() ?? 480
+            let maxH = maxFishtailPopoverHeight(below: sender)
+            let initialH = min(maxH, max(320, naturalH))
+            popover.contentSize = NSSize(width: FishtailSetupPopoverController.popoverWidth, height: initialH)
+        default:
+            popover.contentSize = .zero
+        }
         popover.contentViewController = contentController
         activePopoverKind = kind
         popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
+    }
+
+    private func maxFishtailPopoverHeight(below anchor: NSView?) -> CGFloat {
+        if let anchor, let win = anchor.window, let screen = win.screen {
+            let rectInWindow = anchor.convert(anchor.bounds, to: nil)
+            let rectOnScreen = win.convertToScreen(rectInWindow)
+            // Keep popover strictly below the toolbar button so NSPopover never shifts upward
+            let spaceBelow = rectOnScreen.minY - screen.visibleFrame.minY - 24
+            return max(320, floor(spaceBelow))
+        }
+        return 760
+    }
+
+    private func updateFishtailPopoverHeight(_ newHeight: CGFloat, animated: Bool) {
+        guard popover.isShown, activePopoverKind == .fishtail else { return }
+        let maxH = maxFishtailPopoverHeight(below: activePopoverAnchor)
+        let clampedH = min(maxH, max(320, ceil(newHeight)))
+        let targetSize = NSSize(width: FishtailSetupPopoverController.popoverWidth, height: clampedH)
+        let currentH = popover.contentSize.height
+        let deltaH = targetSize.height - currentH
+        guard abs(deltaH) > 1.0 else { return }
+
+        if animated,
+           !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+           let popoverWindow = popover.contentViewController?.view.window {
+            // Animate the popover window frame directly (top-pinned: maxY stays fixed,
+            // bottom edge glides strictly downward/upward like classic macOS Preferences).
+            let currentFrame = popoverWindow.frame
+            let targetFrame = NSRect(
+                x: currentFrame.origin.x,
+                y: currentFrame.origin.y - deltaH,
+                width: currentFrame.width,
+                height: currentFrame.height + deltaH
+            )
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.22
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                ctx.allowsImplicitAnimation = true
+                popoverWindow.animator().setFrame(targetFrame, display: true)
+            } completionHandler: { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self, self.popover.isShown, self.activePopoverKind == .fishtail else { return }
+                    self.popover.contentSize = targetSize
+                }
+            }
+        } else {
+            popover.contentSize = targetSize
+        }
     }
 
     private func closePopover() {
@@ -380,10 +498,12 @@ final class EditorToolsBarView: NSView, NSPopoverDelegate {
             popover.close()
         }
         activePopoverKind = nil
+        activePopoverAnchor = nil
     }
 
     func popoverDidClose(_ notification: Notification) {
         activePopoverKind = nil
+        activePopoverAnchor = nil
         popover.contentViewController = nil
         popover.contentSize = .zero
     }
@@ -430,6 +550,17 @@ final class EditorToolsBarView: NSView, NSPopoverDelegate {
                     onDismiss: { [weak self] in self?.closePopover() }
                 ),
                 fixedSize: FontSetupPickerPopoverView.popoverSize
+            )
+        case .fishtail:
+            return FishtailSetupPopoverController(
+                targetFileNameProvider: fishtailTargetFileProvider,
+                onAddFishtail: { [weak self] request in
+                    self?.onAddFishtail(request)
+                },
+                onPreferredHeightChange: { [weak self] newHeight, animated in
+                    self?.updateFishtailPopoverHeight(newHeight, animated: animated)
+                },
+                onDismiss: { [weak self] in self?.closePopover() }
             )
         }
     }

@@ -231,6 +231,12 @@ final class TextEditorViewController: NSViewController {
             onSelectFont: { [weak self] font in
                 self?.editorTextViewController.applyFontSetupSelection(font)
             },
+            fishtailTargetFileProvider: { [weak self] in
+                await self?.editorTextViewController.fishtailSetupTargetDisplayName()
+            },
+            onAddFishtail: { [weak self] request in
+                self?.editorTextViewController.applyFishtailSetupSelection(request)
+            },
             onShowTabActions: { [weak self] anchor in
                 self?.onShowTabActions?(anchor)
             }

@@ -18,6 +18,47 @@ struct FontSetupUpsertResult: Decodable, Equatable, Sendable {
     let createdBlock: Bool
 }
 
+struct FishtailTopCircleSpec: Encodable, Equatable, Sendable {
+    var radius: Double?
+    var height: Double?
+}
+
+struct FishtailSetupSpec: Encodable, Equatable, Sendable {
+    var shape: String
+    var fill: String
+    var cutout: String
+    var topLine: Bool
+    var bottomLine: Bool
+    var topGap: Double?
+    var bottomGap: Double?
+    var high: Double?
+    var low: Double?
+    var mid: Double?
+    var topCircle: FishtailTopCircleSpec?
+}
+
+struct FishtailSetupEntryRequest: Encodable, Equatable, Sendable {
+    let name: String
+    let spec: FishtailSetupSpec
+}
+
+struct FishtailSetupUpsertResult: Decodable, Equatable, Sendable {
+    let nextText: String
+    let alias: String
+    let aliasFrom: Int
+    let aliasTo: Int
+    let createdBlock: Bool
+}
+
+struct FishtailPreviewGeometry: Decodable, Equatable, Sendable {
+    let strokeWidth: Double
+    let viewMinY: Double
+    let viewMaxY: Double
+    let viewHeight: Double
+    let markup: String
+    let ctexProps: [String]
+}
+
 enum WoodblockJSEngineError: LocalizedError {
     case bundleNotFound
     case contextInitializationFailed(String)
@@ -293,6 +334,73 @@ actor WoodblockJSEngine {
         try await withSerializedJS { ctx in
             guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
                   let fn = engineObj.objectForKeyedSubscript("hasFontSetupBlock"),
+                  !fn.isUndefined else {
+                return false
+            }
+            return fn.call(withArguments: [sourceText])?.toBool() ?? false
+        }
+    }
+
+    func renderFishtailPreview(
+        spec: FishtailSetupSpec,
+        banxinWidth: Double = 54,
+        dividerStrokeWidth: Double = 1.25
+    ) async throws -> FishtailPreviewGeometry {
+        try await withSerializedJS { ctx in
+            guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
+                  let fn = engineObj.objectForKeyedSubscript("renderFishtailPreview"),
+                  !fn.isUndefined else {
+                throw WoodblockJSEngineError.contextInitializationFailed("Missing WoodblockEngine.renderFishtailPreview")
+            }
+            let encoded = try JSONEncoder().encode(spec)
+            let specJSON = String(data: encoded, encoding: .utf8) ?? "{}"
+            let result = fn.call(withArguments: [specJSON, banxinWidth, dividerStrokeWidth])
+            guard let json = result?.toString(),
+                  let data = json.data(using: .utf8),
+                  let decoded = try? JSONDecoder().decode(FishtailPreviewGeometry.self, from: data) else {
+                throw WoodblockJSEngineError.invalidResult
+            }
+            return decoded
+        }
+    }
+
+    func upsertFishtailSetupEntry(
+        sourceText: String,
+        request: FishtailSetupEntryRequest
+    ) async throws -> FishtailSetupUpsertResult {
+        try await withSerializedJS { ctx in
+            guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
+                  let fn = engineObj.objectForKeyedSubscript("upsertFishtailSetupEntry"),
+                  !fn.isUndefined else {
+                throw WoodblockJSEngineError.contextInitializationFailed("Missing WoodblockEngine.upsertFishtailSetupEntry")
+            }
+            let encoded = try JSONEncoder().encode(request)
+            let reqJSON = String(data: encoded, encoding: .utf8) ?? "{}"
+            let result = fn.call(withArguments: [sourceText, reqJSON])
+            guard let json = result?.toString(),
+                  let data = json.data(using: .utf8),
+                  let decoded = try? JSONDecoder().decode(FishtailSetupUpsertResult.self, from: data) else {
+                throw WoodblockJSEngineError.invalidResult
+            }
+            return decoded
+        }
+    }
+
+    func hasFishtailSetupBlock(in sourceText: String) async throws -> Bool {
+        try await withSerializedJS { ctx in
+            guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
+                  let fn = engineObj.objectForKeyedSubscript("hasFishtailSetupBlock"),
+                  !fn.isUndefined else {
+                return false
+            }
+            return fn.call(withArguments: [sourceText])?.toBool() ?? false
+        }
+    }
+
+    func hasBanxinSetupBlock(in sourceText: String) async throws -> Bool {
+        try await withSerializedJS { ctx in
+            guard let engineObj = ctx.objectForKeyedSubscript("WoodblockEngine"),
+                  let fn = engineObj.objectForKeyedSubscript("hasBanxinSetupBlock"),
                   !fn.isUndefined else {
                 return false
             }

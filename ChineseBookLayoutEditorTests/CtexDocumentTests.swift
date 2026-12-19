@@ -828,6 +828,65 @@ final class CtexDocumentTests: XCTestCase {
         XCTAssertEqual(appendedNS.substring(with: appendedRange), appended.alias)
     }
 
+    func testFishtailSetupUpsertAndPreviewGeometry() async throws {
+        let spec = FishtailSetupSpec(
+            shape: "flower",
+            fill: "none",
+            cutout: "corner-arc",
+            topLine: true,
+            bottomLine: true,
+            topGap: 1.5,
+            bottomGap: 1.0,
+            high: nil,
+            low: nil,
+            mid: nil,
+            topCircle: FishtailTopCircleSpec(radius: nil, height: nil)
+        )
+
+        let preview = try await WoodblockJSEngine.shared.renderFishtailPreview(spec: spec)
+        XCTAssertGreaterThan(preview.viewHeight, 0)
+        XCTAssertFalse(preview.markup.isEmpty)
+        XCTAssertTrue(preview.ctexProps.contains("topline:true;"))
+        XCTAssertTrue(preview.ctexProps.contains("topcircle:true;"))
+        XCTAssertTrue(preview.ctexProps.contains("topgap:1.5;"))
+        XCTAssertFalse(preview.ctexProps.contains(where: { $0.contains(".true") || $0.contains(".false") }))
+
+        // Verify native CoreSVG NSImage(data:) renders both orientations cleanly
+        let topImg = FishtailSVGImageBuilder.makeImage(from: preview, flipped: false, width: 34, color: .labelColor)
+        let botImg = FishtailSVGImageBuilder.makeImage(from: preview, flipped: true, width: 34, color: .labelColor)
+        XCTAssertNotNil(topImg)
+        XCTAssertNotNil(botImg)
+        XCTAssertGreaterThan(topImg?.size.width ?? 0, 0)
+        XCTAssertGreaterThan(botImg?.size.height ?? 0, 0)
+
+        let initial = "% Layout\n\\setup[banxin][\n  width:38;\n]\n"
+        let hasBanxin = try await WoodblockJSEngine.shared.hasBanxinSetupBlock(in: initial)
+        XCTAssertTrue(hasBanxin)
+        let hasFishtailBefore = try await WoodblockJSEngine.shared.hasFishtailSetupBlock(in: initial)
+        XCTAssertFalse(hasFishtailBefore)
+
+        let created = try await WoodblockJSEngine.shared.upsertFishtailSetupEntry(
+            sourceText: initial,
+            request: FishtailSetupEntryRequest(name: "my-flower", spec: spec)
+        )
+        XCTAssertTrue(created.createdBlock)
+        XCTAssertEqual(created.alias, "my-flower")
+        let createdNS = created.nextText as NSString
+        let createdRange = NSRange(location: created.aliasFrom, length: created.aliasTo - created.aliasFrom)
+        XCTAssertEqual(createdNS.substring(with: createdRange), "my-flower")
+        let fishtailRange = createdNS.range(of: "\\setup[fishtail][")
+        let banxinRange = createdNS.range(of: "\\setup[banxin][")
+        XCTAssertNotEqual(fishtailRange.location, NSNotFound)
+        XCTAssertLessThan(fishtailRange.location, banxinRange.location)
+
+        let appended = try await WoodblockJSEngine.shared.upsertFishtailSetupEntry(
+            sourceText: created.nextText,
+            request: FishtailSetupEntryRequest(name: "my-flower", spec: spec)
+        )
+        XCTAssertFalse(appended.createdBlock)
+        XCTAssertEqual(appended.alias, "my-flower-2")
+    }
+
     func testConfiguredInstalledFontsParsing() async throws {
         let sample = """
         \\setup[font][

@@ -39,20 +39,20 @@ var WoodblockEngine = (() => {
     "node_modules/clipper-lib/clipper.js"(exports, module) {
       (function() {
         "use strict";
-        var ClipperLib2 = {};
-        ClipperLib2.version = "6.4.2.2";
-        ClipperLib2.use_lines = true;
-        ClipperLib2.use_xyz = false;
+        var ClipperLib3 = {};
+        ClipperLib3.version = "6.4.2.2";
+        ClipperLib3.use_lines = true;
+        ClipperLib3.use_xyz = false;
         var isNode = false;
         if (typeof module !== "undefined" && module.exports) {
-          module.exports = ClipperLib2;
+          module.exports = ClipperLib3;
           isNode = true;
         } else {
           if (typeof define === "function" && define.amd) {
-            define(ClipperLib2);
+            define(ClipperLib3);
           }
-          if (typeof document !== "undefined") window.ClipperLib = ClipperLib2;
-          else self["ClipperLib"] = ClipperLib2;
+          if (typeof document !== "undefined") window.ClipperLib = ClipperLib3;
+          else self["ClipperLib"] = ClipperLib3;
         }
         var navigator_appName;
         if (!isNode) {
@@ -89,12 +89,12 @@ var WoodblockEngine = (() => {
         else browser.msie7 = 0;
         if (nav.indexOf("msie ") != -1) browser.msie = 1;
         else browser.msie = 0;
-        ClipperLib2.biginteger_used = null;
+        ClipperLib3.biginteger_used = null;
         var dbits;
         var canary = 244837814094590;
         var j_lm = (canary & 16777215) == 15715070;
         function BigInteger(a, b, c) {
-          ClipperLib2.biginteger_used = 1;
+          ClipperLib3.biginteger_used = 1;
           if (a != null)
             if ("number" == typeof a && "undefined" == typeof b) this.fromInt(a);
             else if ("number" == typeof a) this.fromNumber(a, b, c);
@@ -1308,15 +1308,15 @@ var WoodblockEngine = (() => {
             ce.$baseCtor = ce2;
           }
         };
-        ClipperLib2.Path = function() {
+        ClipperLib3.Path = function() {
           return [];
         };
-        ClipperLib2.Path.prototype.push = Array.prototype.push;
-        ClipperLib2.Paths = function() {
+        ClipperLib3.Path.prototype.push = Array.prototype.push;
+        ClipperLib3.Paths = function() {
           return [];
         };
-        ClipperLib2.Paths.prototype.push = Array.prototype.push;
-        ClipperLib2.DoublePoint = function() {
+        ClipperLib3.Paths.prototype.push = Array.prototype.push;
+        ClipperLib3.DoublePoint = function() {
           var a = arguments;
           this.X = 0;
           this.Y = 0;
@@ -1328,31 +1328,31 @@ var WoodblockEngine = (() => {
             this.Y = a[1];
           }
         };
-        ClipperLib2.DoublePoint0 = function() {
+        ClipperLib3.DoublePoint0 = function() {
           this.X = 0;
           this.Y = 0;
         };
-        ClipperLib2.DoublePoint0.prototype = ClipperLib2.DoublePoint.prototype;
-        ClipperLib2.DoublePoint1 = function(dp) {
+        ClipperLib3.DoublePoint0.prototype = ClipperLib3.DoublePoint.prototype;
+        ClipperLib3.DoublePoint1 = function(dp) {
           this.X = dp.X;
           this.Y = dp.Y;
         };
-        ClipperLib2.DoublePoint1.prototype = ClipperLib2.DoublePoint.prototype;
-        ClipperLib2.DoublePoint2 = function(x, y) {
+        ClipperLib3.DoublePoint1.prototype = ClipperLib3.DoublePoint.prototype;
+        ClipperLib3.DoublePoint2 = function(x, y) {
           this.X = x;
           this.Y = y;
         };
-        ClipperLib2.DoublePoint2.prototype = ClipperLib2.DoublePoint.prototype;
-        ClipperLib2.PolyNode = function() {
+        ClipperLib3.DoublePoint2.prototype = ClipperLib3.DoublePoint.prototype;
+        ClipperLib3.PolyNode = function() {
           this.m_Parent = null;
-          this.m_polygon = new ClipperLib2.Path();
+          this.m_polygon = new ClipperLib3.Path();
           this.m_Index = 0;
           this.m_jointype = 0;
           this.m_endtype = 0;
           this.m_Childs = [];
           this.IsOpen = false;
         };
-        ClipperLib2.PolyNode.prototype.IsHoleNode = function() {
+        ClipperLib3.PolyNode.prototype.IsHoleNode = function() {
           var result = true;
           var node = this.m_Parent;
           while (node !== null) {
@@ -1361,25 +1361,25 @@ var WoodblockEngine = (() => {
           }
           return result;
         };
-        ClipperLib2.PolyNode.prototype.ChildCount = function() {
+        ClipperLib3.PolyNode.prototype.ChildCount = function() {
           return this.m_Childs.length;
         };
-        ClipperLib2.PolyNode.prototype.Contour = function() {
+        ClipperLib3.PolyNode.prototype.Contour = function() {
           return this.m_polygon;
         };
-        ClipperLib2.PolyNode.prototype.AddChild = function(Child) {
+        ClipperLib3.PolyNode.prototype.AddChild = function(Child) {
           var cnt = this.m_Childs.length;
           this.m_Childs.push(Child);
           Child.m_Parent = this;
           Child.m_Index = cnt;
         };
-        ClipperLib2.PolyNode.prototype.GetNext = function() {
+        ClipperLib3.PolyNode.prototype.GetNext = function() {
           if (this.m_Childs.length > 0)
             return this.m_Childs[0];
           else
             return this.GetNextSiblingUp();
         };
-        ClipperLib2.PolyNode.prototype.GetNextSiblingUp = function() {
+        ClipperLib3.PolyNode.prototype.GetNextSiblingUp = function() {
           if (this.m_Parent === null)
             return null;
           else if (this.m_Index === this.m_Parent.m_Childs.length - 1)
@@ -1387,80 +1387,80 @@ var WoodblockEngine = (() => {
           else
             return this.m_Parent.m_Childs[this.m_Index + 1];
         };
-        ClipperLib2.PolyNode.prototype.Childs = function() {
+        ClipperLib3.PolyNode.prototype.Childs = function() {
           return this.m_Childs;
         };
-        ClipperLib2.PolyNode.prototype.Parent = function() {
+        ClipperLib3.PolyNode.prototype.Parent = function() {
           return this.m_Parent;
         };
-        ClipperLib2.PolyNode.prototype.IsHole = function() {
+        ClipperLib3.PolyNode.prototype.IsHole = function() {
           return this.IsHoleNode();
         };
-        ClipperLib2.PolyTree = function() {
+        ClipperLib3.PolyTree = function() {
           this.m_AllPolys = [];
-          ClipperLib2.PolyNode.call(this);
+          ClipperLib3.PolyNode.call(this);
         };
-        ClipperLib2.PolyTree.prototype.Clear = function() {
+        ClipperLib3.PolyTree.prototype.Clear = function() {
           for (var i = 0, ilen = this.m_AllPolys.length; i < ilen; i++)
             this.m_AllPolys[i] = null;
           this.m_AllPolys.length = 0;
           this.m_Childs.length = 0;
         };
-        ClipperLib2.PolyTree.prototype.GetFirst = function() {
+        ClipperLib3.PolyTree.prototype.GetFirst = function() {
           if (this.m_Childs.length > 0)
             return this.m_Childs[0];
           else
             return null;
         };
-        ClipperLib2.PolyTree.prototype.Total = function() {
+        ClipperLib3.PolyTree.prototype.Total = function() {
           var result = this.m_AllPolys.length;
           if (result > 0 && this.m_Childs[0] !== this.m_AllPolys[0]) result--;
           return result;
         };
-        Inherit(ClipperLib2.PolyTree, ClipperLib2.PolyNode);
-        ClipperLib2.Math_Abs_Int64 = ClipperLib2.Math_Abs_Int32 = ClipperLib2.Math_Abs_Double = function(a) {
+        Inherit(ClipperLib3.PolyTree, ClipperLib3.PolyNode);
+        ClipperLib3.Math_Abs_Int64 = ClipperLib3.Math_Abs_Int32 = ClipperLib3.Math_Abs_Double = function(a) {
           return Math.abs(a);
         };
-        ClipperLib2.Math_Max_Int32_Int32 = function(a, b) {
+        ClipperLib3.Math_Max_Int32_Int32 = function(a, b) {
           return Math.max(a, b);
         };
-        if (browser.msie || browser.opera || browser.safari) ClipperLib2.Cast_Int32 = function(a) {
+        if (browser.msie || browser.opera || browser.safari) ClipperLib3.Cast_Int32 = function(a) {
           return a | 0;
         };
-        else ClipperLib2.Cast_Int32 = function(a) {
+        else ClipperLib3.Cast_Int32 = function(a) {
           return ~~a;
         };
         if (typeof Number.toInteger === "undefined")
           Number.toInteger = null;
-        if (browser.chrome) ClipperLib2.Cast_Int64 = function(a) {
+        if (browser.chrome) ClipperLib3.Cast_Int64 = function(a) {
           if (a < -2147483648 || a > 2147483647)
             return a < 0 ? Math.ceil(a) : Math.floor(a);
           else return ~~a;
         };
-        else if (browser.firefox && typeof Number.toInteger === "function") ClipperLib2.Cast_Int64 = function(a) {
+        else if (browser.firefox && typeof Number.toInteger === "function") ClipperLib3.Cast_Int64 = function(a) {
           return Number.toInteger(a);
         };
-        else if (browser.msie7 || browser.msie8) ClipperLib2.Cast_Int64 = function(a) {
+        else if (browser.msie7 || browser.msie8) ClipperLib3.Cast_Int64 = function(a) {
           return parseInt(a, 10);
         };
-        else if (browser.msie) ClipperLib2.Cast_Int64 = function(a) {
+        else if (browser.msie) ClipperLib3.Cast_Int64 = function(a) {
           if (a < -2147483648 || a > 2147483647)
             return a < 0 ? Math.ceil(a) : Math.floor(a);
           return a | 0;
         };
-        else ClipperLib2.Cast_Int64 = function(a) {
+        else ClipperLib3.Cast_Int64 = function(a) {
           return a < 0 ? Math.ceil(a) : Math.floor(a);
         };
-        ClipperLib2.Clear = function(a) {
+        ClipperLib3.Clear = function(a) {
           a.length = 0;
         };
-        ClipperLib2.PI = 3.141592653589793;
-        ClipperLib2.PI2 = 2 * 3.141592653589793;
-        ClipperLib2.IntPoint = function() {
+        ClipperLib3.PI = 3.141592653589793;
+        ClipperLib3.PI2 = 2 * 3.141592653589793;
+        ClipperLib3.IntPoint = function() {
           var a = arguments, alen = a.length;
           this.X = 0;
           this.Y = 0;
-          if (ClipperLib2.use_xyz) {
+          if (ClipperLib3.use_xyz) {
             this.Z = 0;
             if (alen === 3) {
               this.X = a[0];
@@ -1471,10 +1471,10 @@ var WoodblockEngine = (() => {
               this.Y = a[1];
               this.Z = 0;
             } else if (alen === 1) {
-              if (a[0] instanceof ClipperLib2.DoublePoint) {
+              if (a[0] instanceof ClipperLib3.DoublePoint) {
                 var dp = a[0];
-                this.X = ClipperLib2.Clipper.Round(dp.X);
-                this.Y = ClipperLib2.Clipper.Round(dp.Y);
+                this.X = ClipperLib3.Clipper.Round(dp.X);
+                this.Y = ClipperLib3.Clipper.Round(dp.Y);
                 this.Z = 0;
               } else {
                 var pt = a[0];
@@ -1493,10 +1493,10 @@ var WoodblockEngine = (() => {
               this.X = a[0];
               this.Y = a[1];
             } else if (alen === 1) {
-              if (a[0] instanceof ClipperLib2.DoublePoint) {
+              if (a[0] instanceof ClipperLib3.DoublePoint) {
                 var dp = a[0];
-                this.X = ClipperLib2.Clipper.Round(dp.X);
-                this.Y = ClipperLib2.Clipper.Round(dp.Y);
+                this.X = ClipperLib3.Clipper.Round(dp.X);
+                this.Y = ClipperLib3.Clipper.Round(dp.Y);
               } else {
                 var pt = a[0];
                 this.X = pt.X;
@@ -1508,45 +1508,45 @@ var WoodblockEngine = (() => {
             }
           }
         };
-        ClipperLib2.IntPoint.op_Equality = function(a, b) {
+        ClipperLib3.IntPoint.op_Equality = function(a, b) {
           return a.X === b.X && a.Y === b.Y;
         };
-        ClipperLib2.IntPoint.op_Inequality = function(a, b) {
+        ClipperLib3.IntPoint.op_Inequality = function(a, b) {
           return a.X !== b.X || a.Y !== b.Y;
         };
-        ClipperLib2.IntPoint0 = function() {
+        ClipperLib3.IntPoint0 = function() {
           this.X = 0;
           this.Y = 0;
-          if (ClipperLib2.use_xyz)
+          if (ClipperLib3.use_xyz)
             this.Z = 0;
         };
-        ClipperLib2.IntPoint0.prototype = ClipperLib2.IntPoint.prototype;
-        ClipperLib2.IntPoint1 = function(pt) {
+        ClipperLib3.IntPoint0.prototype = ClipperLib3.IntPoint.prototype;
+        ClipperLib3.IntPoint1 = function(pt) {
           this.X = pt.X;
           this.Y = pt.Y;
-          if (ClipperLib2.use_xyz) {
+          if (ClipperLib3.use_xyz) {
             if (typeof pt.Z === "undefined") this.Z = 0;
             else this.Z = pt.Z;
           }
         };
-        ClipperLib2.IntPoint1.prototype = ClipperLib2.IntPoint.prototype;
-        ClipperLib2.IntPoint1dp = function(dp) {
-          this.X = ClipperLib2.Clipper.Round(dp.X);
-          this.Y = ClipperLib2.Clipper.Round(dp.Y);
-          if (ClipperLib2.use_xyz)
+        ClipperLib3.IntPoint1.prototype = ClipperLib3.IntPoint.prototype;
+        ClipperLib3.IntPoint1dp = function(dp) {
+          this.X = ClipperLib3.Clipper.Round(dp.X);
+          this.Y = ClipperLib3.Clipper.Round(dp.Y);
+          if (ClipperLib3.use_xyz)
             this.Z = 0;
         };
-        ClipperLib2.IntPoint1dp.prototype = ClipperLib2.IntPoint.prototype;
-        ClipperLib2.IntPoint2 = function(x, y, z) {
+        ClipperLib3.IntPoint1dp.prototype = ClipperLib3.IntPoint.prototype;
+        ClipperLib3.IntPoint2 = function(x, y, z) {
           this.X = x;
           this.Y = y;
-          if (ClipperLib2.use_xyz) {
+          if (ClipperLib3.use_xyz) {
             if (typeof z === "undefined") this.Z = 0;
             else this.Z = z;
           }
         };
-        ClipperLib2.IntPoint2.prototype = ClipperLib2.IntPoint.prototype;
-        ClipperLib2.IntRect = function() {
+        ClipperLib3.IntPoint2.prototype = ClipperLib3.IntPoint.prototype;
+        ClipperLib3.IntRect = function() {
           var a = arguments, alen = a.length;
           if (alen === 4) {
             this.left = a[0];
@@ -1566,71 +1566,71 @@ var WoodblockEngine = (() => {
             this.bottom = 0;
           }
         };
-        ClipperLib2.IntRect0 = function() {
+        ClipperLib3.IntRect0 = function() {
           this.left = 0;
           this.top = 0;
           this.right = 0;
           this.bottom = 0;
         };
-        ClipperLib2.IntRect0.prototype = ClipperLib2.IntRect.prototype;
-        ClipperLib2.IntRect1 = function(ir) {
+        ClipperLib3.IntRect0.prototype = ClipperLib3.IntRect.prototype;
+        ClipperLib3.IntRect1 = function(ir) {
           this.left = ir.left;
           this.top = ir.top;
           this.right = ir.right;
           this.bottom = ir.bottom;
         };
-        ClipperLib2.IntRect1.prototype = ClipperLib2.IntRect.prototype;
-        ClipperLib2.IntRect4 = function(l, t2, r, b) {
+        ClipperLib3.IntRect1.prototype = ClipperLib3.IntRect.prototype;
+        ClipperLib3.IntRect4 = function(l, t2, r, b) {
           this.left = l;
           this.top = t2;
           this.right = r;
           this.bottom = b;
         };
-        ClipperLib2.IntRect4.prototype = ClipperLib2.IntRect.prototype;
-        ClipperLib2.ClipType = {
+        ClipperLib3.IntRect4.prototype = ClipperLib3.IntRect.prototype;
+        ClipperLib3.ClipType = {
           ctIntersection: 0,
           ctUnion: 1,
           ctDifference: 2,
           ctXor: 3
         };
-        ClipperLib2.PolyType = {
+        ClipperLib3.PolyType = {
           ptSubject: 0,
           ptClip: 1
         };
-        ClipperLib2.PolyFillType = {
+        ClipperLib3.PolyFillType = {
           pftEvenOdd: 0,
           pftNonZero: 1,
           pftPositive: 2,
           pftNegative: 3
         };
-        ClipperLib2.JoinType = {
+        ClipperLib3.JoinType = {
           jtSquare: 0,
           jtRound: 1,
           jtMiter: 2
         };
-        ClipperLib2.EndType = {
+        ClipperLib3.EndType = {
           etOpenSquare: 0,
           etOpenRound: 1,
           etOpenButt: 2,
           etClosedLine: 3,
           etClosedPolygon: 4
         };
-        ClipperLib2.EdgeSide = {
+        ClipperLib3.EdgeSide = {
           esLeft: 0,
           esRight: 1
         };
-        ClipperLib2.Direction = {
+        ClipperLib3.Direction = {
           dRightToLeft: 0,
           dLeftToRight: 1
         };
-        ClipperLib2.TEdge = function() {
-          this.Bot = new ClipperLib2.IntPoint0();
-          this.Curr = new ClipperLib2.IntPoint0();
-          this.Top = new ClipperLib2.IntPoint0();
-          this.Delta = new ClipperLib2.IntPoint0();
+        ClipperLib3.TEdge = function() {
+          this.Bot = new ClipperLib3.IntPoint0();
+          this.Curr = new ClipperLib3.IntPoint0();
+          this.Top = new ClipperLib3.IntPoint0();
+          this.Delta = new ClipperLib3.IntPoint0();
           this.Dx = 0;
-          this.PolyTyp = ClipperLib2.PolyType.ptSubject;
-          this.Side = ClipperLib2.EdgeSide.esLeft;
+          this.PolyTyp = ClipperLib3.PolyType.ptSubject;
+          this.Side = ClipperLib3.EdgeSide.esLeft;
           this.WindDelta = 0;
           this.WindCnt = 0;
           this.WindCnt2 = 0;
@@ -1643,35 +1643,35 @@ var WoodblockEngine = (() => {
           this.NextInSEL = null;
           this.PrevInSEL = null;
         };
-        ClipperLib2.IntersectNode = function() {
+        ClipperLib3.IntersectNode = function() {
           this.Edge1 = null;
           this.Edge2 = null;
-          this.Pt = new ClipperLib2.IntPoint0();
+          this.Pt = new ClipperLib3.IntPoint0();
         };
-        ClipperLib2.MyIntersectNodeSort = function() {
+        ClipperLib3.MyIntersectNodeSort = function() {
         };
-        ClipperLib2.MyIntersectNodeSort.Compare = function(node1, node2) {
+        ClipperLib3.MyIntersectNodeSort.Compare = function(node1, node2) {
           var i = node2.Pt.Y - node1.Pt.Y;
           if (i > 0) return 1;
           else if (i < 0) return -1;
           else return 0;
         };
-        ClipperLib2.LocalMinima = function() {
+        ClipperLib3.LocalMinima = function() {
           this.Y = 0;
           this.LeftBound = null;
           this.RightBound = null;
           this.Next = null;
         };
-        ClipperLib2.Scanbeam = function() {
+        ClipperLib3.Scanbeam = function() {
           this.Y = 0;
           this.Next = null;
         };
-        ClipperLib2.Maxima = function() {
+        ClipperLib3.Maxima = function() {
           this.X = 0;
           this.Next = null;
           this.Prev = null;
         };
-        ClipperLib2.OutRec = function() {
+        ClipperLib3.OutRec = function() {
           this.Idx = 0;
           this.IsHole = false;
           this.IsOpen = false;
@@ -1680,18 +1680,18 @@ var WoodblockEngine = (() => {
           this.BottomPt = null;
           this.PolyNode = null;
         };
-        ClipperLib2.OutPt = function() {
+        ClipperLib3.OutPt = function() {
           this.Idx = 0;
-          this.Pt = new ClipperLib2.IntPoint0();
+          this.Pt = new ClipperLib3.IntPoint0();
           this.Next = null;
           this.Prev = null;
         };
-        ClipperLib2.Join = function() {
+        ClipperLib3.Join = function() {
           this.OutPt1 = null;
           this.OutPt2 = null;
-          this.OffPt = new ClipperLib2.IntPoint0();
+          this.OffPt = new ClipperLib3.IntPoint0();
         };
-        ClipperLib2.ClipperBase = function() {
+        ClipperLib3.ClipperBase = function() {
           this.m_MinimaList = null;
           this.m_CurrentLM = null;
           this.m_edges = new Array();
@@ -1702,28 +1702,28 @@ var WoodblockEngine = (() => {
           this.m_PolyOuts = null;
           this.m_ActiveEdges = null;
         };
-        ClipperLib2.ClipperBase.horizontal = -9007199254740992;
-        ClipperLib2.ClipperBase.Skip = -2;
-        ClipperLib2.ClipperBase.Unassigned = -1;
-        ClipperLib2.ClipperBase.tolerance = 1e-20;
-        ClipperLib2.ClipperBase.loRange = 47453132;
-        ClipperLib2.ClipperBase.hiRange = 4503599627370495;
-        ClipperLib2.ClipperBase.near_zero = function(val) {
-          return val > -ClipperLib2.ClipperBase.tolerance && val < ClipperLib2.ClipperBase.tolerance;
+        ClipperLib3.ClipperBase.horizontal = -9007199254740992;
+        ClipperLib3.ClipperBase.Skip = -2;
+        ClipperLib3.ClipperBase.Unassigned = -1;
+        ClipperLib3.ClipperBase.tolerance = 1e-20;
+        ClipperLib3.ClipperBase.loRange = 47453132;
+        ClipperLib3.ClipperBase.hiRange = 4503599627370495;
+        ClipperLib3.ClipperBase.near_zero = function(val) {
+          return val > -ClipperLib3.ClipperBase.tolerance && val < ClipperLib3.ClipperBase.tolerance;
         };
-        ClipperLib2.ClipperBase.IsHorizontal = function(e) {
+        ClipperLib3.ClipperBase.IsHorizontal = function(e) {
           return e.Delta.Y === 0;
         };
-        ClipperLib2.ClipperBase.prototype.PointIsVertex = function(pt, pp) {
+        ClipperLib3.ClipperBase.prototype.PointIsVertex = function(pt, pp) {
           var pp2 = pp;
           do {
-            if (ClipperLib2.IntPoint.op_Equality(pp2.Pt, pt))
+            if (ClipperLib3.IntPoint.op_Equality(pp2.Pt, pt))
               return true;
             pp2 = pp2.Next;
           } while (pp2 !== pp);
           return false;
         };
-        ClipperLib2.ClipperBase.prototype.PointOnLineSegment = function(pt, linePt1, linePt2, UseFullRange) {
+        ClipperLib3.ClipperBase.prototype.PointOnLineSegment = function(pt, linePt1, linePt2, UseFullRange) {
           if (UseFullRange)
             return pt.X === linePt1.X && pt.Y === linePt1.Y || pt.X === linePt2.X && pt.Y === linePt2.Y || pt.X > linePt1.X === pt.X < linePt2.X && pt.Y > linePt1.Y === pt.Y < linePt2.Y && Int128.op_Equality(
               Int128.Int128Mul(pt.X - linePt1.X, linePt2.Y - linePt1.Y),
@@ -1732,7 +1732,7 @@ var WoodblockEngine = (() => {
           else
             return pt.X === linePt1.X && pt.Y === linePt1.Y || pt.X === linePt2.X && pt.Y === linePt2.Y || pt.X > linePt1.X === pt.X < linePt2.X && pt.Y > linePt1.Y === pt.Y < linePt2.Y && (pt.X - linePt1.X) * (linePt2.Y - linePt1.Y) === (linePt2.X - linePt1.X) * (pt.Y - linePt1.Y);
         };
-        ClipperLib2.ClipperBase.prototype.PointOnPolygon = function(pt, pp, UseFullRange) {
+        ClipperLib3.ClipperBase.prototype.PointOnPolygon = function(pt, pp, UseFullRange) {
           var pp2 = pp;
           while (true) {
             if (this.PointOnLineSegment(pt, pp2.Pt, pp2.Next.Pt, UseFullRange))
@@ -1743,7 +1743,7 @@ var WoodblockEngine = (() => {
           }
           return false;
         };
-        ClipperLib2.ClipperBase.prototype.SlopesEqual = ClipperLib2.ClipperBase.SlopesEqual = function() {
+        ClipperLib3.ClipperBase.prototype.SlopesEqual = ClipperLib3.ClipperBase.SlopesEqual = function() {
           var a = arguments, alen = a.length;
           var e1, e2, pt1, pt2, pt3, pt4, UseFullRange;
           if (alen === 3) {
@@ -1753,7 +1753,7 @@ var WoodblockEngine = (() => {
             if (UseFullRange)
               return Int128.op_Equality(Int128.Int128Mul(e1.Delta.Y, e2.Delta.X), Int128.Int128Mul(e1.Delta.X, e2.Delta.Y));
             else
-              return ClipperLib2.Cast_Int64(e1.Delta.Y * e2.Delta.X) === ClipperLib2.Cast_Int64(e1.Delta.X * e2.Delta.Y);
+              return ClipperLib3.Cast_Int64(e1.Delta.Y * e2.Delta.X) === ClipperLib3.Cast_Int64(e1.Delta.X * e2.Delta.Y);
           } else if (alen === 4) {
             pt1 = a[0];
             pt2 = a[1];
@@ -1762,7 +1762,7 @@ var WoodblockEngine = (() => {
             if (UseFullRange)
               return Int128.op_Equality(Int128.Int128Mul(pt1.Y - pt2.Y, pt2.X - pt3.X), Int128.Int128Mul(pt1.X - pt2.X, pt2.Y - pt3.Y));
             else
-              return ClipperLib2.Cast_Int64((pt1.Y - pt2.Y) * (pt2.X - pt3.X)) - ClipperLib2.Cast_Int64((pt1.X - pt2.X) * (pt2.Y - pt3.Y)) === 0;
+              return ClipperLib3.Cast_Int64((pt1.Y - pt2.Y) * (pt2.X - pt3.X)) - ClipperLib3.Cast_Int64((pt1.X - pt2.X) * (pt2.Y - pt3.Y)) === 0;
           } else {
             pt1 = a[0];
             pt2 = a[1];
@@ -1772,39 +1772,39 @@ var WoodblockEngine = (() => {
             if (UseFullRange)
               return Int128.op_Equality(Int128.Int128Mul(pt1.Y - pt2.Y, pt3.X - pt4.X), Int128.Int128Mul(pt1.X - pt2.X, pt3.Y - pt4.Y));
             else
-              return ClipperLib2.Cast_Int64((pt1.Y - pt2.Y) * (pt3.X - pt4.X)) - ClipperLib2.Cast_Int64((pt1.X - pt2.X) * (pt3.Y - pt4.Y)) === 0;
+              return ClipperLib3.Cast_Int64((pt1.Y - pt2.Y) * (pt3.X - pt4.X)) - ClipperLib3.Cast_Int64((pt1.X - pt2.X) * (pt3.Y - pt4.Y)) === 0;
           }
         };
-        ClipperLib2.ClipperBase.SlopesEqual3 = function(e1, e2, UseFullRange) {
+        ClipperLib3.ClipperBase.SlopesEqual3 = function(e1, e2, UseFullRange) {
           if (UseFullRange)
             return Int128.op_Equality(Int128.Int128Mul(e1.Delta.Y, e2.Delta.X), Int128.Int128Mul(e1.Delta.X, e2.Delta.Y));
           else
-            return ClipperLib2.Cast_Int64(e1.Delta.Y * e2.Delta.X) === ClipperLib2.Cast_Int64(e1.Delta.X * e2.Delta.Y);
+            return ClipperLib3.Cast_Int64(e1.Delta.Y * e2.Delta.X) === ClipperLib3.Cast_Int64(e1.Delta.X * e2.Delta.Y);
         };
-        ClipperLib2.ClipperBase.SlopesEqual4 = function(pt1, pt2, pt3, UseFullRange) {
+        ClipperLib3.ClipperBase.SlopesEqual4 = function(pt1, pt2, pt3, UseFullRange) {
           if (UseFullRange)
             return Int128.op_Equality(Int128.Int128Mul(pt1.Y - pt2.Y, pt2.X - pt3.X), Int128.Int128Mul(pt1.X - pt2.X, pt2.Y - pt3.Y));
           else
-            return ClipperLib2.Cast_Int64((pt1.Y - pt2.Y) * (pt2.X - pt3.X)) - ClipperLib2.Cast_Int64((pt1.X - pt2.X) * (pt2.Y - pt3.Y)) === 0;
+            return ClipperLib3.Cast_Int64((pt1.Y - pt2.Y) * (pt2.X - pt3.X)) - ClipperLib3.Cast_Int64((pt1.X - pt2.X) * (pt2.Y - pt3.Y)) === 0;
         };
-        ClipperLib2.ClipperBase.SlopesEqual5 = function(pt1, pt2, pt3, pt4, UseFullRange) {
+        ClipperLib3.ClipperBase.SlopesEqual5 = function(pt1, pt2, pt3, pt4, UseFullRange) {
           if (UseFullRange)
             return Int128.op_Equality(Int128.Int128Mul(pt1.Y - pt2.Y, pt3.X - pt4.X), Int128.Int128Mul(pt1.X - pt2.X, pt3.Y - pt4.Y));
           else
-            return ClipperLib2.Cast_Int64((pt1.Y - pt2.Y) * (pt3.X - pt4.X)) - ClipperLib2.Cast_Int64((pt1.X - pt2.X) * (pt3.Y - pt4.Y)) === 0;
+            return ClipperLib3.Cast_Int64((pt1.Y - pt2.Y) * (pt3.X - pt4.X)) - ClipperLib3.Cast_Int64((pt1.X - pt2.X) * (pt3.Y - pt4.Y)) === 0;
         };
-        ClipperLib2.ClipperBase.prototype.Clear = function() {
+        ClipperLib3.ClipperBase.prototype.Clear = function() {
           this.DisposeLocalMinimaList();
           for (var i = 0, ilen = this.m_edges.length; i < ilen; ++i) {
             for (var j = 0, jlen = this.m_edges[i].length; j < jlen; ++j)
               this.m_edges[i][j] = null;
-            ClipperLib2.Clear(this.m_edges[i]);
+            ClipperLib3.Clear(this.m_edges[i]);
           }
-          ClipperLib2.Clear(this.m_edges);
+          ClipperLib3.Clear(this.m_edges);
           this.m_UseFullRange = false;
           this.m_HasOpenPaths = false;
         };
-        ClipperLib2.ClipperBase.prototype.DisposeLocalMinimaList = function() {
+        ClipperLib3.ClipperBase.prototype.DisposeLocalMinimaList = function() {
           while (this.m_MinimaList !== null) {
             var tmpLm = this.m_MinimaList.Next;
             this.m_MinimaList = null;
@@ -1812,53 +1812,53 @@ var WoodblockEngine = (() => {
           }
           this.m_CurrentLM = null;
         };
-        ClipperLib2.ClipperBase.prototype.RangeTest = function(Pt, useFullRange) {
+        ClipperLib3.ClipperBase.prototype.RangeTest = function(Pt, useFullRange) {
           if (useFullRange.Value) {
-            if (Pt.X > ClipperLib2.ClipperBase.hiRange || Pt.Y > ClipperLib2.ClipperBase.hiRange || -Pt.X > ClipperLib2.ClipperBase.hiRange || -Pt.Y > ClipperLib2.ClipperBase.hiRange)
-              ClipperLib2.Error("Coordinate outside allowed range in RangeTest().");
-          } else if (Pt.X > ClipperLib2.ClipperBase.loRange || Pt.Y > ClipperLib2.ClipperBase.loRange || -Pt.X > ClipperLib2.ClipperBase.loRange || -Pt.Y > ClipperLib2.ClipperBase.loRange) {
+            if (Pt.X > ClipperLib3.ClipperBase.hiRange || Pt.Y > ClipperLib3.ClipperBase.hiRange || -Pt.X > ClipperLib3.ClipperBase.hiRange || -Pt.Y > ClipperLib3.ClipperBase.hiRange)
+              ClipperLib3.Error("Coordinate outside allowed range in RangeTest().");
+          } else if (Pt.X > ClipperLib3.ClipperBase.loRange || Pt.Y > ClipperLib3.ClipperBase.loRange || -Pt.X > ClipperLib3.ClipperBase.loRange || -Pt.Y > ClipperLib3.ClipperBase.loRange) {
             useFullRange.Value = true;
             this.RangeTest(Pt, useFullRange);
           }
         };
-        ClipperLib2.ClipperBase.prototype.InitEdge = function(e, eNext, ePrev, pt) {
+        ClipperLib3.ClipperBase.prototype.InitEdge = function(e, eNext, ePrev, pt) {
           e.Next = eNext;
           e.Prev = ePrev;
           e.Curr.X = pt.X;
           e.Curr.Y = pt.Y;
-          if (ClipperLib2.use_xyz) e.Curr.Z = pt.Z;
+          if (ClipperLib3.use_xyz) e.Curr.Z = pt.Z;
           e.OutIdx = -1;
         };
-        ClipperLib2.ClipperBase.prototype.InitEdge2 = function(e, polyType) {
+        ClipperLib3.ClipperBase.prototype.InitEdge2 = function(e, polyType) {
           if (e.Curr.Y >= e.Next.Curr.Y) {
             e.Bot.X = e.Curr.X;
             e.Bot.Y = e.Curr.Y;
-            if (ClipperLib2.use_xyz) e.Bot.Z = e.Curr.Z;
+            if (ClipperLib3.use_xyz) e.Bot.Z = e.Curr.Z;
             e.Top.X = e.Next.Curr.X;
             e.Top.Y = e.Next.Curr.Y;
-            if (ClipperLib2.use_xyz) e.Top.Z = e.Next.Curr.Z;
+            if (ClipperLib3.use_xyz) e.Top.Z = e.Next.Curr.Z;
           } else {
             e.Top.X = e.Curr.X;
             e.Top.Y = e.Curr.Y;
-            if (ClipperLib2.use_xyz) e.Top.Z = e.Curr.Z;
+            if (ClipperLib3.use_xyz) e.Top.Z = e.Curr.Z;
             e.Bot.X = e.Next.Curr.X;
             e.Bot.Y = e.Next.Curr.Y;
-            if (ClipperLib2.use_xyz) e.Bot.Z = e.Next.Curr.Z;
+            if (ClipperLib3.use_xyz) e.Bot.Z = e.Next.Curr.Z;
           }
           this.SetDx(e);
           e.PolyTyp = polyType;
         };
-        ClipperLib2.ClipperBase.prototype.FindNextLocMin = function(E) {
+        ClipperLib3.ClipperBase.prototype.FindNextLocMin = function(E) {
           var E2;
           for (; ; ) {
-            while (ClipperLib2.IntPoint.op_Inequality(E.Bot, E.Prev.Bot) || ClipperLib2.IntPoint.op_Equality(E.Curr, E.Top))
+            while (ClipperLib3.IntPoint.op_Inequality(E.Bot, E.Prev.Bot) || ClipperLib3.IntPoint.op_Equality(E.Curr, E.Top))
               E = E.Next;
-            if (E.Dx !== ClipperLib2.ClipperBase.horizontal && E.Prev.Dx !== ClipperLib2.ClipperBase.horizontal)
+            if (E.Dx !== ClipperLib3.ClipperBase.horizontal && E.Prev.Dx !== ClipperLib3.ClipperBase.horizontal)
               break;
-            while (E.Prev.Dx === ClipperLib2.ClipperBase.horizontal)
+            while (E.Prev.Dx === ClipperLib3.ClipperBase.horizontal)
               E = E.Prev;
             E2 = E;
-            while (E.Dx === ClipperLib2.ClipperBase.horizontal)
+            while (E.Dx === ClipperLib3.ClipperBase.horizontal)
               E = E.Next;
             if (E.Top.Y === E.Prev.Bot.Y)
               continue;
@@ -1868,18 +1868,18 @@ var WoodblockEngine = (() => {
           }
           return E;
         };
-        ClipperLib2.ClipperBase.prototype.ProcessBound = function(E, LeftBoundIsForward) {
+        ClipperLib3.ClipperBase.prototype.ProcessBound = function(E, LeftBoundIsForward) {
           var EStart;
           var Result = E;
           var Horz;
-          if (Result.OutIdx === ClipperLib2.ClipperBase.Skip) {
+          if (Result.OutIdx === ClipperLib3.ClipperBase.Skip) {
             E = Result;
             if (LeftBoundIsForward) {
               while (E.Top.Y === E.Next.Bot.Y) E = E.Next;
-              while (E !== Result && E.Dx === ClipperLib2.ClipperBase.horizontal) E = E.Prev;
+              while (E !== Result && E.Dx === ClipperLib3.ClipperBase.horizontal) E = E.Prev;
             } else {
               while (E.Top.Y === E.Prev.Bot.Y) E = E.Prev;
-              while (E !== Result && E.Dx === ClipperLib2.ClipperBase.horizontal) E = E.Next;
+              while (E !== Result && E.Dx === ClipperLib3.ClipperBase.horizontal) E = E.Next;
             }
             if (E === Result) {
               if (LeftBoundIsForward) Result = E.Next;
@@ -1889,7 +1889,7 @@ var WoodblockEngine = (() => {
                 E = Result.Next;
               else
                 E = Result.Prev;
-              var locMin = new ClipperLib2.LocalMinima();
+              var locMin = new ClipperLib3.LocalMinima();
               locMin.Next = null;
               locMin.Y = E.Bot.Y;
               locMin.LeftBound = null;
@@ -1900,10 +1900,10 @@ var WoodblockEngine = (() => {
             }
             return Result;
           }
-          if (E.Dx === ClipperLib2.ClipperBase.horizontal) {
+          if (E.Dx === ClipperLib3.ClipperBase.horizontal) {
             if (LeftBoundIsForward) EStart = E.Prev;
             else EStart = E.Next;
-            if (EStart.Dx === ClipperLib2.ClipperBase.horizontal) {
+            if (EStart.Dx === ClipperLib3.ClipperBase.horizontal) {
               if (EStart.Bot.X !== E.Bot.X && EStart.Top.X !== E.Bot.X)
                 this.ReverseHorizontal(E);
             } else if (EStart.Bot.X !== E.Bot.X)
@@ -1911,30 +1911,30 @@ var WoodblockEngine = (() => {
           }
           EStart = E;
           if (LeftBoundIsForward) {
-            while (Result.Top.Y === Result.Next.Bot.Y && Result.Next.OutIdx !== ClipperLib2.ClipperBase.Skip)
+            while (Result.Top.Y === Result.Next.Bot.Y && Result.Next.OutIdx !== ClipperLib3.ClipperBase.Skip)
               Result = Result.Next;
-            if (Result.Dx === ClipperLib2.ClipperBase.horizontal && Result.Next.OutIdx !== ClipperLib2.ClipperBase.Skip) {
+            if (Result.Dx === ClipperLib3.ClipperBase.horizontal && Result.Next.OutIdx !== ClipperLib3.ClipperBase.Skip) {
               Horz = Result;
-              while (Horz.Prev.Dx === ClipperLib2.ClipperBase.horizontal)
+              while (Horz.Prev.Dx === ClipperLib3.ClipperBase.horizontal)
                 Horz = Horz.Prev;
               if (Horz.Prev.Top.X > Result.Next.Top.X)
                 Result = Horz.Prev;
             }
             while (E !== Result) {
               E.NextInLML = E.Next;
-              if (E.Dx === ClipperLib2.ClipperBase.horizontal && E !== EStart && E.Bot.X !== E.Prev.Top.X)
+              if (E.Dx === ClipperLib3.ClipperBase.horizontal && E !== EStart && E.Bot.X !== E.Prev.Top.X)
                 this.ReverseHorizontal(E);
               E = E.Next;
             }
-            if (E.Dx === ClipperLib2.ClipperBase.horizontal && E !== EStart && E.Bot.X !== E.Prev.Top.X)
+            if (E.Dx === ClipperLib3.ClipperBase.horizontal && E !== EStart && E.Bot.X !== E.Prev.Top.X)
               this.ReverseHorizontal(E);
             Result = Result.Next;
           } else {
-            while (Result.Top.Y === Result.Prev.Bot.Y && Result.Prev.OutIdx !== ClipperLib2.ClipperBase.Skip)
+            while (Result.Top.Y === Result.Prev.Bot.Y && Result.Prev.OutIdx !== ClipperLib3.ClipperBase.Skip)
               Result = Result.Prev;
-            if (Result.Dx === ClipperLib2.ClipperBase.horizontal && Result.Prev.OutIdx !== ClipperLib2.ClipperBase.Skip) {
+            if (Result.Dx === ClipperLib3.ClipperBase.horizontal && Result.Prev.OutIdx !== ClipperLib3.ClipperBase.Skip) {
               Horz = Result;
-              while (Horz.Next.Dx === ClipperLib2.ClipperBase.horizontal)
+              while (Horz.Next.Dx === ClipperLib3.ClipperBase.horizontal)
                 Horz = Horz.Next;
               if (Horz.Next.Top.X === Result.Prev.Top.X || Horz.Next.Top.X > Result.Prev.Top.X) {
                 Result = Horz.Next;
@@ -1942,39 +1942,39 @@ var WoodblockEngine = (() => {
             }
             while (E !== Result) {
               E.NextInLML = E.Prev;
-              if (E.Dx === ClipperLib2.ClipperBase.horizontal && E !== EStart && E.Bot.X !== E.Next.Top.X)
+              if (E.Dx === ClipperLib3.ClipperBase.horizontal && E !== EStart && E.Bot.X !== E.Next.Top.X)
                 this.ReverseHorizontal(E);
               E = E.Prev;
             }
-            if (E.Dx === ClipperLib2.ClipperBase.horizontal && E !== EStart && E.Bot.X !== E.Next.Top.X)
+            if (E.Dx === ClipperLib3.ClipperBase.horizontal && E !== EStart && E.Bot.X !== E.Next.Top.X)
               this.ReverseHorizontal(E);
             Result = Result.Prev;
           }
           return Result;
         };
-        ClipperLib2.ClipperBase.prototype.AddPath = function(pg, polyType, Closed) {
-          if (ClipperLib2.use_lines) {
-            if (!Closed && polyType === ClipperLib2.PolyType.ptClip)
-              ClipperLib2.Error("AddPath: Open paths must be subject.");
+        ClipperLib3.ClipperBase.prototype.AddPath = function(pg, polyType, Closed) {
+          if (ClipperLib3.use_lines) {
+            if (!Closed && polyType === ClipperLib3.PolyType.ptClip)
+              ClipperLib3.Error("AddPath: Open paths must be subject.");
           } else {
             if (!Closed)
-              ClipperLib2.Error("AddPath: Open paths have been disabled.");
+              ClipperLib3.Error("AddPath: Open paths have been disabled.");
           }
           var highI = pg.length - 1;
           if (Closed)
-            while (highI > 0 && ClipperLib2.IntPoint.op_Equality(pg[highI], pg[0]))
+            while (highI > 0 && ClipperLib3.IntPoint.op_Equality(pg[highI], pg[0]))
               --highI;
-          while (highI > 0 && ClipperLib2.IntPoint.op_Equality(pg[highI], pg[highI - 1]))
+          while (highI > 0 && ClipperLib3.IntPoint.op_Equality(pg[highI], pg[highI - 1]))
             --highI;
           if (Closed && highI < 2 || !Closed && highI < 1)
             return false;
           var edges = new Array();
           for (var i = 0; i <= highI; i++)
-            edges.push(new ClipperLib2.TEdge());
+            edges.push(new ClipperLib3.TEdge());
           var IsFlat = true;
           edges[1].Curr.X = pg[1].X;
           edges[1].Curr.Y = pg[1].Y;
-          if (ClipperLib2.use_xyz) edges[1].Curr.Z = pg[1].Z;
+          if (ClipperLib3.use_xyz) edges[1].Curr.Z = pg[1].Z;
           var $1 = {
             Value: this.m_UseFullRange
           };
@@ -2005,7 +2005,7 @@ var WoodblockEngine = (() => {
             }
             if (E.Prev === E.Next)
               break;
-            else if (Closed && ClipperLib2.ClipperBase.SlopesEqual4(E.Prev.Curr, E.Curr, E.Next.Curr, this.m_UseFullRange) && (!this.PreserveCollinear || !this.Pt2IsBetweenPt1AndPt3(E.Prev.Curr, E.Curr, E.Next.Curr))) {
+            else if (Closed && ClipperLib3.ClipperBase.SlopesEqual4(E.Prev.Curr, E.Curr, E.Next.Curr, this.m_UseFullRange) && (!this.PreserveCollinear || !this.Pt2IsBetweenPt1AndPt3(E.Prev.Curr, E.Curr, E.Next.Curr))) {
               if (E === eStart)
                 eStart = E.Next;
               E = this.RemoveEdge(E);
@@ -2020,7 +2020,7 @@ var WoodblockEngine = (() => {
             return false;
           if (!Closed) {
             this.m_HasOpenPaths = true;
-            eStart.Prev.OutIdx = ClipperLib2.ClipperBase.Skip;
+            eStart.Prev.OutIdx = ClipperLib3.ClipperBase.Skip;
           }
           E = eStart;
           do {
@@ -2032,17 +2032,17 @@ var WoodblockEngine = (() => {
           if (IsFlat) {
             if (Closed)
               return false;
-            E.Prev.OutIdx = ClipperLib2.ClipperBase.Skip;
-            var locMin = new ClipperLib2.LocalMinima();
+            E.Prev.OutIdx = ClipperLib3.ClipperBase.Skip;
+            var locMin = new ClipperLib3.LocalMinima();
             locMin.Next = null;
             locMin.Y = E.Bot.Y;
             locMin.LeftBound = null;
             locMin.RightBound = E;
-            locMin.RightBound.Side = ClipperLib2.EdgeSide.esRight;
+            locMin.RightBound.Side = ClipperLib3.EdgeSide.esRight;
             locMin.RightBound.WindDelta = 0;
             for (; ; ) {
               if (E.Bot.X !== E.Prev.Top.X) this.ReverseHorizontal(E);
-              if (E.Next.OutIdx === ClipperLib2.ClipperBase.Skip) break;
+              if (E.Next.OutIdx === ClipperLib3.ClipperBase.Skip) break;
               E.NextInLML = E.Next;
               E = E.Next;
             }
@@ -2053,7 +2053,7 @@ var WoodblockEngine = (() => {
           this.m_edges.push(edges);
           var leftBoundIsForward;
           var EMin = null;
-          if (ClipperLib2.IntPoint.op_Equality(E.Prev.Bot, E.Prev.Top))
+          if (ClipperLib3.IntPoint.op_Equality(E.Prev.Bot, E.Prev.Top))
             E = E.Next;
           for (; ; ) {
             E = this.FindNextLocMin(E);
@@ -2061,7 +2061,7 @@ var WoodblockEngine = (() => {
               break;
             else if (EMin === null)
               EMin = E;
-            var locMin = new ClipperLib2.LocalMinima();
+            var locMin = new ClipperLib3.LocalMinima();
             locMin.Next = null;
             locMin.Y = E.Bot.Y;
             if (E.Dx < E.Prev.Dx) {
@@ -2073,8 +2073,8 @@ var WoodblockEngine = (() => {
               locMin.RightBound = E.Prev;
               leftBoundIsForward = true;
             }
-            locMin.LeftBound.Side = ClipperLib2.EdgeSide.esLeft;
-            locMin.RightBound.Side = ClipperLib2.EdgeSide.esRight;
+            locMin.LeftBound.Side = ClipperLib3.EdgeSide.esLeft;
+            locMin.RightBound.Side = ClipperLib3.EdgeSide.esRight;
             if (!Closed)
               locMin.LeftBound.WindDelta = 0;
             else if (locMin.LeftBound.Next === locMin.RightBound)
@@ -2083,13 +2083,13 @@ var WoodblockEngine = (() => {
               locMin.LeftBound.WindDelta = 1;
             locMin.RightBound.WindDelta = -locMin.LeftBound.WindDelta;
             E = this.ProcessBound(locMin.LeftBound, leftBoundIsForward);
-            if (E.OutIdx === ClipperLib2.ClipperBase.Skip)
+            if (E.OutIdx === ClipperLib3.ClipperBase.Skip)
               E = this.ProcessBound(E, leftBoundIsForward);
             var E2 = this.ProcessBound(locMin.RightBound, !leftBoundIsForward);
-            if (E2.OutIdx === ClipperLib2.ClipperBase.Skip) E2 = this.ProcessBound(E2, !leftBoundIsForward);
-            if (locMin.LeftBound.OutIdx === ClipperLib2.ClipperBase.Skip)
+            if (E2.OutIdx === ClipperLib3.ClipperBase.Skip) E2 = this.ProcessBound(E2, !leftBoundIsForward);
+            if (locMin.LeftBound.OutIdx === ClipperLib3.ClipperBase.Skip)
               locMin.LeftBound = null;
-            else if (locMin.RightBound.OutIdx === ClipperLib2.ClipperBase.Skip)
+            else if (locMin.RightBound.OutIdx === ClipperLib3.ClipperBase.Skip)
               locMin.RightBound = null;
             this.InsertLocalMinima(locMin);
             if (!leftBoundIsForward)
@@ -2097,35 +2097,35 @@ var WoodblockEngine = (() => {
           }
           return true;
         };
-        ClipperLib2.ClipperBase.prototype.AddPaths = function(ppg, polyType, closed) {
+        ClipperLib3.ClipperBase.prototype.AddPaths = function(ppg, polyType, closed) {
           var result = false;
           for (var i = 0, ilen = ppg.length; i < ilen; ++i)
             if (this.AddPath(ppg[i], polyType, closed))
               result = true;
           return result;
         };
-        ClipperLib2.ClipperBase.prototype.Pt2IsBetweenPt1AndPt3 = function(pt1, pt2, pt3) {
-          if (ClipperLib2.IntPoint.op_Equality(pt1, pt3) || ClipperLib2.IntPoint.op_Equality(pt1, pt2) || ClipperLib2.IntPoint.op_Equality(pt3, pt2))
+        ClipperLib3.ClipperBase.prototype.Pt2IsBetweenPt1AndPt3 = function(pt1, pt2, pt3) {
+          if (ClipperLib3.IntPoint.op_Equality(pt1, pt3) || ClipperLib3.IntPoint.op_Equality(pt1, pt2) || ClipperLib3.IntPoint.op_Equality(pt3, pt2))
             return false;
           else if (pt1.X !== pt3.X)
             return pt2.X > pt1.X === pt2.X < pt3.X;
           else
             return pt2.Y > pt1.Y === pt2.Y < pt3.Y;
         };
-        ClipperLib2.ClipperBase.prototype.RemoveEdge = function(e) {
+        ClipperLib3.ClipperBase.prototype.RemoveEdge = function(e) {
           e.Prev.Next = e.Next;
           e.Next.Prev = e.Prev;
           var result = e.Next;
           e.Prev = null;
           return result;
         };
-        ClipperLib2.ClipperBase.prototype.SetDx = function(e) {
+        ClipperLib3.ClipperBase.prototype.SetDx = function(e) {
           e.Delta.X = e.Top.X - e.Bot.X;
           e.Delta.Y = e.Top.Y - e.Bot.Y;
-          if (e.Delta.Y === 0) e.Dx = ClipperLib2.ClipperBase.horizontal;
+          if (e.Delta.Y === 0) e.Dx = ClipperLib3.ClipperBase.horizontal;
           else e.Dx = e.Delta.X / e.Delta.Y;
         };
-        ClipperLib2.ClipperBase.prototype.InsertLocalMinima = function(newLm) {
+        ClipperLib3.ClipperBase.prototype.InsertLocalMinima = function(newLm) {
           if (this.m_MinimaList === null) {
             this.m_MinimaList = newLm;
           } else if (newLm.Y >= this.m_MinimaList.Y) {
@@ -2139,7 +2139,7 @@ var WoodblockEngine = (() => {
             tmpLm.Next = newLm;
           }
         };
-        ClipperLib2.ClipperBase.prototype.PopLocalMinima = function(Y, current) {
+        ClipperLib3.ClipperBase.prototype.PopLocalMinima = function(Y, current) {
           current.v = this.m_CurrentLM;
           if (this.m_CurrentLM !== null && this.m_CurrentLM.Y === Y) {
             this.m_CurrentLM = this.m_CurrentLM.Next;
@@ -2147,17 +2147,17 @@ var WoodblockEngine = (() => {
           }
           return false;
         };
-        ClipperLib2.ClipperBase.prototype.ReverseHorizontal = function(e) {
+        ClipperLib3.ClipperBase.prototype.ReverseHorizontal = function(e) {
           var tmp = e.Top.X;
           e.Top.X = e.Bot.X;
           e.Bot.X = tmp;
-          if (ClipperLib2.use_xyz) {
+          if (ClipperLib3.use_xyz) {
             tmp = e.Top.Z;
             e.Top.Z = e.Bot.Z;
             e.Bot.Z = tmp;
           }
         };
-        ClipperLib2.ClipperBase.prototype.Reset = function() {
+        ClipperLib3.ClipperBase.prototype.Reset = function() {
           this.m_CurrentLM = this.m_MinimaList;
           if (this.m_CurrentLM === null)
             return;
@@ -2169,27 +2169,27 @@ var WoodblockEngine = (() => {
             if (e !== null) {
               e.Curr.X = e.Bot.X;
               e.Curr.Y = e.Bot.Y;
-              if (ClipperLib2.use_xyz) e.Curr.Z = e.Bot.Z;
-              e.OutIdx = ClipperLib2.ClipperBase.Unassigned;
+              if (ClipperLib3.use_xyz) e.Curr.Z = e.Bot.Z;
+              e.OutIdx = ClipperLib3.ClipperBase.Unassigned;
             }
             e = lm.RightBound;
             if (e !== null) {
               e.Curr.X = e.Bot.X;
               e.Curr.Y = e.Bot.Y;
-              if (ClipperLib2.use_xyz) e.Curr.Z = e.Bot.Z;
-              e.OutIdx = ClipperLib2.ClipperBase.Unassigned;
+              if (ClipperLib3.use_xyz) e.Curr.Z = e.Bot.Z;
+              e.OutIdx = ClipperLib3.ClipperBase.Unassigned;
             }
             lm = lm.Next;
           }
           this.m_ActiveEdges = null;
         };
-        ClipperLib2.ClipperBase.prototype.InsertScanbeam = function(Y) {
+        ClipperLib3.ClipperBase.prototype.InsertScanbeam = function(Y) {
           if (this.m_Scanbeam === null) {
-            this.m_Scanbeam = new ClipperLib2.Scanbeam();
+            this.m_Scanbeam = new ClipperLib3.Scanbeam();
             this.m_Scanbeam.Next = null;
             this.m_Scanbeam.Y = Y;
           } else if (Y > this.m_Scanbeam.Y) {
-            var newSb = new ClipperLib2.Scanbeam();
+            var newSb = new ClipperLib3.Scanbeam();
             newSb.Y = Y;
             newSb.Next = this.m_Scanbeam;
             this.m_Scanbeam = newSb;
@@ -2201,13 +2201,13 @@ var WoodblockEngine = (() => {
             if (Y === sb2.Y) {
               return;
             }
-            var newSb1 = new ClipperLib2.Scanbeam();
+            var newSb1 = new ClipperLib3.Scanbeam();
             newSb1.Y = Y;
             newSb1.Next = sb2.Next;
             sb2.Next = newSb1;
           }
         };
-        ClipperLib2.ClipperBase.prototype.PopScanbeam = function(Y) {
+        ClipperLib3.ClipperBase.prototype.PopScanbeam = function(Y) {
           if (this.m_Scanbeam === null) {
             Y.v = 0;
             return false;
@@ -2216,12 +2216,12 @@ var WoodblockEngine = (() => {
           this.m_Scanbeam = this.m_Scanbeam.Next;
           return true;
         };
-        ClipperLib2.ClipperBase.prototype.LocalMinimaPending = function() {
+        ClipperLib3.ClipperBase.prototype.LocalMinimaPending = function() {
           return this.m_CurrentLM !== null;
         };
-        ClipperLib2.ClipperBase.prototype.CreateOutRec = function() {
-          var result = new ClipperLib2.OutRec();
-          result.Idx = ClipperLib2.ClipperBase.Unassigned;
+        ClipperLib3.ClipperBase.prototype.CreateOutRec = function() {
+          var result = new ClipperLib3.OutRec();
+          result.Idx = ClipperLib3.ClipperBase.Unassigned;
           result.IsHole = false;
           result.IsOpen = false;
           result.FirstLeft = null;
@@ -2232,15 +2232,15 @@ var WoodblockEngine = (() => {
           result.Idx = this.m_PolyOuts.length - 1;
           return result;
         };
-        ClipperLib2.ClipperBase.prototype.DisposeOutRec = function(index) {
+        ClipperLib3.ClipperBase.prototype.DisposeOutRec = function(index) {
           var outRec = this.m_PolyOuts[index];
           outRec.Pts = null;
           outRec = null;
           this.m_PolyOuts[index] = null;
         };
-        ClipperLib2.ClipperBase.prototype.UpdateEdgeIntoAEL = function(e) {
+        ClipperLib3.ClipperBase.prototype.UpdateEdgeIntoAEL = function(e) {
           if (e.NextInLML === null) {
-            ClipperLib2.Error("UpdateEdgeIntoAEL: invalid call");
+            ClipperLib3.Error("UpdateEdgeIntoAEL: invalid call");
           }
           var AelPrev = e.PrevInAEL;
           var AelNext = e.NextInAEL;
@@ -2262,12 +2262,12 @@ var WoodblockEngine = (() => {
           e.Curr.Y = e.Bot.Y;
           e.PrevInAEL = AelPrev;
           e.NextInAEL = AelNext;
-          if (!ClipperLib2.ClipperBase.IsHorizontal(e)) {
+          if (!ClipperLib3.ClipperBase.IsHorizontal(e)) {
             this.InsertScanbeam(e.Top.Y);
           }
           return e;
         };
-        ClipperLib2.ClipperBase.prototype.SwapPositionsInAEL = function(edge1, edge2) {
+        ClipperLib3.ClipperBase.prototype.SwapPositionsInAEL = function(edge1, edge2) {
           if (edge1.NextInAEL === edge1.PrevInAEL || edge2.NextInAEL === edge2.PrevInAEL) {
             return;
           }
@@ -2325,7 +2325,7 @@ var WoodblockEngine = (() => {
             }
           }
         };
-        ClipperLib2.ClipperBase.prototype.DeleteFromAEL = function(e) {
+        ClipperLib3.ClipperBase.prototype.DeleteFromAEL = function(e) {
           var AelPrev = e.PrevInAEL;
           var AelNext = e.NextInAEL;
           if (AelPrev === null && AelNext === null && e !== this.m_ActiveEdges) {
@@ -2342,10 +2342,10 @@ var WoodblockEngine = (() => {
           e.NextInAEL = null;
           e.PrevInAEL = null;
         };
-        ClipperLib2.Clipper = function(InitOptions) {
+        ClipperLib3.Clipper = function(InitOptions) {
           if (typeof InitOptions === "undefined") InitOptions = 0;
           this.m_PolyOuts = null;
-          this.m_ClipType = ClipperLib2.ClipType.ctIntersection;
+          this.m_ClipType = ClipperLib3.ClipType.ctIntersection;
           this.m_Scanbeam = null;
           this.m_Maxima = null;
           this.m_ActiveEdges = null;
@@ -2353,20 +2353,20 @@ var WoodblockEngine = (() => {
           this.m_IntersectList = null;
           this.m_IntersectNodeComparer = null;
           this.m_ExecuteLocked = false;
-          this.m_ClipFillType = ClipperLib2.PolyFillType.pftEvenOdd;
-          this.m_SubjFillType = ClipperLib2.PolyFillType.pftEvenOdd;
+          this.m_ClipFillType = ClipperLib3.PolyFillType.pftEvenOdd;
+          this.m_SubjFillType = ClipperLib3.PolyFillType.pftEvenOdd;
           this.m_Joins = null;
           this.m_GhostJoins = null;
           this.m_UsingPolyTree = false;
           this.ReverseSolution = false;
           this.StrictlySimple = false;
-          ClipperLib2.ClipperBase.call(this);
+          ClipperLib3.ClipperBase.call(this);
           this.m_Scanbeam = null;
           this.m_Maxima = null;
           this.m_ActiveEdges = null;
           this.m_SortedEdges = null;
           this.m_IntersectList = new Array();
-          this.m_IntersectNodeComparer = ClipperLib2.MyIntersectNodeSort.Compare;
+          this.m_IntersectNodeComparer = ClipperLib3.MyIntersectNodeSort.Compare;
           this.m_ExecuteLocked = false;
           this.m_UsingPolyTree = false;
           this.m_PolyOuts = new Array();
@@ -2375,21 +2375,21 @@ var WoodblockEngine = (() => {
           this.ReverseSolution = (1 & InitOptions) !== 0;
           this.StrictlySimple = (2 & InitOptions) !== 0;
           this.PreserveCollinear = (4 & InitOptions) !== 0;
-          if (ClipperLib2.use_xyz) {
+          if (ClipperLib3.use_xyz) {
             this.ZFillFunction = null;
           }
         };
-        ClipperLib2.Clipper.ioReverseSolution = 1;
-        ClipperLib2.Clipper.ioStrictlySimple = 2;
-        ClipperLib2.Clipper.ioPreserveCollinear = 4;
-        ClipperLib2.Clipper.prototype.Clear = function() {
+        ClipperLib3.Clipper.ioReverseSolution = 1;
+        ClipperLib3.Clipper.ioStrictlySimple = 2;
+        ClipperLib3.Clipper.ioPreserveCollinear = 4;
+        ClipperLib3.Clipper.prototype.Clear = function() {
           if (this.m_edges.length === 0)
             return;
           this.DisposeAllPolyPts();
-          ClipperLib2.ClipperBase.prototype.Clear.call(this);
+          ClipperLib3.ClipperBase.prototype.Clear.call(this);
         };
-        ClipperLib2.Clipper.prototype.InsertMaxima = function(X) {
-          var newMax = new ClipperLib2.Maxima();
+        ClipperLib3.Clipper.prototype.InsertMaxima = function(X) {
+          var newMax = new ClipperLib3.Maxima();
           newMax.X = X;
           if (this.m_Maxima === null) {
             this.m_Maxima = newMax;
@@ -2415,16 +2415,16 @@ var WoodblockEngine = (() => {
             m.Next = newMax;
           }
         };
-        ClipperLib2.Clipper.prototype.Execute = function() {
-          var a = arguments, alen = a.length, ispolytree = a[1] instanceof ClipperLib2.PolyTree;
+        ClipperLib3.Clipper.prototype.Execute = function() {
+          var a = arguments, alen = a.length, ispolytree = a[1] instanceof ClipperLib3.PolyTree;
           if (alen === 4 && !ispolytree) {
             var clipType = a[0], solution = a[1], subjFillType = a[2], clipFillType = a[3];
             if (this.m_ExecuteLocked)
               return false;
             if (this.m_HasOpenPaths)
-              ClipperLib2.Error("Error: PolyTree struct is needed for open path clipping.");
+              ClipperLib3.Error("Error: PolyTree struct is needed for open path clipping.");
             this.m_ExecuteLocked = true;
-            ClipperLib2.Clear(solution);
+            ClipperLib3.Clear(solution);
             this.m_SubjFillType = subjFillType;
             this.m_ClipFillType = clipFillType;
             this.m_ClipType = clipType;
@@ -2456,13 +2456,13 @@ var WoodblockEngine = (() => {
             return succeeded;
           } else if (alen === 2 && !ispolytree) {
             var clipType = a[0], solution = a[1];
-            return this.Execute(clipType, solution, ClipperLib2.PolyFillType.pftEvenOdd, ClipperLib2.PolyFillType.pftEvenOdd);
+            return this.Execute(clipType, solution, ClipperLib3.PolyFillType.pftEvenOdd, ClipperLib3.PolyFillType.pftEvenOdd);
           } else if (alen === 2 && ispolytree) {
             var clipType = a[0], polytree = a[1];
-            return this.Execute(clipType, polytree, ClipperLib2.PolyFillType.pftEvenOdd, ClipperLib2.PolyFillType.pftEvenOdd);
+            return this.Execute(clipType, polytree, ClipperLib3.PolyFillType.pftEvenOdd, ClipperLib3.PolyFillType.pftEvenOdd);
           }
         };
-        ClipperLib2.Clipper.prototype.FixHoleLinkage = function(outRec) {
+        ClipperLib3.Clipper.prototype.FixHoleLinkage = function(outRec) {
           if (outRec.FirstLeft === null || outRec.IsHole !== outRec.FirstLeft.IsHole && outRec.FirstLeft.Pts !== null)
             return;
           var orfl = outRec.FirstLeft;
@@ -2470,7 +2470,7 @@ var WoodblockEngine = (() => {
             orfl = orfl.FirstLeft;
           outRec.FirstLeft = orfl;
         };
-        ClipperLib2.Clipper.prototype.ExecuteInternal = function() {
+        ClipperLib3.Clipper.prototype.ExecuteInternal = function() {
           try {
             this.Reset();
             this.m_SortedEdges = null;
@@ -2514,39 +2514,39 @@ var WoodblockEngine = (() => {
             this.m_GhostJoins.length = 0;
           }
         };
-        ClipperLib2.Clipper.prototype.DisposeAllPolyPts = function() {
+        ClipperLib3.Clipper.prototype.DisposeAllPolyPts = function() {
           for (var i = 0, ilen = this.m_PolyOuts.length; i < ilen; ++i)
             this.DisposeOutRec(i);
-          ClipperLib2.Clear(this.m_PolyOuts);
+          ClipperLib3.Clear(this.m_PolyOuts);
         };
-        ClipperLib2.Clipper.prototype.AddJoin = function(Op1, Op2, OffPt) {
-          var j = new ClipperLib2.Join();
+        ClipperLib3.Clipper.prototype.AddJoin = function(Op1, Op2, OffPt) {
+          var j = new ClipperLib3.Join();
           j.OutPt1 = Op1;
           j.OutPt2 = Op2;
           j.OffPt.X = OffPt.X;
           j.OffPt.Y = OffPt.Y;
-          if (ClipperLib2.use_xyz) j.OffPt.Z = OffPt.Z;
+          if (ClipperLib3.use_xyz) j.OffPt.Z = OffPt.Z;
           this.m_Joins.push(j);
         };
-        ClipperLib2.Clipper.prototype.AddGhostJoin = function(Op, OffPt) {
-          var j = new ClipperLib2.Join();
+        ClipperLib3.Clipper.prototype.AddGhostJoin = function(Op, OffPt) {
+          var j = new ClipperLib3.Join();
           j.OutPt1 = Op;
           j.OffPt.X = OffPt.X;
           j.OffPt.Y = OffPt.Y;
-          if (ClipperLib2.use_xyz) j.OffPt.Z = OffPt.Z;
+          if (ClipperLib3.use_xyz) j.OffPt.Z = OffPt.Z;
           this.m_GhostJoins.push(j);
         };
-        ClipperLib2.Clipper.prototype.SetZ = function(pt, e1, e2) {
+        ClipperLib3.Clipper.prototype.SetZ = function(pt, e1, e2) {
           if (this.ZFillFunction !== null) {
             if (pt.Z !== 0 || this.ZFillFunction === null) return;
-            else if (ClipperLib2.IntPoint.op_Equality(pt, e1.Bot)) pt.Z = e1.Bot.Z;
-            else if (ClipperLib2.IntPoint.op_Equality(pt, e1.Top)) pt.Z = e1.Top.Z;
-            else if (ClipperLib2.IntPoint.op_Equality(pt, e2.Bot)) pt.Z = e2.Bot.Z;
-            else if (ClipperLib2.IntPoint.op_Equality(pt, e2.Top)) pt.Z = e2.Top.Z;
+            else if (ClipperLib3.IntPoint.op_Equality(pt, e1.Bot)) pt.Z = e1.Bot.Z;
+            else if (ClipperLib3.IntPoint.op_Equality(pt, e1.Top)) pt.Z = e1.Top.Z;
+            else if (ClipperLib3.IntPoint.op_Equality(pt, e2.Bot)) pt.Z = e2.Bot.Z;
+            else if (ClipperLib3.IntPoint.op_Equality(pt, e2.Top)) pt.Z = e2.Top.Z;
             else this.ZFillFunction(e1.Bot, e1.Top, e2.Bot, e2.Top, pt);
           }
         };
-        ClipperLib2.Clipper.prototype.InsertLocalMinimaIntoAEL = function(botY) {
+        ClipperLib3.Clipper.prototype.InsertLocalMinimaIntoAEL = function(botY) {
           var lm = {};
           var lb;
           var rb;
@@ -2576,7 +2576,7 @@ var WoodblockEngine = (() => {
               this.InsertScanbeam(lb.Top.Y);
             }
             if (rb !== null) {
-              if (ClipperLib2.ClipperBase.IsHorizontal(rb)) {
+              if (ClipperLib3.ClipperBase.IsHorizontal(rb)) {
                 if (rb.NextInLML !== null) {
                   this.InsertScanbeam(rb.NextInLML.Top.Y);
                 }
@@ -2586,19 +2586,19 @@ var WoodblockEngine = (() => {
               }
             }
             if (lb === null || rb === null) continue;
-            if (Op1 !== null && ClipperLib2.ClipperBase.IsHorizontal(rb) && this.m_GhostJoins.length > 0 && rb.WindDelta !== 0) {
+            if (Op1 !== null && ClipperLib3.ClipperBase.IsHorizontal(rb) && this.m_GhostJoins.length > 0 && rb.WindDelta !== 0) {
               for (var i = 0, ilen = this.m_GhostJoins.length; i < ilen; i++) {
                 var j = this.m_GhostJoins[i];
                 if (this.HorzSegmentsOverlap(j.OutPt1.Pt.X, j.OffPt.X, rb.Bot.X, rb.Top.X))
                   this.AddJoin(j.OutPt1, Op1, j.OffPt);
               }
             }
-            if (lb.OutIdx >= 0 && lb.PrevInAEL !== null && lb.PrevInAEL.Curr.X === lb.Bot.X && lb.PrevInAEL.OutIdx >= 0 && ClipperLib2.ClipperBase.SlopesEqual5(lb.PrevInAEL.Curr, lb.PrevInAEL.Top, lb.Curr, lb.Top, this.m_UseFullRange) && lb.WindDelta !== 0 && lb.PrevInAEL.WindDelta !== 0) {
+            if (lb.OutIdx >= 0 && lb.PrevInAEL !== null && lb.PrevInAEL.Curr.X === lb.Bot.X && lb.PrevInAEL.OutIdx >= 0 && ClipperLib3.ClipperBase.SlopesEqual5(lb.PrevInAEL.Curr, lb.PrevInAEL.Top, lb.Curr, lb.Top, this.m_UseFullRange) && lb.WindDelta !== 0 && lb.PrevInAEL.WindDelta !== 0) {
               var Op2 = this.AddOutPt(lb.PrevInAEL, lb.Bot);
               this.AddJoin(Op1, Op2, lb.Top);
             }
             if (lb.NextInAEL !== rb) {
-              if (rb.OutIdx >= 0 && rb.PrevInAEL.OutIdx >= 0 && ClipperLib2.ClipperBase.SlopesEqual5(rb.PrevInAEL.Curr, rb.PrevInAEL.Top, rb.Curr, rb.Top, this.m_UseFullRange) && rb.WindDelta !== 0 && rb.PrevInAEL.WindDelta !== 0) {
+              if (rb.OutIdx >= 0 && rb.PrevInAEL.OutIdx >= 0 && ClipperLib3.ClipperBase.SlopesEqual5(rb.PrevInAEL.Curr, rb.PrevInAEL.Top, rb.Curr, rb.Top, this.m_UseFullRange) && rb.WindDelta !== 0 && rb.PrevInAEL.WindDelta !== 0) {
                 var Op2 = this.AddOutPt(rb.PrevInAEL, rb.Bot);
                 this.AddJoin(Op1, Op2, rb.Top);
               }
@@ -2611,7 +2611,7 @@ var WoodblockEngine = (() => {
             }
           }
         };
-        ClipperLib2.Clipper.prototype.InsertEdgeIntoAEL = function(edge, startEdge) {
+        ClipperLib3.Clipper.prototype.InsertEdgeIntoAEL = function(edge, startEdge) {
           if (this.m_ActiveEdges === null) {
             edge.PrevInAEL = null;
             edge.NextInAEL = null;
@@ -2633,30 +2633,30 @@ var WoodblockEngine = (() => {
             startEdge.NextInAEL = edge;
           }
         };
-        ClipperLib2.Clipper.prototype.E2InsertsBeforeE1 = function(e1, e2) {
+        ClipperLib3.Clipper.prototype.E2InsertsBeforeE1 = function(e1, e2) {
           if (e2.Curr.X === e1.Curr.X) {
             if (e2.Top.Y > e1.Top.Y)
-              return e2.Top.X < ClipperLib2.Clipper.TopX(e1, e2.Top.Y);
+              return e2.Top.X < ClipperLib3.Clipper.TopX(e1, e2.Top.Y);
             else
-              return e1.Top.X > ClipperLib2.Clipper.TopX(e2, e1.Top.Y);
+              return e1.Top.X > ClipperLib3.Clipper.TopX(e2, e1.Top.Y);
           } else
             return e2.Curr.X < e1.Curr.X;
         };
-        ClipperLib2.Clipper.prototype.IsEvenOddFillType = function(edge) {
-          if (edge.PolyTyp === ClipperLib2.PolyType.ptSubject)
-            return this.m_SubjFillType === ClipperLib2.PolyFillType.pftEvenOdd;
+        ClipperLib3.Clipper.prototype.IsEvenOddFillType = function(edge) {
+          if (edge.PolyTyp === ClipperLib3.PolyType.ptSubject)
+            return this.m_SubjFillType === ClipperLib3.PolyFillType.pftEvenOdd;
           else
-            return this.m_ClipFillType === ClipperLib2.PolyFillType.pftEvenOdd;
+            return this.m_ClipFillType === ClipperLib3.PolyFillType.pftEvenOdd;
         };
-        ClipperLib2.Clipper.prototype.IsEvenOddAltFillType = function(edge) {
-          if (edge.PolyTyp === ClipperLib2.PolyType.ptSubject)
-            return this.m_ClipFillType === ClipperLib2.PolyFillType.pftEvenOdd;
+        ClipperLib3.Clipper.prototype.IsEvenOddAltFillType = function(edge) {
+          if (edge.PolyTyp === ClipperLib3.PolyType.ptSubject)
+            return this.m_ClipFillType === ClipperLib3.PolyFillType.pftEvenOdd;
           else
-            return this.m_SubjFillType === ClipperLib2.PolyFillType.pftEvenOdd;
+            return this.m_SubjFillType === ClipperLib3.PolyFillType.pftEvenOdd;
         };
-        ClipperLib2.Clipper.prototype.IsContributing = function(edge) {
+        ClipperLib3.Clipper.prototype.IsContributing = function(edge) {
           var pft, pft2;
-          if (edge.PolyTyp === ClipperLib2.PolyType.ptSubject) {
+          if (edge.PolyTyp === ClipperLib3.PolyType.ptSubject) {
             pft = this.m_SubjFillType;
             pft2 = this.m_ClipFillType;
           } else {
@@ -2664,15 +2664,15 @@ var WoodblockEngine = (() => {
             pft2 = this.m_SubjFillType;
           }
           switch (pft) {
-            case ClipperLib2.PolyFillType.pftEvenOdd:
+            case ClipperLib3.PolyFillType.pftEvenOdd:
               if (edge.WindDelta === 0 && edge.WindCnt !== 1)
                 return false;
               break;
-            case ClipperLib2.PolyFillType.pftNonZero:
+            case ClipperLib3.PolyFillType.pftNonZero:
               if (Math.abs(edge.WindCnt) !== 1)
                 return false;
               break;
-            case ClipperLib2.PolyFillType.pftPositive:
+            case ClipperLib3.PolyFillType.pftPositive:
               if (edge.WindCnt !== 1)
                 return false;
               break;
@@ -2682,54 +2682,54 @@ var WoodblockEngine = (() => {
               break;
           }
           switch (this.m_ClipType) {
-            case ClipperLib2.ClipType.ctIntersection:
+            case ClipperLib3.ClipType.ctIntersection:
               switch (pft2) {
-                case ClipperLib2.PolyFillType.pftEvenOdd:
-                case ClipperLib2.PolyFillType.pftNonZero:
+                case ClipperLib3.PolyFillType.pftEvenOdd:
+                case ClipperLib3.PolyFillType.pftNonZero:
                   return edge.WindCnt2 !== 0;
-                case ClipperLib2.PolyFillType.pftPositive:
+                case ClipperLib3.PolyFillType.pftPositive:
                   return edge.WindCnt2 > 0;
                 default:
                   return edge.WindCnt2 < 0;
               }
-            case ClipperLib2.ClipType.ctUnion:
+            case ClipperLib3.ClipType.ctUnion:
               switch (pft2) {
-                case ClipperLib2.PolyFillType.pftEvenOdd:
-                case ClipperLib2.PolyFillType.pftNonZero:
+                case ClipperLib3.PolyFillType.pftEvenOdd:
+                case ClipperLib3.PolyFillType.pftNonZero:
                   return edge.WindCnt2 === 0;
-                case ClipperLib2.PolyFillType.pftPositive:
+                case ClipperLib3.PolyFillType.pftPositive:
                   return edge.WindCnt2 <= 0;
                 default:
                   return edge.WindCnt2 >= 0;
               }
-            case ClipperLib2.ClipType.ctDifference:
-              if (edge.PolyTyp === ClipperLib2.PolyType.ptSubject)
+            case ClipperLib3.ClipType.ctDifference:
+              if (edge.PolyTyp === ClipperLib3.PolyType.ptSubject)
                 switch (pft2) {
-                  case ClipperLib2.PolyFillType.pftEvenOdd:
-                  case ClipperLib2.PolyFillType.pftNonZero:
+                  case ClipperLib3.PolyFillType.pftEvenOdd:
+                  case ClipperLib3.PolyFillType.pftNonZero:
                     return edge.WindCnt2 === 0;
-                  case ClipperLib2.PolyFillType.pftPositive:
+                  case ClipperLib3.PolyFillType.pftPositive:
                     return edge.WindCnt2 <= 0;
                   default:
                     return edge.WindCnt2 >= 0;
                 }
               else
                 switch (pft2) {
-                  case ClipperLib2.PolyFillType.pftEvenOdd:
-                  case ClipperLib2.PolyFillType.pftNonZero:
+                  case ClipperLib3.PolyFillType.pftEvenOdd:
+                  case ClipperLib3.PolyFillType.pftNonZero:
                     return edge.WindCnt2 !== 0;
-                  case ClipperLib2.PolyFillType.pftPositive:
+                  case ClipperLib3.PolyFillType.pftPositive:
                     return edge.WindCnt2 > 0;
                   default:
                     return edge.WindCnt2 < 0;
                 }
-            case ClipperLib2.ClipType.ctXor:
+            case ClipperLib3.ClipType.ctXor:
               if (edge.WindDelta === 0)
                 switch (pft2) {
-                  case ClipperLib2.PolyFillType.pftEvenOdd:
-                  case ClipperLib2.PolyFillType.pftNonZero:
+                  case ClipperLib3.PolyFillType.pftEvenOdd:
+                  case ClipperLib3.PolyFillType.pftNonZero:
                     return edge.WindCnt2 === 0;
-                  case ClipperLib2.PolyFillType.pftPositive:
+                  case ClipperLib3.PolyFillType.pftPositive:
                     return edge.WindCnt2 <= 0;
                   default:
                     return edge.WindCnt2 >= 0;
@@ -2739,20 +2739,20 @@ var WoodblockEngine = (() => {
           }
           return true;
         };
-        ClipperLib2.Clipper.prototype.SetWindingCount = function(edge) {
+        ClipperLib3.Clipper.prototype.SetWindingCount = function(edge) {
           var e = edge.PrevInAEL;
           while (e !== null && (e.PolyTyp !== edge.PolyTyp || e.WindDelta === 0))
             e = e.PrevInAEL;
           if (e === null) {
-            var pft = edge.PolyTyp === ClipperLib2.PolyType.ptSubject ? this.m_SubjFillType : this.m_ClipFillType;
+            var pft = edge.PolyTyp === ClipperLib3.PolyType.ptSubject ? this.m_SubjFillType : this.m_ClipFillType;
             if (edge.WindDelta === 0) {
-              edge.WindCnt = pft === ClipperLib2.PolyFillType.pftNegative ? -1 : 1;
+              edge.WindCnt = pft === ClipperLib3.PolyFillType.pftNegative ? -1 : 1;
             } else {
               edge.WindCnt = edge.WindDelta;
             }
             edge.WindCnt2 = 0;
             e = this.m_ActiveEdges;
-          } else if (edge.WindDelta === 0 && this.m_ClipType !== ClipperLib2.ClipType.ctUnion) {
+          } else if (edge.WindDelta === 0 && this.m_ClipType !== ClipperLib3.ClipType.ctUnion) {
             edge.WindCnt = 1;
             edge.WindCnt2 = e.WindCnt2;
             e = e.NextInAEL;
@@ -2804,7 +2804,7 @@ var WoodblockEngine = (() => {
             }
           }
         };
-        ClipperLib2.Clipper.prototype.AddEdgeToSEL = function(edge) {
+        ClipperLib3.Clipper.prototype.AddEdgeToSEL = function(edge) {
           if (this.m_SortedEdges === null) {
             this.m_SortedEdges = edge;
             edge.PrevInSEL = null;
@@ -2816,7 +2816,7 @@ var WoodblockEngine = (() => {
             this.m_SortedEdges = edge;
           }
         };
-        ClipperLib2.Clipper.prototype.PopEdgeFromSEL = function(e) {
+        ClipperLib3.Clipper.prototype.PopEdgeFromSEL = function(e) {
           e.v = this.m_SortedEdges;
           if (e.v === null) {
             return false;
@@ -2830,7 +2830,7 @@ var WoodblockEngine = (() => {
           oldE.PrevInSEL = null;
           return true;
         };
-        ClipperLib2.Clipper.prototype.CopyAELToSEL = function() {
+        ClipperLib3.Clipper.prototype.CopyAELToSEL = function() {
           var e = this.m_ActiveEdges;
           this.m_SortedEdges = e;
           while (e !== null) {
@@ -2839,7 +2839,7 @@ var WoodblockEngine = (() => {
             e = e.NextInAEL;
           }
         };
-        ClipperLib2.Clipper.prototype.SwapPositionsInSEL = function(edge1, edge2) {
+        ClipperLib3.Clipper.prototype.SwapPositionsInSEL = function(edge1, edge2) {
           if (edge1.NextInSEL === null && edge1.PrevInSEL === null)
             return;
           if (edge2.NextInSEL === null && edge2.PrevInSEL === null)
@@ -2887,7 +2887,7 @@ var WoodblockEngine = (() => {
           else if (edge2.PrevInSEL === null)
             this.m_SortedEdges = edge2;
         };
-        ClipperLib2.Clipper.prototype.AddLocalMaxPoly = function(e1, e2, pt) {
+        ClipperLib3.Clipper.prototype.AddLocalMaxPoly = function(e1, e2, pt) {
           this.AddOutPt(e1, pt);
           if (e2.WindDelta === 0) this.AddOutPt(e2, pt);
           if (e1.OutIdx === e2.OutIdx) {
@@ -2898,14 +2898,14 @@ var WoodblockEngine = (() => {
           else
             this.AppendPolygon(e2, e1);
         };
-        ClipperLib2.Clipper.prototype.AddLocalMinPoly = function(e1, e2, pt) {
+        ClipperLib3.Clipper.prototype.AddLocalMinPoly = function(e1, e2, pt) {
           var result;
           var e, prevE;
-          if (ClipperLib2.ClipperBase.IsHorizontal(e2) || e1.Dx > e2.Dx) {
+          if (ClipperLib3.ClipperBase.IsHorizontal(e2) || e1.Dx > e2.Dx) {
             result = this.AddOutPt(e1, pt);
             e2.OutIdx = e1.OutIdx;
-            e1.Side = ClipperLib2.EdgeSide.esLeft;
-            e2.Side = ClipperLib2.EdgeSide.esRight;
+            e1.Side = ClipperLib3.EdgeSide.esLeft;
+            e2.Side = ClipperLib3.EdgeSide.esRight;
             e = e1;
             if (e.PrevInAEL === e2)
               prevE = e2.PrevInAEL;
@@ -2914,8 +2914,8 @@ var WoodblockEngine = (() => {
           } else {
             result = this.AddOutPt(e2, pt);
             e1.OutIdx = e2.OutIdx;
-            e1.Side = ClipperLib2.EdgeSide.esRight;
-            e2.Side = ClipperLib2.EdgeSide.esLeft;
+            e1.Side = ClipperLib3.EdgeSide.esRight;
+            e2.Side = ClipperLib3.EdgeSide.esLeft;
             e = e2;
             if (e.PrevInAEL === e1)
               prevE = e1.PrevInAEL;
@@ -2923,25 +2923,25 @@ var WoodblockEngine = (() => {
               prevE = e.PrevInAEL;
           }
           if (prevE !== null && prevE.OutIdx >= 0 && prevE.Top.Y < pt.Y && e.Top.Y < pt.Y) {
-            var xPrev = ClipperLib2.Clipper.TopX(prevE, pt.Y);
-            var xE = ClipperLib2.Clipper.TopX(e, pt.Y);
-            if (xPrev === xE && e.WindDelta !== 0 && prevE.WindDelta !== 0 && ClipperLib2.ClipperBase.SlopesEqual5(new ClipperLib2.IntPoint2(xPrev, pt.Y), prevE.Top, new ClipperLib2.IntPoint2(xE, pt.Y), e.Top, this.m_UseFullRange)) {
+            var xPrev = ClipperLib3.Clipper.TopX(prevE, pt.Y);
+            var xE = ClipperLib3.Clipper.TopX(e, pt.Y);
+            if (xPrev === xE && e.WindDelta !== 0 && prevE.WindDelta !== 0 && ClipperLib3.ClipperBase.SlopesEqual5(new ClipperLib3.IntPoint2(xPrev, pt.Y), prevE.Top, new ClipperLib3.IntPoint2(xE, pt.Y), e.Top, this.m_UseFullRange)) {
               var outPt = this.AddOutPt(prevE, pt);
               this.AddJoin(result, outPt, e.Top);
             }
           }
           return result;
         };
-        ClipperLib2.Clipper.prototype.AddOutPt = function(e, pt) {
+        ClipperLib3.Clipper.prototype.AddOutPt = function(e, pt) {
           if (e.OutIdx < 0) {
             var outRec = this.CreateOutRec();
             outRec.IsOpen = e.WindDelta === 0;
-            var newOp = new ClipperLib2.OutPt();
+            var newOp = new ClipperLib3.OutPt();
             outRec.Pts = newOp;
             newOp.Idx = outRec.Idx;
             newOp.Pt.X = pt.X;
             newOp.Pt.Y = pt.Y;
-            if (ClipperLib2.use_xyz) newOp.Pt.Z = pt.Z;
+            if (ClipperLib3.use_xyz) newOp.Pt.Z = pt.Z;
             newOp.Next = newOp;
             newOp.Prev = newOp;
             if (!outRec.IsOpen)
@@ -2951,16 +2951,16 @@ var WoodblockEngine = (() => {
           } else {
             var outRec = this.m_PolyOuts[e.OutIdx];
             var op = outRec.Pts;
-            var ToFront = e.Side === ClipperLib2.EdgeSide.esLeft;
-            if (ToFront && ClipperLib2.IntPoint.op_Equality(pt, op.Pt))
+            var ToFront = e.Side === ClipperLib3.EdgeSide.esLeft;
+            if (ToFront && ClipperLib3.IntPoint.op_Equality(pt, op.Pt))
               return op;
-            else if (!ToFront && ClipperLib2.IntPoint.op_Equality(pt, op.Prev.Pt))
+            else if (!ToFront && ClipperLib3.IntPoint.op_Equality(pt, op.Prev.Pt))
               return op.Prev;
-            var newOp = new ClipperLib2.OutPt();
+            var newOp = new ClipperLib3.OutPt();
             newOp.Idx = outRec.Idx;
             newOp.Pt.X = pt.X;
             newOp.Pt.Y = pt.Y;
-            if (ClipperLib2.use_xyz) newOp.Pt.Z = pt.Z;
+            if (ClipperLib3.use_xyz) newOp.Pt.Z = pt.Z;
             newOp.Next = op;
             newOp.Prev = op.Prev;
             newOp.Prev.Next = newOp;
@@ -2970,24 +2970,24 @@ var WoodblockEngine = (() => {
             return newOp;
           }
         };
-        ClipperLib2.Clipper.prototype.GetLastOutPt = function(e) {
+        ClipperLib3.Clipper.prototype.GetLastOutPt = function(e) {
           var outRec = this.m_PolyOuts[e.OutIdx];
-          if (e.Side === ClipperLib2.EdgeSide.esLeft) {
+          if (e.Side === ClipperLib3.EdgeSide.esLeft) {
             return outRec.Pts;
           } else {
             return outRec.Pts.Prev;
           }
         };
-        ClipperLib2.Clipper.prototype.SwapPoints = function(pt1, pt2) {
-          var tmp = new ClipperLib2.IntPoint1(pt1.Value);
+        ClipperLib3.Clipper.prototype.SwapPoints = function(pt1, pt2) {
+          var tmp = new ClipperLib3.IntPoint1(pt1.Value);
           pt1.Value.X = pt2.Value.X;
           pt1.Value.Y = pt2.Value.Y;
-          if (ClipperLib2.use_xyz) pt1.Value.Z = pt2.Value.Z;
+          if (ClipperLib3.use_xyz) pt1.Value.Z = pt2.Value.Z;
           pt2.Value.X = tmp.X;
           pt2.Value.Y = tmp.Y;
-          if (ClipperLib2.use_xyz) pt2.Value.Z = tmp.Z;
+          if (ClipperLib3.use_xyz) pt2.Value.Z = tmp.Z;
         };
-        ClipperLib2.Clipper.prototype.HorzSegmentsOverlap = function(seg1a, seg1b, seg2a, seg2b) {
+        ClipperLib3.Clipper.prototype.HorzSegmentsOverlap = function(seg1a, seg1b, seg2a, seg2b) {
           var tmp;
           if (seg1a > seg1b) {
             tmp = seg1a;
@@ -3001,7 +3001,7 @@ var WoodblockEngine = (() => {
           }
           return seg1a < seg2b && seg2a < seg1b;
         };
-        ClipperLib2.Clipper.prototype.SetHoleState = function(e, outRec) {
+        ClipperLib3.Clipper.prototype.SetHoleState = function(e, outRec) {
           var e2 = e.PrevInAEL;
           var eTmp = null;
           while (e2 !== null) {
@@ -3021,27 +3021,27 @@ var WoodblockEngine = (() => {
             outRec.IsHole = !outRec.FirstLeft.IsHole;
           }
         };
-        ClipperLib2.Clipper.prototype.GetDx = function(pt1, pt2) {
+        ClipperLib3.Clipper.prototype.GetDx = function(pt1, pt2) {
           if (pt1.Y === pt2.Y)
-            return ClipperLib2.ClipperBase.horizontal;
+            return ClipperLib3.ClipperBase.horizontal;
           else
             return (pt2.X - pt1.X) / (pt2.Y - pt1.Y);
         };
-        ClipperLib2.Clipper.prototype.FirstIsBottomPt = function(btmPt1, btmPt2) {
+        ClipperLib3.Clipper.prototype.FirstIsBottomPt = function(btmPt1, btmPt2) {
           var p = btmPt1.Prev;
-          while (ClipperLib2.IntPoint.op_Equality(p.Pt, btmPt1.Pt) && p !== btmPt1)
+          while (ClipperLib3.IntPoint.op_Equality(p.Pt, btmPt1.Pt) && p !== btmPt1)
             p = p.Prev;
           var dx1p = Math.abs(this.GetDx(btmPt1.Pt, p.Pt));
           p = btmPt1.Next;
-          while (ClipperLib2.IntPoint.op_Equality(p.Pt, btmPt1.Pt) && p !== btmPt1)
+          while (ClipperLib3.IntPoint.op_Equality(p.Pt, btmPt1.Pt) && p !== btmPt1)
             p = p.Next;
           var dx1n = Math.abs(this.GetDx(btmPt1.Pt, p.Pt));
           p = btmPt2.Prev;
-          while (ClipperLib2.IntPoint.op_Equality(p.Pt, btmPt2.Pt) && p !== btmPt2)
+          while (ClipperLib3.IntPoint.op_Equality(p.Pt, btmPt2.Pt) && p !== btmPt2)
             p = p.Prev;
           var dx2p = Math.abs(this.GetDx(btmPt2.Pt, p.Pt));
           p = btmPt2.Next;
-          while (ClipperLib2.IntPoint.op_Equality(p.Pt, btmPt2.Pt) && p !== btmPt2)
+          while (ClipperLib3.IntPoint.op_Equality(p.Pt, btmPt2.Pt) && p !== btmPt2)
             p = p.Next;
           var dx2n = Math.abs(this.GetDx(btmPt2.Pt, p.Pt));
           if (Math.max(dx1p, dx1n) === Math.max(dx2p, dx2n) && Math.min(dx1p, dx1n) === Math.min(dx2p, dx2n)) {
@@ -3050,7 +3050,7 @@ var WoodblockEngine = (() => {
             return dx1p >= dx2p && dx1p >= dx2n || dx1n >= dx2p && dx1n >= dx2n;
           }
         };
-        ClipperLib2.Clipper.prototype.GetBottomPt = function(pp) {
+        ClipperLib3.Clipper.prototype.GetBottomPt = function(pp) {
           var dups = null;
           var p = pp.Next;
           while (p !== pp) {
@@ -3073,13 +3073,13 @@ var WoodblockEngine = (() => {
               if (!this.FirstIsBottomPt(p, dups))
                 pp = dups;
               dups = dups.Next;
-              while (ClipperLib2.IntPoint.op_Inequality(dups.Pt, pp.Pt))
+              while (ClipperLib3.IntPoint.op_Inequality(dups.Pt, pp.Pt))
                 dups = dups.Next;
             }
           }
           return pp;
         };
-        ClipperLib2.Clipper.prototype.GetLowermostRec = function(outRec1, outRec2) {
+        ClipperLib3.Clipper.prototype.GetLowermostRec = function(outRec1, outRec2) {
           if (outRec1.BottomPt === null)
             outRec1.BottomPt = this.GetBottomPt(outRec1.Pts);
           if (outRec2.BottomPt === null)
@@ -3103,7 +3103,7 @@ var WoodblockEngine = (() => {
           else
             return outRec2;
         };
-        ClipperLib2.Clipper.prototype.OutRec1RightOfOutRec2 = function(outRec1, outRec2) {
+        ClipperLib3.Clipper.prototype.OutRec1RightOfOutRec2 = function(outRec1, outRec2) {
           do {
             outRec1 = outRec1.FirstLeft;
             if (outRec1 === outRec2)
@@ -3111,13 +3111,13 @@ var WoodblockEngine = (() => {
           } while (outRec1 !== null);
           return false;
         };
-        ClipperLib2.Clipper.prototype.GetOutRec = function(idx) {
+        ClipperLib3.Clipper.prototype.GetOutRec = function(idx) {
           var outrec = this.m_PolyOuts[idx];
           while (outrec !== this.m_PolyOuts[outrec.Idx])
             outrec = this.m_PolyOuts[outrec.Idx];
           return outrec;
         };
-        ClipperLib2.Clipper.prototype.AppendPolygon = function(e1, e2) {
+        ClipperLib3.Clipper.prototype.AppendPolygon = function(e1, e2) {
           var outRec1 = this.m_PolyOuts[e1.OutIdx];
           var outRec2 = this.m_PolyOuts[e2.OutIdx];
           var holeStateRec;
@@ -3131,8 +3131,8 @@ var WoodblockEngine = (() => {
           var p1_rt = p1_lft.Prev;
           var p2_lft = outRec2.Pts;
           var p2_rt = p2_lft.Prev;
-          if (e1.Side === ClipperLib2.EdgeSide.esLeft) {
-            if (e2.Side === ClipperLib2.EdgeSide.esLeft) {
+          if (e1.Side === ClipperLib3.EdgeSide.esLeft) {
+            if (e2.Side === ClipperLib3.EdgeSide.esLeft) {
               this.ReversePolyPtLinks(p2_lft);
               p2_lft.Next = p1_lft;
               p1_lft.Prev = p2_lft;
@@ -3147,7 +3147,7 @@ var WoodblockEngine = (() => {
               outRec1.Pts = p2_lft;
             }
           } else {
-            if (e2.Side === ClipperLib2.EdgeSide.esRight) {
+            if (e2.Side === ClipperLib3.EdgeSide.esRight) {
               this.ReversePolyPtLinks(p2_lft);
               p1_rt.Next = p2_rt;
               p2_rt.Prev = p1_rt;
@@ -3184,7 +3184,7 @@ var WoodblockEngine = (() => {
           }
           outRec2.Idx = outRec1.Idx;
         };
-        ClipperLib2.Clipper.prototype.ReversePolyPtLinks = function(pp) {
+        ClipperLib3.Clipper.prototype.ReversePolyPtLinks = function(pp) {
           if (pp === null)
             return;
           var pp1;
@@ -3197,25 +3197,25 @@ var WoodblockEngine = (() => {
             pp1 = pp2;
           } while (pp1 !== pp);
         };
-        ClipperLib2.Clipper.SwapSides = function(edge1, edge2) {
+        ClipperLib3.Clipper.SwapSides = function(edge1, edge2) {
           var side = edge1.Side;
           edge1.Side = edge2.Side;
           edge2.Side = side;
         };
-        ClipperLib2.Clipper.SwapPolyIndexes = function(edge1, edge2) {
+        ClipperLib3.Clipper.SwapPolyIndexes = function(edge1, edge2) {
           var outIdx = edge1.OutIdx;
           edge1.OutIdx = edge2.OutIdx;
           edge2.OutIdx = outIdx;
         };
-        ClipperLib2.Clipper.prototype.IntersectEdges = function(e1, e2, pt) {
+        ClipperLib3.Clipper.prototype.IntersectEdges = function(e1, e2, pt) {
           var e1Contributing = e1.OutIdx >= 0;
           var e2Contributing = e2.OutIdx >= 0;
-          if (ClipperLib2.use_xyz)
+          if (ClipperLib3.use_xyz)
             this.SetZ(pt, e1, e2);
-          if (ClipperLib2.use_lines) {
+          if (ClipperLib3.use_lines) {
             if (e1.WindDelta === 0 || e2.WindDelta === 0) {
               if (e1.WindDelta === 0 && e2.WindDelta === 0) return;
-              else if (e1.PolyTyp === e2.PolyTyp && e1.WindDelta !== e2.WindDelta && this.m_ClipType === ClipperLib2.ClipType.ctUnion) {
+              else if (e1.PolyTyp === e2.PolyTyp && e1.WindDelta !== e2.WindDelta && this.m_ClipType === ClipperLib3.ClipType.ctUnion) {
                 if (e1.WindDelta === 0) {
                   if (e2Contributing) {
                     this.AddOutPt(e1, pt);
@@ -3230,11 +3230,11 @@ var WoodblockEngine = (() => {
                   }
                 }
               } else if (e1.PolyTyp !== e2.PolyTyp) {
-                if (e1.WindDelta === 0 && Math.abs(e2.WindCnt) === 1 && (this.m_ClipType !== ClipperLib2.ClipType.ctUnion || e2.WindCnt2 === 0)) {
+                if (e1.WindDelta === 0 && Math.abs(e2.WindCnt) === 1 && (this.m_ClipType !== ClipperLib3.ClipType.ctUnion || e2.WindCnt2 === 0)) {
                   this.AddOutPt(e1, pt);
                   if (e1Contributing)
                     e1.OutIdx = -1;
-                } else if (e2.WindDelta === 0 && Math.abs(e1.WindCnt) === 1 && (this.m_ClipType !== ClipperLib2.ClipType.ctUnion || e1.WindCnt2 === 0)) {
+                } else if (e2.WindDelta === 0 && Math.abs(e1.WindCnt) === 1 && (this.m_ClipType !== ClipperLib3.ClipType.ctUnion || e1.WindCnt2 === 0)) {
                   this.AddOutPt(e2, pt);
                   if (e2Contributing)
                     e2.OutIdx = -1;
@@ -3269,14 +3269,14 @@ var WoodblockEngine = (() => {
               e2.WindCnt2 = e2.WindCnt2 === 0 ? 1 : 0;
           }
           var e1FillType, e2FillType, e1FillType2, e2FillType2;
-          if (e1.PolyTyp === ClipperLib2.PolyType.ptSubject) {
+          if (e1.PolyTyp === ClipperLib3.PolyType.ptSubject) {
             e1FillType = this.m_SubjFillType;
             e1FillType2 = this.m_ClipFillType;
           } else {
             e1FillType = this.m_ClipFillType;
             e1FillType2 = this.m_SubjFillType;
           }
-          if (e2.PolyTyp === ClipperLib2.PolyType.ptSubject) {
+          if (e2.PolyTyp === ClipperLib3.PolyType.ptSubject) {
             e2FillType = this.m_SubjFillType;
             e2FillType2 = this.m_ClipFillType;
           } else {
@@ -3285,10 +3285,10 @@ var WoodblockEngine = (() => {
           }
           var e1Wc, e2Wc;
           switch (e1FillType) {
-            case ClipperLib2.PolyFillType.pftPositive:
+            case ClipperLib3.PolyFillType.pftPositive:
               e1Wc = e1.WindCnt;
               break;
-            case ClipperLib2.PolyFillType.pftNegative:
+            case ClipperLib3.PolyFillType.pftNegative:
               e1Wc = -e1.WindCnt;
               break;
             default:
@@ -3296,10 +3296,10 @@ var WoodblockEngine = (() => {
               break;
           }
           switch (e2FillType) {
-            case ClipperLib2.PolyFillType.pftPositive:
+            case ClipperLib3.PolyFillType.pftPositive:
               e2Wc = e2.WindCnt;
               break;
-            case ClipperLib2.PolyFillType.pftNegative:
+            case ClipperLib3.PolyFillType.pftNegative:
               e2Wc = -e2.WindCnt;
               break;
             default:
@@ -3307,33 +3307,33 @@ var WoodblockEngine = (() => {
               break;
           }
           if (e1Contributing && e2Contributing) {
-            if (e1Wc !== 0 && e1Wc !== 1 || e2Wc !== 0 && e2Wc !== 1 || e1.PolyTyp !== e2.PolyTyp && this.m_ClipType !== ClipperLib2.ClipType.ctXor) {
+            if (e1Wc !== 0 && e1Wc !== 1 || e2Wc !== 0 && e2Wc !== 1 || e1.PolyTyp !== e2.PolyTyp && this.m_ClipType !== ClipperLib3.ClipType.ctXor) {
               this.AddLocalMaxPoly(e1, e2, pt);
             } else {
               this.AddOutPt(e1, pt);
               this.AddOutPt(e2, pt);
-              ClipperLib2.Clipper.SwapSides(e1, e2);
-              ClipperLib2.Clipper.SwapPolyIndexes(e1, e2);
+              ClipperLib3.Clipper.SwapSides(e1, e2);
+              ClipperLib3.Clipper.SwapPolyIndexes(e1, e2);
             }
           } else if (e1Contributing) {
             if (e2Wc === 0 || e2Wc === 1) {
               this.AddOutPt(e1, pt);
-              ClipperLib2.Clipper.SwapSides(e1, e2);
-              ClipperLib2.Clipper.SwapPolyIndexes(e1, e2);
+              ClipperLib3.Clipper.SwapSides(e1, e2);
+              ClipperLib3.Clipper.SwapPolyIndexes(e1, e2);
             }
           } else if (e2Contributing) {
             if (e1Wc === 0 || e1Wc === 1) {
               this.AddOutPt(e2, pt);
-              ClipperLib2.Clipper.SwapSides(e1, e2);
-              ClipperLib2.Clipper.SwapPolyIndexes(e1, e2);
+              ClipperLib3.Clipper.SwapSides(e1, e2);
+              ClipperLib3.Clipper.SwapPolyIndexes(e1, e2);
             }
           } else if ((e1Wc === 0 || e1Wc === 1) && (e2Wc === 0 || e2Wc === 1)) {
             var e1Wc2, e2Wc2;
             switch (e1FillType2) {
-              case ClipperLib2.PolyFillType.pftPositive:
+              case ClipperLib3.PolyFillType.pftPositive:
                 e1Wc2 = e1.WindCnt2;
                 break;
-              case ClipperLib2.PolyFillType.pftNegative:
+              case ClipperLib3.PolyFillType.pftNegative:
                 e1Wc2 = -e1.WindCnt2;
                 break;
               default:
@@ -3341,10 +3341,10 @@ var WoodblockEngine = (() => {
                 break;
             }
             switch (e2FillType2) {
-              case ClipperLib2.PolyFillType.pftPositive:
+              case ClipperLib3.PolyFillType.pftPositive:
                 e2Wc2 = e2.WindCnt2;
                 break;
-              case ClipperLib2.PolyFillType.pftNegative:
+              case ClipperLib3.PolyFillType.pftNegative:
                 e2Wc2 = -e2.WindCnt2;
                 break;
               default:
@@ -3355,27 +3355,27 @@ var WoodblockEngine = (() => {
               this.AddLocalMinPoly(e1, e2, pt);
             } else if (e1Wc === 1 && e2Wc === 1)
               switch (this.m_ClipType) {
-                case ClipperLib2.ClipType.ctIntersection:
+                case ClipperLib3.ClipType.ctIntersection:
                   if (e1Wc2 > 0 && e2Wc2 > 0)
                     this.AddLocalMinPoly(e1, e2, pt);
                   break;
-                case ClipperLib2.ClipType.ctUnion:
+                case ClipperLib3.ClipType.ctUnion:
                   if (e1Wc2 <= 0 && e2Wc2 <= 0)
                     this.AddLocalMinPoly(e1, e2, pt);
                   break;
-                case ClipperLib2.ClipType.ctDifference:
-                  if (e1.PolyTyp === ClipperLib2.PolyType.ptClip && e1Wc2 > 0 && e2Wc2 > 0 || e1.PolyTyp === ClipperLib2.PolyType.ptSubject && e1Wc2 <= 0 && e2Wc2 <= 0)
+                case ClipperLib3.ClipType.ctDifference:
+                  if (e1.PolyTyp === ClipperLib3.PolyType.ptClip && e1Wc2 > 0 && e2Wc2 > 0 || e1.PolyTyp === ClipperLib3.PolyType.ptSubject && e1Wc2 <= 0 && e2Wc2 <= 0)
                     this.AddLocalMinPoly(e1, e2, pt);
                   break;
-                case ClipperLib2.ClipType.ctXor:
+                case ClipperLib3.ClipType.ctXor:
                   this.AddLocalMinPoly(e1, e2, pt);
                   break;
               }
             else
-              ClipperLib2.Clipper.SwapSides(e1, e2);
+              ClipperLib3.Clipper.SwapSides(e1, e2);
           }
         };
-        ClipperLib2.Clipper.prototype.DeleteFromSEL = function(e) {
+        ClipperLib3.Clipper.prototype.DeleteFromSEL = function(e) {
           var SelPrev = e.PrevInSEL;
           var SelNext = e.NextInSEL;
           if (SelPrev === null && SelNext === null && e !== this.m_SortedEdges)
@@ -3389,24 +3389,24 @@ var WoodblockEngine = (() => {
           e.NextInSEL = null;
           e.PrevInSEL = null;
         };
-        ClipperLib2.Clipper.prototype.ProcessHorizontals = function() {
+        ClipperLib3.Clipper.prototype.ProcessHorizontals = function() {
           var horzEdge = {};
           while (this.PopEdgeFromSEL(horzEdge)) {
             this.ProcessHorizontal(horzEdge.v);
           }
         };
-        ClipperLib2.Clipper.prototype.GetHorzDirection = function(HorzEdge, $var) {
+        ClipperLib3.Clipper.prototype.GetHorzDirection = function(HorzEdge, $var) {
           if (HorzEdge.Bot.X < HorzEdge.Top.X) {
             $var.Left = HorzEdge.Bot.X;
             $var.Right = HorzEdge.Top.X;
-            $var.Dir = ClipperLib2.Direction.dLeftToRight;
+            $var.Dir = ClipperLib3.Direction.dLeftToRight;
           } else {
             $var.Left = HorzEdge.Top.X;
             $var.Right = HorzEdge.Bot.X;
-            $var.Dir = ClipperLib2.Direction.dRightToLeft;
+            $var.Dir = ClipperLib3.Direction.dRightToLeft;
           }
         };
-        ClipperLib2.Clipper.prototype.ProcessHorizontal = function(horzEdge) {
+        ClipperLib3.Clipper.prototype.ProcessHorizontal = function(horzEdge) {
           var $var = {
             Dir: null,
             Left: null,
@@ -3418,13 +3418,13 @@ var WoodblockEngine = (() => {
           var horzRight = $var.Right;
           var IsOpen = horzEdge.WindDelta === 0;
           var eLastHorz = horzEdge, eMaxPair = null;
-          while (eLastHorz.NextInLML !== null && ClipperLib2.ClipperBase.IsHorizontal(eLastHorz.NextInLML))
+          while (eLastHorz.NextInLML !== null && ClipperLib3.ClipperBase.IsHorizontal(eLastHorz.NextInLML))
             eLastHorz = eLastHorz.NextInLML;
           if (eLastHorz.NextInLML === null)
             eMaxPair = this.GetMaximaPair(eLastHorz);
           var currMax = this.m_Maxima;
           if (currMax !== null) {
-            if (dir === ClipperLib2.Direction.dLeftToRight) {
+            if (dir === ClipperLib3.Direction.dLeftToRight) {
               while (currMax !== null && currMax.X <= horzEdge.Bot.X) {
                 currMax = currMax.Next;
               }
@@ -3446,30 +3446,30 @@ var WoodblockEngine = (() => {
             var e = this.GetNextInAEL(horzEdge, dir);
             while (e !== null) {
               if (currMax !== null) {
-                if (dir === ClipperLib2.Direction.dLeftToRight) {
+                if (dir === ClipperLib3.Direction.dLeftToRight) {
                   while (currMax !== null && currMax.X < e.Curr.X) {
                     if (horzEdge.OutIdx >= 0 && !IsOpen) {
-                      this.AddOutPt(horzEdge, new ClipperLib2.IntPoint2(currMax.X, horzEdge.Bot.Y));
+                      this.AddOutPt(horzEdge, new ClipperLib3.IntPoint2(currMax.X, horzEdge.Bot.Y));
                     }
                     currMax = currMax.Next;
                   }
                 } else {
                   while (currMax !== null && currMax.X > e.Curr.X) {
                     if (horzEdge.OutIdx >= 0 && !IsOpen) {
-                      this.AddOutPt(horzEdge, new ClipperLib2.IntPoint2(currMax.X, horzEdge.Bot.Y));
+                      this.AddOutPt(horzEdge, new ClipperLib3.IntPoint2(currMax.X, horzEdge.Bot.Y));
                     }
                     currMax = currMax.Prev;
                   }
                 }
               }
-              if (dir === ClipperLib2.Direction.dLeftToRight && e.Curr.X > horzRight || dir === ClipperLib2.Direction.dRightToLeft && e.Curr.X < horzLeft) {
+              if (dir === ClipperLib3.Direction.dLeftToRight && e.Curr.X > horzRight || dir === ClipperLib3.Direction.dRightToLeft && e.Curr.X < horzLeft) {
                 break;
               }
               if (e.Curr.X === horzEdge.Top.X && horzEdge.NextInLML !== null && e.Dx < horzEdge.NextInLML.Dx)
                 break;
               if (horzEdge.OutIdx >= 0 && !IsOpen) {
-                if (ClipperLib2.use_xyz) {
-                  if (dir === ClipperLib2.Direction.dLeftToRight)
+                if (ClipperLib3.use_xyz) {
+                  if (dir === ClipperLib3.Direction.dLeftToRight)
                     this.SetZ(e.Curr, horzEdge, e);
                   else this.SetZ(e.Curr, e, horzEdge);
                 }
@@ -3492,18 +3492,18 @@ var WoodblockEngine = (() => {
                 this.DeleteFromAEL(eMaxPair);
                 return;
               }
-              if (dir === ClipperLib2.Direction.dLeftToRight) {
-                var Pt = new ClipperLib2.IntPoint2(e.Curr.X, horzEdge.Curr.Y);
+              if (dir === ClipperLib3.Direction.dLeftToRight) {
+                var Pt = new ClipperLib3.IntPoint2(e.Curr.X, horzEdge.Curr.Y);
                 this.IntersectEdges(horzEdge, e, Pt);
               } else {
-                var Pt = new ClipperLib2.IntPoint2(e.Curr.X, horzEdge.Curr.Y);
+                var Pt = new ClipperLib3.IntPoint2(e.Curr.X, horzEdge.Curr.Y);
                 this.IntersectEdges(e, horzEdge, Pt);
               }
               var eNext = this.GetNextInAEL(e, dir);
               this.SwapPositionsInAEL(horzEdge, e);
               e = eNext;
             }
-            if (horzEdge.NextInLML === null || !ClipperLib2.ClipperBase.IsHorizontal(horzEdge.NextInLML)) {
+            if (horzEdge.NextInLML === null || !ClipperLib3.ClipperBase.IsHorizontal(horzEdge.NextInLML)) {
               break;
             }
             horzEdge = this.UpdateEdgeIntoAEL(horzEdge);
@@ -3541,10 +3541,10 @@ var WoodblockEngine = (() => {
               }
               var ePrev = horzEdge.PrevInAEL;
               var eNext = horzEdge.NextInAEL;
-              if (ePrev !== null && ePrev.Curr.X === horzEdge.Bot.X && ePrev.Curr.Y === horzEdge.Bot.Y && ePrev.WindDelta === 0 && (ePrev.OutIdx >= 0 && ePrev.Curr.Y > ePrev.Top.Y && ClipperLib2.ClipperBase.SlopesEqual3(horzEdge, ePrev, this.m_UseFullRange))) {
+              if (ePrev !== null && ePrev.Curr.X === horzEdge.Bot.X && ePrev.Curr.Y === horzEdge.Bot.Y && ePrev.WindDelta === 0 && (ePrev.OutIdx >= 0 && ePrev.Curr.Y > ePrev.Top.Y && ClipperLib3.ClipperBase.SlopesEqual3(horzEdge, ePrev, this.m_UseFullRange))) {
                 var op2 = this.AddOutPt(ePrev, horzEdge.Bot);
                 this.AddJoin(op1, op2, horzEdge.Top);
-              } else if (eNext !== null && eNext.Curr.X === horzEdge.Bot.X && eNext.Curr.Y === horzEdge.Bot.Y && eNext.WindDelta !== 0 && eNext.OutIdx >= 0 && eNext.Curr.Y > eNext.Top.Y && ClipperLib2.ClipperBase.SlopesEqual3(horzEdge, eNext, this.m_UseFullRange)) {
+              } else if (eNext !== null && eNext.Curr.X === horzEdge.Bot.X && eNext.Curr.Y === horzEdge.Bot.Y && eNext.WindDelta !== 0 && eNext.OutIdx >= 0 && eNext.Curr.Y > eNext.Top.Y && ClipperLib3.ClipperBase.SlopesEqual3(horzEdge, eNext, this.m_UseFullRange)) {
                 var op2 = this.AddOutPt(eNext, horzEdge.Bot);
                 this.AddJoin(op1, op2, horzEdge.Top);
               }
@@ -3558,37 +3558,37 @@ var WoodblockEngine = (() => {
             this.DeleteFromAEL(horzEdge);
           }
         };
-        ClipperLib2.Clipper.prototype.GetNextInAEL = function(e, Direction) {
-          return Direction === ClipperLib2.Direction.dLeftToRight ? e.NextInAEL : e.PrevInAEL;
+        ClipperLib3.Clipper.prototype.GetNextInAEL = function(e, Direction) {
+          return Direction === ClipperLib3.Direction.dLeftToRight ? e.NextInAEL : e.PrevInAEL;
         };
-        ClipperLib2.Clipper.prototype.IsMinima = function(e) {
+        ClipperLib3.Clipper.prototype.IsMinima = function(e) {
           return e !== null && e.Prev.NextInLML !== e && e.Next.NextInLML !== e;
         };
-        ClipperLib2.Clipper.prototype.IsMaxima = function(e, Y) {
+        ClipperLib3.Clipper.prototype.IsMaxima = function(e, Y) {
           return e !== null && e.Top.Y === Y && e.NextInLML === null;
         };
-        ClipperLib2.Clipper.prototype.IsIntermediate = function(e, Y) {
+        ClipperLib3.Clipper.prototype.IsIntermediate = function(e, Y) {
           return e.Top.Y === Y && e.NextInLML !== null;
         };
-        ClipperLib2.Clipper.prototype.GetMaximaPair = function(e) {
-          if (ClipperLib2.IntPoint.op_Equality(e.Next.Top, e.Top) && e.Next.NextInLML === null) {
+        ClipperLib3.Clipper.prototype.GetMaximaPair = function(e) {
+          if (ClipperLib3.IntPoint.op_Equality(e.Next.Top, e.Top) && e.Next.NextInLML === null) {
             return e.Next;
           } else {
-            if (ClipperLib2.IntPoint.op_Equality(e.Prev.Top, e.Top) && e.Prev.NextInLML === null) {
+            if (ClipperLib3.IntPoint.op_Equality(e.Prev.Top, e.Top) && e.Prev.NextInLML === null) {
               return e.Prev;
             } else {
               return null;
             }
           }
         };
-        ClipperLib2.Clipper.prototype.GetMaximaPairEx = function(e) {
+        ClipperLib3.Clipper.prototype.GetMaximaPairEx = function(e) {
           var result = this.GetMaximaPair(e);
-          if (result === null || result.OutIdx === ClipperLib2.ClipperBase.Skip || result.NextInAEL === result.PrevInAEL && !ClipperLib2.ClipperBase.IsHorizontal(result)) {
+          if (result === null || result.OutIdx === ClipperLib3.ClipperBase.Skip || result.NextInAEL === result.PrevInAEL && !ClipperLib3.ClipperBase.IsHorizontal(result)) {
             return null;
           }
           return result;
         };
-        ClipperLib2.Clipper.prototype.ProcessIntersections = function(topY) {
+        ClipperLib3.Clipper.prototype.ProcessIntersections = function(topY) {
           if (this.m_ActiveEdges === null)
             return true;
           try {
@@ -3602,12 +3602,12 @@ var WoodblockEngine = (() => {
           } catch ($$e2) {
             this.m_SortedEdges = null;
             this.m_IntersectList.length = 0;
-            ClipperLib2.Error("ProcessIntersections error");
+            ClipperLib3.Error("ProcessIntersections error");
           }
           this.m_SortedEdges = null;
           return true;
         };
-        ClipperLib2.Clipper.prototype.BuildIntersectList = function(topY) {
+        ClipperLib3.Clipper.prototype.BuildIntersectList = function(topY) {
           if (this.m_ActiveEdges === null)
             return;
           var e = this.m_ActiveEdges;
@@ -3615,7 +3615,7 @@ var WoodblockEngine = (() => {
           while (e !== null) {
             e.PrevInSEL = e.PrevInAEL;
             e.NextInSEL = e.NextInAEL;
-            e.Curr.X = ClipperLib2.Clipper.TopX(e, topY);
+            e.Curr.X = ClipperLib3.Clipper.TopX(e, topY);
             e = e.NextInAEL;
           }
           var isModified = true;
@@ -3624,18 +3624,18 @@ var WoodblockEngine = (() => {
             e = this.m_SortedEdges;
             while (e.NextInSEL !== null) {
               var eNext = e.NextInSEL;
-              var pt = new ClipperLib2.IntPoint0();
+              var pt = new ClipperLib3.IntPoint0();
               if (e.Curr.X > eNext.Curr.X) {
                 this.IntersectPoint(e, eNext, pt);
                 if (pt.Y < topY) {
-                  pt = new ClipperLib2.IntPoint2(ClipperLib2.Clipper.TopX(e, topY), topY);
+                  pt = new ClipperLib3.IntPoint2(ClipperLib3.Clipper.TopX(e, topY), topY);
                 }
-                var newNode = new ClipperLib2.IntersectNode();
+                var newNode = new ClipperLib3.IntersectNode();
                 newNode.Edge1 = e;
                 newNode.Edge2 = eNext;
                 newNode.Pt.X = pt.X;
                 newNode.Pt.Y = pt.Y;
-                if (ClipperLib2.use_xyz) newNode.Pt.Z = pt.Z;
+                if (ClipperLib3.use_xyz) newNode.Pt.Z = pt.Z;
                 this.m_IntersectList.push(newNode);
                 this.SwapPositionsInSEL(e, eNext);
                 isModified = true;
@@ -3649,13 +3649,13 @@ var WoodblockEngine = (() => {
           }
           this.m_SortedEdges = null;
         };
-        ClipperLib2.Clipper.prototype.EdgesAdjacent = function(inode) {
+        ClipperLib3.Clipper.prototype.EdgesAdjacent = function(inode) {
           return inode.Edge1.NextInSEL === inode.Edge2 || inode.Edge1.PrevInSEL === inode.Edge2;
         };
-        ClipperLib2.Clipper.IntersectNodeSort = function(node1, node2) {
+        ClipperLib3.Clipper.IntersectNodeSort = function(node1, node2) {
           return node2.Pt.Y - node1.Pt.Y;
         };
-        ClipperLib2.Clipper.prototype.FixupIntersectionOrder = function() {
+        ClipperLib3.Clipper.prototype.FixupIntersectionOrder = function() {
           this.m_IntersectList.sort(this.m_IntersectNodeComparer);
           this.CopyAELToSEL();
           var cnt = this.m_IntersectList.length;
@@ -3674,7 +3674,7 @@ var WoodblockEngine = (() => {
           }
           return true;
         };
-        ClipperLib2.Clipper.prototype.ProcessIntersectList = function() {
+        ClipperLib3.Clipper.prototype.ProcessIntersectList = function() {
           for (var i = 0, ilen = this.m_IntersectList.length; i < ilen; i++) {
             var iNode = this.m_IntersectList[i];
             this.IntersectEdges(iNode.Edge1, iNode.Edge2, iNode.Pt);
@@ -3700,77 +3700,77 @@ var WoodblockEngine = (() => {
             return a > 2147483647 ? Math.floor(a) : a | 0;
           }
         };
-        if (browser.msie) ClipperLib2.Clipper.Round = R1;
-        else if (browser.chromium) ClipperLib2.Clipper.Round = R3;
-        else if (browser.safari) ClipperLib2.Clipper.Round = R4;
-        else ClipperLib2.Clipper.Round = R2;
-        ClipperLib2.Clipper.TopX = function(edge, currentY) {
+        if (browser.msie) ClipperLib3.Clipper.Round = R1;
+        else if (browser.chromium) ClipperLib3.Clipper.Round = R3;
+        else if (browser.safari) ClipperLib3.Clipper.Round = R4;
+        else ClipperLib3.Clipper.Round = R2;
+        ClipperLib3.Clipper.TopX = function(edge, currentY) {
           if (currentY === edge.Top.Y)
             return edge.Top.X;
-          return edge.Bot.X + ClipperLib2.Clipper.Round(edge.Dx * (currentY - edge.Bot.Y));
+          return edge.Bot.X + ClipperLib3.Clipper.Round(edge.Dx * (currentY - edge.Bot.Y));
         };
-        ClipperLib2.Clipper.prototype.IntersectPoint = function(edge1, edge2, ip) {
+        ClipperLib3.Clipper.prototype.IntersectPoint = function(edge1, edge2, ip) {
           ip.X = 0;
           ip.Y = 0;
           var b1, b2;
           if (edge1.Dx === edge2.Dx) {
             ip.Y = edge1.Curr.Y;
-            ip.X = ClipperLib2.Clipper.TopX(edge1, ip.Y);
+            ip.X = ClipperLib3.Clipper.TopX(edge1, ip.Y);
             return;
           }
           if (edge1.Delta.X === 0) {
             ip.X = edge1.Bot.X;
-            if (ClipperLib2.ClipperBase.IsHorizontal(edge2)) {
+            if (ClipperLib3.ClipperBase.IsHorizontal(edge2)) {
               ip.Y = edge2.Bot.Y;
             } else {
               b2 = edge2.Bot.Y - edge2.Bot.X / edge2.Dx;
-              ip.Y = ClipperLib2.Clipper.Round(ip.X / edge2.Dx + b2);
+              ip.Y = ClipperLib3.Clipper.Round(ip.X / edge2.Dx + b2);
             }
           } else if (edge2.Delta.X === 0) {
             ip.X = edge2.Bot.X;
-            if (ClipperLib2.ClipperBase.IsHorizontal(edge1)) {
+            if (ClipperLib3.ClipperBase.IsHorizontal(edge1)) {
               ip.Y = edge1.Bot.Y;
             } else {
               b1 = edge1.Bot.Y - edge1.Bot.X / edge1.Dx;
-              ip.Y = ClipperLib2.Clipper.Round(ip.X / edge1.Dx + b1);
+              ip.Y = ClipperLib3.Clipper.Round(ip.X / edge1.Dx + b1);
             }
           } else {
             b1 = edge1.Bot.X - edge1.Bot.Y * edge1.Dx;
             b2 = edge2.Bot.X - edge2.Bot.Y * edge2.Dx;
             var q = (b2 - b1) / (edge1.Dx - edge2.Dx);
-            ip.Y = ClipperLib2.Clipper.Round(q);
+            ip.Y = ClipperLib3.Clipper.Round(q);
             if (Math.abs(edge1.Dx) < Math.abs(edge2.Dx))
-              ip.X = ClipperLib2.Clipper.Round(edge1.Dx * q + b1);
+              ip.X = ClipperLib3.Clipper.Round(edge1.Dx * q + b1);
             else
-              ip.X = ClipperLib2.Clipper.Round(edge2.Dx * q + b2);
+              ip.X = ClipperLib3.Clipper.Round(edge2.Dx * q + b2);
           }
           if (ip.Y < edge1.Top.Y || ip.Y < edge2.Top.Y) {
             if (edge1.Top.Y > edge2.Top.Y) {
               ip.Y = edge1.Top.Y;
-              ip.X = ClipperLib2.Clipper.TopX(edge2, edge1.Top.Y);
+              ip.X = ClipperLib3.Clipper.TopX(edge2, edge1.Top.Y);
               return ip.X < edge1.Top.X;
             } else
               ip.Y = edge2.Top.Y;
             if (Math.abs(edge1.Dx) < Math.abs(edge2.Dx))
-              ip.X = ClipperLib2.Clipper.TopX(edge1, ip.Y);
+              ip.X = ClipperLib3.Clipper.TopX(edge1, ip.Y);
             else
-              ip.X = ClipperLib2.Clipper.TopX(edge2, ip.Y);
+              ip.X = ClipperLib3.Clipper.TopX(edge2, ip.Y);
           }
           if (ip.Y > edge1.Curr.Y) {
             ip.Y = edge1.Curr.Y;
             if (Math.abs(edge1.Dx) > Math.abs(edge2.Dx))
-              ip.X = ClipperLib2.Clipper.TopX(edge2, ip.Y);
+              ip.X = ClipperLib3.Clipper.TopX(edge2, ip.Y);
             else
-              ip.X = ClipperLib2.Clipper.TopX(edge1, ip.Y);
+              ip.X = ClipperLib3.Clipper.TopX(edge1, ip.Y);
           }
         };
-        ClipperLib2.Clipper.prototype.ProcessEdgesAtTopOfScanbeam = function(topY) {
+        ClipperLib3.Clipper.prototype.ProcessEdgesAtTopOfScanbeam = function(topY) {
           var e = this.m_ActiveEdges;
           while (e !== null) {
             var IsMaximaEdge = this.IsMaxima(e, topY);
             if (IsMaximaEdge) {
               var eMaxPair = this.GetMaximaPairEx(e);
-              IsMaximaEdge = eMaxPair === null || !ClipperLib2.ClipperBase.IsHorizontal(eMaxPair);
+              IsMaximaEdge = eMaxPair === null || !ClipperLib3.ClipperBase.IsHorizontal(eMaxPair);
             }
             if (IsMaximaEdge) {
               if (this.StrictlySimple) {
@@ -3783,16 +3783,16 @@ var WoodblockEngine = (() => {
               else
                 e = ePrev.NextInAEL;
             } else {
-              if (this.IsIntermediate(e, topY) && ClipperLib2.ClipperBase.IsHorizontal(e.NextInLML)) {
+              if (this.IsIntermediate(e, topY) && ClipperLib3.ClipperBase.IsHorizontal(e.NextInLML)) {
                 e = this.UpdateEdgeIntoAEL(e);
                 if (e.OutIdx >= 0)
                   this.AddOutPt(e, e.Bot);
                 this.AddEdgeToSEL(e);
               } else {
-                e.Curr.X = ClipperLib2.Clipper.TopX(e, topY);
+                e.Curr.X = ClipperLib3.Clipper.TopX(e, topY);
                 e.Curr.Y = topY;
               }
-              if (ClipperLib2.use_xyz) {
+              if (ClipperLib3.use_xyz) {
                 if (e.Top.Y === topY) e.Curr.Z = e.Top.Z;
                 else if (e.Bot.Y === topY) e.Curr.Z = e.Bot.Z;
                 else e.Curr.Z = 0;
@@ -3800,8 +3800,8 @@ var WoodblockEngine = (() => {
               if (this.StrictlySimple) {
                 var ePrev = e.PrevInAEL;
                 if (e.OutIdx >= 0 && e.WindDelta !== 0 && ePrev !== null && ePrev.OutIdx >= 0 && ePrev.Curr.X === e.Curr.X && ePrev.WindDelta !== 0) {
-                  var ip = new ClipperLib2.IntPoint1(e.Curr);
-                  if (ClipperLib2.use_xyz) {
+                  var ip = new ClipperLib3.IntPoint1(e.Curr);
+                  if (ClipperLib3.use_xyz) {
                     this.SetZ(ip, ePrev, e);
                   }
                   var op = this.AddOutPt(ePrev, ip);
@@ -3823,10 +3823,10 @@ var WoodblockEngine = (() => {
               e = this.UpdateEdgeIntoAEL(e);
               var ePrev = e.PrevInAEL;
               var eNext = e.NextInAEL;
-              if (ePrev !== null && ePrev.Curr.X === e.Bot.X && ePrev.Curr.Y === e.Bot.Y && op !== null && ePrev.OutIdx >= 0 && ePrev.Curr.Y === ePrev.Top.Y && ClipperLib2.ClipperBase.SlopesEqual5(e.Curr, e.Top, ePrev.Curr, ePrev.Top, this.m_UseFullRange) && e.WindDelta !== 0 && ePrev.WindDelta !== 0) {
+              if (ePrev !== null && ePrev.Curr.X === e.Bot.X && ePrev.Curr.Y === e.Bot.Y && op !== null && ePrev.OutIdx >= 0 && ePrev.Curr.Y === ePrev.Top.Y && ClipperLib3.ClipperBase.SlopesEqual5(e.Curr, e.Top, ePrev.Curr, ePrev.Top, this.m_UseFullRange) && e.WindDelta !== 0 && ePrev.WindDelta !== 0) {
                 var op2 = this.AddOutPt(ePrev2, e.Bot);
                 this.AddJoin(op, op2, e.Top);
-              } else if (eNext !== null && eNext.Curr.X === e.Bot.X && eNext.Curr.Y === e.Bot.Y && op !== null && eNext.OutIdx >= 0 && eNext.Curr.Y === eNext.Top.Y && ClipperLib2.ClipperBase.SlopesEqual5(e.Curr, e.Top, eNext.Curr, eNext.Top, this.m_UseFullRange) && e.WindDelta !== 0 && eNext.WindDelta !== 0) {
+              } else if (eNext !== null && eNext.Curr.X === e.Bot.X && eNext.Curr.Y === e.Bot.Y && op !== null && eNext.OutIdx >= 0 && eNext.Curr.Y === eNext.Top.Y && ClipperLib3.ClipperBase.SlopesEqual5(e.Curr, e.Top, eNext.Curr, eNext.Top, this.m_UseFullRange) && e.WindDelta !== 0 && eNext.WindDelta !== 0) {
                 var op2 = this.AddOutPt(eNext, e.Bot);
                 this.AddJoin(op, op2, e.Top);
               }
@@ -3834,7 +3834,7 @@ var WoodblockEngine = (() => {
             e = e.NextInAEL;
           }
         };
-        ClipperLib2.Clipper.prototype.DoMaxima = function(e) {
+        ClipperLib3.Clipper.prototype.DoMaxima = function(e) {
           var eMaxPair = this.GetMaximaPairEx(e);
           if (eMaxPair === null) {
             if (e.OutIdx >= 0)
@@ -3855,28 +3855,28 @@ var WoodblockEngine = (() => {
             if (e.OutIdx >= 0) this.AddLocalMaxPoly(e, eMaxPair, e.Top);
             this.DeleteFromAEL(e);
             this.DeleteFromAEL(eMaxPair);
-          } else if (ClipperLib2.use_lines && e.WindDelta === 0) {
+          } else if (ClipperLib3.use_lines && e.WindDelta === 0) {
             if (e.OutIdx >= 0) {
               this.AddOutPt(e, e.Top);
-              e.OutIdx = ClipperLib2.ClipperBase.Unassigned;
+              e.OutIdx = ClipperLib3.ClipperBase.Unassigned;
             }
             this.DeleteFromAEL(e);
             if (eMaxPair.OutIdx >= 0) {
               this.AddOutPt(eMaxPair, e.Top);
-              eMaxPair.OutIdx = ClipperLib2.ClipperBase.Unassigned;
+              eMaxPair.OutIdx = ClipperLib3.ClipperBase.Unassigned;
             }
             this.DeleteFromAEL(eMaxPair);
           } else
-            ClipperLib2.Error("DoMaxima error");
+            ClipperLib3.Error("DoMaxima error");
         };
-        ClipperLib2.Clipper.ReversePaths = function(polys) {
+        ClipperLib3.Clipper.ReversePaths = function(polys) {
           for (var i = 0, len = polys.length; i < len; i++)
             polys[i].reverse();
         };
-        ClipperLib2.Clipper.Orientation = function(poly) {
-          return ClipperLib2.Clipper.Area(poly) >= 0;
+        ClipperLib3.Clipper.Orientation = function(poly) {
+          return ClipperLib3.Clipper.Area(poly) >= 0;
         };
-        ClipperLib2.Clipper.prototype.PointCount = function(pts) {
+        ClipperLib3.Clipper.prototype.PointCount = function(pts) {
           if (pts === null)
             return 0;
           var result = 0;
@@ -3887,8 +3887,8 @@ var WoodblockEngine = (() => {
           } while (p !== pts);
           return result;
         };
-        ClipperLib2.Clipper.prototype.BuildResult = function(polyg) {
-          ClipperLib2.Clear(polyg);
+        ClipperLib3.Clipper.prototype.BuildResult = function(polyg) {
+          ClipperLib3.Clear(polyg);
           for (var i = 0, ilen = this.m_PolyOuts.length; i < ilen; i++) {
             var outRec = this.m_PolyOuts[i];
             if (outRec.Pts === null)
@@ -3905,7 +3905,7 @@ var WoodblockEngine = (() => {
             polyg.push(pg);
           }
         };
-        ClipperLib2.Clipper.prototype.BuildResult2 = function(polytree) {
+        ClipperLib3.Clipper.prototype.BuildResult2 = function(polytree) {
           polytree.Clear();
           for (var i = 0, ilen = this.m_PolyOuts.length; i < ilen; i++) {
             var outRec = this.m_PolyOuts[i];
@@ -3913,7 +3913,7 @@ var WoodblockEngine = (() => {
             if (outRec.IsOpen && cnt < 2 || !outRec.IsOpen && cnt < 3)
               continue;
             this.FixHoleLinkage(outRec);
-            var pn = new ClipperLib2.PolyNode();
+            var pn = new ClipperLib3.PolyNode();
             polytree.m_AllPolys.push(pn);
             outRec.PolyNode = pn;
             pn.m_polygon.length = cnt;
@@ -3936,12 +3936,12 @@ var WoodblockEngine = (() => {
               polytree.AddChild(outRec.PolyNode);
           }
         };
-        ClipperLib2.Clipper.prototype.FixupOutPolyline = function(outRec) {
+        ClipperLib3.Clipper.prototype.FixupOutPolyline = function(outRec) {
           var pp = outRec.Pts;
           var lastPP = pp.Prev;
           while (pp !== lastPP) {
             pp = pp.Next;
-            if (ClipperLib2.IntPoint.op_Equality(pp.Pt, pp.Prev.Pt)) {
+            if (ClipperLib3.IntPoint.op_Equality(pp.Pt, pp.Prev.Pt)) {
               if (pp === lastPP) {
                 lastPP = pp.Prev;
               }
@@ -3955,7 +3955,7 @@ var WoodblockEngine = (() => {
             outRec.Pts = null;
           }
         };
-        ClipperLib2.Clipper.prototype.FixupOutPolygon = function(outRec) {
+        ClipperLib3.Clipper.prototype.FixupOutPolygon = function(outRec) {
           var lastOK = null;
           outRec.BottomPt = null;
           var pp = outRec.Pts;
@@ -3965,7 +3965,7 @@ var WoodblockEngine = (() => {
               outRec.Pts = null;
               return;
             }
-            if (ClipperLib2.IntPoint.op_Equality(pp.Pt, pp.Next.Pt) || ClipperLib2.IntPoint.op_Equality(pp.Pt, pp.Prev.Pt) || ClipperLib2.ClipperBase.SlopesEqual4(pp.Prev.Pt, pp.Pt, pp.Next.Pt, this.m_UseFullRange) && (!preserveCol || !this.Pt2IsBetweenPt1AndPt3(pp.Prev.Pt, pp.Pt, pp.Next.Pt))) {
+            if (ClipperLib3.IntPoint.op_Equality(pp.Pt, pp.Next.Pt) || ClipperLib3.IntPoint.op_Equality(pp.Pt, pp.Prev.Pt) || ClipperLib3.ClipperBase.SlopesEqual4(pp.Prev.Pt, pp.Pt, pp.Next.Pt, this.m_UseFullRange) && (!preserveCol || !this.Pt2IsBetweenPt1AndPt3(pp.Prev.Pt, pp.Pt, pp.Next.Pt))) {
               lastOK = null;
               pp.Prev.Next = pp.Next;
               pp.Next.Prev = pp.Prev;
@@ -3980,11 +3980,11 @@ var WoodblockEngine = (() => {
           }
           outRec.Pts = pp;
         };
-        ClipperLib2.Clipper.prototype.DupOutPt = function(outPt, InsertAfter) {
-          var result = new ClipperLib2.OutPt();
+        ClipperLib3.Clipper.prototype.DupOutPt = function(outPt, InsertAfter) {
+          var result = new ClipperLib3.OutPt();
           result.Pt.X = outPt.Pt.X;
           result.Pt.Y = outPt.Pt.Y;
-          if (ClipperLib2.use_xyz) result.Pt.Z = outPt.Pt.Z;
+          if (ClipperLib3.use_xyz) result.Pt.Z = outPt.Pt.Z;
           result.Idx = outPt.Idx;
           if (InsertAfter) {
             result.Next = outPt.Next;
@@ -3999,7 +3999,7 @@ var WoodblockEngine = (() => {
           }
           return result;
         };
-        ClipperLib2.Clipper.prototype.GetOverlap = function(a1, a2, b1, b2, $val) {
+        ClipperLib3.Clipper.prototype.GetOverlap = function(a1, a2, b1, b2, $val) {
           if (a1 < a2) {
             if (b1 < b2) {
               $val.Left = Math.max(a1, b1);
@@ -4019,22 +4019,22 @@ var WoodblockEngine = (() => {
           }
           return $val.Left < $val.Right;
         };
-        ClipperLib2.Clipper.prototype.JoinHorz = function(op1, op1b, op2, op2b, Pt, DiscardLeft) {
-          var Dir1 = op1.Pt.X > op1b.Pt.X ? ClipperLib2.Direction.dRightToLeft : ClipperLib2.Direction.dLeftToRight;
-          var Dir2 = op2.Pt.X > op2b.Pt.X ? ClipperLib2.Direction.dRightToLeft : ClipperLib2.Direction.dLeftToRight;
+        ClipperLib3.Clipper.prototype.JoinHorz = function(op1, op1b, op2, op2b, Pt, DiscardLeft) {
+          var Dir1 = op1.Pt.X > op1b.Pt.X ? ClipperLib3.Direction.dRightToLeft : ClipperLib3.Direction.dLeftToRight;
+          var Dir2 = op2.Pt.X > op2b.Pt.X ? ClipperLib3.Direction.dRightToLeft : ClipperLib3.Direction.dLeftToRight;
           if (Dir1 === Dir2)
             return false;
-          if (Dir1 === ClipperLib2.Direction.dLeftToRight) {
+          if (Dir1 === ClipperLib3.Direction.dLeftToRight) {
             while (op1.Next.Pt.X <= Pt.X && op1.Next.Pt.X >= op1.Pt.X && op1.Next.Pt.Y === Pt.Y)
               op1 = op1.Next;
             if (DiscardLeft && op1.Pt.X !== Pt.X)
               op1 = op1.Next;
             op1b = this.DupOutPt(op1, !DiscardLeft);
-            if (ClipperLib2.IntPoint.op_Inequality(op1b.Pt, Pt)) {
+            if (ClipperLib3.IntPoint.op_Inequality(op1b.Pt, Pt)) {
               op1 = op1b;
               op1.Pt.X = Pt.X;
               op1.Pt.Y = Pt.Y;
-              if (ClipperLib2.use_xyz) op1.Pt.Z = Pt.Z;
+              if (ClipperLib3.use_xyz) op1.Pt.Z = Pt.Z;
               op1b = this.DupOutPt(op1, !DiscardLeft);
             }
           } else {
@@ -4043,25 +4043,25 @@ var WoodblockEngine = (() => {
             if (!DiscardLeft && op1.Pt.X !== Pt.X)
               op1 = op1.Next;
             op1b = this.DupOutPt(op1, DiscardLeft);
-            if (ClipperLib2.IntPoint.op_Inequality(op1b.Pt, Pt)) {
+            if (ClipperLib3.IntPoint.op_Inequality(op1b.Pt, Pt)) {
               op1 = op1b;
               op1.Pt.X = Pt.X;
               op1.Pt.Y = Pt.Y;
-              if (ClipperLib2.use_xyz) op1.Pt.Z = Pt.Z;
+              if (ClipperLib3.use_xyz) op1.Pt.Z = Pt.Z;
               op1b = this.DupOutPt(op1, DiscardLeft);
             }
           }
-          if (Dir2 === ClipperLib2.Direction.dLeftToRight) {
+          if (Dir2 === ClipperLib3.Direction.dLeftToRight) {
             while (op2.Next.Pt.X <= Pt.X && op2.Next.Pt.X >= op2.Pt.X && op2.Next.Pt.Y === Pt.Y)
               op2 = op2.Next;
             if (DiscardLeft && op2.Pt.X !== Pt.X)
               op2 = op2.Next;
             op2b = this.DupOutPt(op2, !DiscardLeft);
-            if (ClipperLib2.IntPoint.op_Inequality(op2b.Pt, Pt)) {
+            if (ClipperLib3.IntPoint.op_Inequality(op2b.Pt, Pt)) {
               op2 = op2b;
               op2.Pt.X = Pt.X;
               op2.Pt.Y = Pt.Y;
-              if (ClipperLib2.use_xyz) op2.Pt.Z = Pt.Z;
+              if (ClipperLib3.use_xyz) op2.Pt.Z = Pt.Z;
               op2b = this.DupOutPt(op2, !DiscardLeft);
             }
           } else {
@@ -4070,15 +4070,15 @@ var WoodblockEngine = (() => {
             if (!DiscardLeft && op2.Pt.X !== Pt.X)
               op2 = op2.Next;
             op2b = this.DupOutPt(op2, DiscardLeft);
-            if (ClipperLib2.IntPoint.op_Inequality(op2b.Pt, Pt)) {
+            if (ClipperLib3.IntPoint.op_Inequality(op2b.Pt, Pt)) {
               op2 = op2b;
               op2.Pt.X = Pt.X;
               op2.Pt.Y = Pt.Y;
-              if (ClipperLib2.use_xyz) op2.Pt.Z = Pt.Z;
+              if (ClipperLib3.use_xyz) op2.Pt.Z = Pt.Z;
               op2b = this.DupOutPt(op2, DiscardLeft);
             }
           }
-          if (Dir1 === ClipperLib2.Direction.dLeftToRight === DiscardLeft) {
+          if (Dir1 === ClipperLib3.Direction.dLeftToRight === DiscardLeft) {
             op1.Prev = op2;
             op2.Next = op1;
             op1b.Next = op2b;
@@ -4091,18 +4091,18 @@ var WoodblockEngine = (() => {
           }
           return true;
         };
-        ClipperLib2.Clipper.prototype.JoinPoints = function(j, outRec1, outRec2) {
-          var op1 = j.OutPt1, op1b = new ClipperLib2.OutPt();
-          var op2 = j.OutPt2, op2b = new ClipperLib2.OutPt();
+        ClipperLib3.Clipper.prototype.JoinPoints = function(j, outRec1, outRec2) {
+          var op1 = j.OutPt1, op1b = new ClipperLib3.OutPt();
+          var op2 = j.OutPt2, op2b = new ClipperLib3.OutPt();
           var isHorizontal = j.OutPt1.Pt.Y === j.OffPt.Y;
-          if (isHorizontal && ClipperLib2.IntPoint.op_Equality(j.OffPt, j.OutPt1.Pt) && ClipperLib2.IntPoint.op_Equality(j.OffPt, j.OutPt2.Pt)) {
+          if (isHorizontal && ClipperLib3.IntPoint.op_Equality(j.OffPt, j.OutPt1.Pt) && ClipperLib3.IntPoint.op_Equality(j.OffPt, j.OutPt2.Pt)) {
             if (outRec1 !== outRec2) return false;
             op1b = j.OutPt1.Next;
-            while (op1b !== op1 && ClipperLib2.IntPoint.op_Equality(op1b.Pt, j.OffPt))
+            while (op1b !== op1 && ClipperLib3.IntPoint.op_Equality(op1b.Pt, j.OffPt))
               op1b = op1b.Next;
             var reverse1 = op1b.Pt.Y > j.OffPt.Y;
             op2b = j.OutPt2.Next;
-            while (op2b !== op2 && ClipperLib2.IntPoint.op_Equality(op2b.Pt, j.OffPt))
+            while (op2b !== op2 && ClipperLib3.IntPoint.op_Equality(op2b.Pt, j.OffPt))
               op2b = op2b.Next;
             var reverse2 = op2b.Pt.Y > j.OffPt.Y;
             if (reverse1 === reverse2)
@@ -4151,27 +4151,27 @@ var WoodblockEngine = (() => {
               return false;
             var Left = $val.Left;
             var Right = $val.Right;
-            var Pt = new ClipperLib2.IntPoint0();
+            var Pt = new ClipperLib3.IntPoint0();
             var DiscardLeftSide;
             if (op1.Pt.X >= Left && op1.Pt.X <= Right) {
               Pt.X = op1.Pt.X;
               Pt.Y = op1.Pt.Y;
-              if (ClipperLib2.use_xyz) Pt.Z = op1.Pt.Z;
+              if (ClipperLib3.use_xyz) Pt.Z = op1.Pt.Z;
               DiscardLeftSide = op1.Pt.X > op1b.Pt.X;
             } else if (op2.Pt.X >= Left && op2.Pt.X <= Right) {
               Pt.X = op2.Pt.X;
               Pt.Y = op2.Pt.Y;
-              if (ClipperLib2.use_xyz) Pt.Z = op2.Pt.Z;
+              if (ClipperLib3.use_xyz) Pt.Z = op2.Pt.Z;
               DiscardLeftSide = op2.Pt.X > op2b.Pt.X;
             } else if (op1b.Pt.X >= Left && op1b.Pt.X <= Right) {
               Pt.X = op1b.Pt.X;
               Pt.Y = op1b.Pt.Y;
-              if (ClipperLib2.use_xyz) Pt.Z = op1b.Pt.Z;
+              if (ClipperLib3.use_xyz) Pt.Z = op1b.Pt.Z;
               DiscardLeftSide = op1b.Pt.X > op1.Pt.X;
             } else {
               Pt.X = op2b.Pt.X;
               Pt.Y = op2b.Pt.Y;
-              if (ClipperLib2.use_xyz) Pt.Z = op2b.Pt.Z;
+              if (ClipperLib3.use_xyz) Pt.Z = op2b.Pt.Z;
               DiscardLeftSide = op2b.Pt.X > op2.Pt.X;
             }
             j.OutPt1 = op1;
@@ -4179,25 +4179,25 @@ var WoodblockEngine = (() => {
             return this.JoinHorz(op1, op1b, op2, op2b, Pt, DiscardLeftSide);
           } else {
             op1b = op1.Next;
-            while (ClipperLib2.IntPoint.op_Equality(op1b.Pt, op1.Pt) && op1b !== op1)
+            while (ClipperLib3.IntPoint.op_Equality(op1b.Pt, op1.Pt) && op1b !== op1)
               op1b = op1b.Next;
-            var Reverse1 = op1b.Pt.Y > op1.Pt.Y || !ClipperLib2.ClipperBase.SlopesEqual4(op1.Pt, op1b.Pt, j.OffPt, this.m_UseFullRange);
+            var Reverse1 = op1b.Pt.Y > op1.Pt.Y || !ClipperLib3.ClipperBase.SlopesEqual4(op1.Pt, op1b.Pt, j.OffPt, this.m_UseFullRange);
             if (Reverse1) {
               op1b = op1.Prev;
-              while (ClipperLib2.IntPoint.op_Equality(op1b.Pt, op1.Pt) && op1b !== op1)
+              while (ClipperLib3.IntPoint.op_Equality(op1b.Pt, op1.Pt) && op1b !== op1)
                 op1b = op1b.Prev;
-              if (op1b.Pt.Y > op1.Pt.Y || !ClipperLib2.ClipperBase.SlopesEqual4(op1.Pt, op1b.Pt, j.OffPt, this.m_UseFullRange))
+              if (op1b.Pt.Y > op1.Pt.Y || !ClipperLib3.ClipperBase.SlopesEqual4(op1.Pt, op1b.Pt, j.OffPt, this.m_UseFullRange))
                 return false;
             }
             op2b = op2.Next;
-            while (ClipperLib2.IntPoint.op_Equality(op2b.Pt, op2.Pt) && op2b !== op2)
+            while (ClipperLib3.IntPoint.op_Equality(op2b.Pt, op2.Pt) && op2b !== op2)
               op2b = op2b.Next;
-            var Reverse2 = op2b.Pt.Y > op2.Pt.Y || !ClipperLib2.ClipperBase.SlopesEqual4(op2.Pt, op2b.Pt, j.OffPt, this.m_UseFullRange);
+            var Reverse2 = op2b.Pt.Y > op2.Pt.Y || !ClipperLib3.ClipperBase.SlopesEqual4(op2.Pt, op2b.Pt, j.OffPt, this.m_UseFullRange);
             if (Reverse2) {
               op2b = op2.Prev;
-              while (ClipperLib2.IntPoint.op_Equality(op2b.Pt, op2.Pt) && op2b !== op2)
+              while (ClipperLib3.IntPoint.op_Equality(op2b.Pt, op2.Pt) && op2b !== op2)
                 op2b = op2b.Prev;
-              if (op2b.Pt.Y > op2.Pt.Y || !ClipperLib2.ClipperBase.SlopesEqual4(op2.Pt, op2b.Pt, j.OffPt, this.m_UseFullRange))
+              if (op2b.Pt.Y > op2.Pt.Y || !ClipperLib3.ClipperBase.SlopesEqual4(op2.Pt, op2b.Pt, j.OffPt, this.m_UseFullRange))
                 return false;
             }
             if (op1b === op1 || op2b === op2 || op1b === op2b || outRec1 === outRec2 && Reverse1 === Reverse2)
@@ -4225,11 +4225,11 @@ var WoodblockEngine = (() => {
             }
           }
         };
-        ClipperLib2.Clipper.GetBounds = function(paths) {
+        ClipperLib3.Clipper.GetBounds = function(paths) {
           var i = 0, cnt = paths.length;
           while (i < cnt && paths[i].length === 0) i++;
-          if (i === cnt) return new ClipperLib2.IntRect(0, 0, 0, 0);
-          var result = new ClipperLib2.IntRect();
+          if (i === cnt) return new ClipperLib3.IntRect(0, 0, 0, 0);
+          var result = new ClipperLib3.IntRect();
           result.left = paths[i][0].X;
           result.right = result.left;
           result.top = paths[i][0].Y;
@@ -4243,9 +4243,9 @@ var WoodblockEngine = (() => {
             }
           return result;
         };
-        ClipperLib2.Clipper.prototype.GetBounds2 = function(ops) {
+        ClipperLib3.Clipper.prototype.GetBounds2 = function(ops) {
           var opStart = ops;
-          var result = new ClipperLib2.IntRect();
+          var result = new ClipperLib3.IntRect();
           result.left = ops.Pt.X;
           result.right = ops.Pt.X;
           result.top = ops.Pt.Y;
@@ -4264,7 +4264,7 @@ var WoodblockEngine = (() => {
           }
           return result;
         };
-        ClipperLib2.Clipper.PointInPolygon = function(pt, path2) {
+        ClipperLib3.Clipper.PointInPolygon = function(pt, path2) {
           var result = 0, cnt = path2.length;
           if (cnt < 3)
             return 0;
@@ -4300,7 +4300,7 @@ var WoodblockEngine = (() => {
           }
           return result;
         };
-        ClipperLib2.Clipper.prototype.PointInPolygon = function(pt, op) {
+        ClipperLib3.Clipper.prototype.PointInPolygon = function(pt, op) {
           var result = 0;
           var startOp = op;
           var ptx = pt.X, pty = pt.Y;
@@ -4338,7 +4338,7 @@ var WoodblockEngine = (() => {
           } while (startOp !== op);
           return result;
         };
-        ClipperLib2.Clipper.prototype.Poly2ContainsPoly1 = function(outPt1, outPt2) {
+        ClipperLib3.Clipper.prototype.Poly2ContainsPoly1 = function(outPt1, outPt2) {
           var op = outPt1;
           do {
             var res = this.PointInPolygon(op.Pt, outPt2);
@@ -4348,25 +4348,25 @@ var WoodblockEngine = (() => {
           } while (op !== outPt1);
           return true;
         };
-        ClipperLib2.Clipper.prototype.FixupFirstLefts1 = function(OldOutRec, NewOutRec) {
+        ClipperLib3.Clipper.prototype.FixupFirstLefts1 = function(OldOutRec, NewOutRec) {
           var outRec, firstLeft;
           for (var i = 0, ilen = this.m_PolyOuts.length; i < ilen; i++) {
             outRec = this.m_PolyOuts[i];
-            firstLeft = ClipperLib2.Clipper.ParseFirstLeft(outRec.FirstLeft);
+            firstLeft = ClipperLib3.Clipper.ParseFirstLeft(outRec.FirstLeft);
             if (outRec.Pts !== null && firstLeft === OldOutRec) {
               if (this.Poly2ContainsPoly1(outRec.Pts, NewOutRec.Pts))
                 outRec.FirstLeft = NewOutRec;
             }
           }
         };
-        ClipperLib2.Clipper.prototype.FixupFirstLefts2 = function(innerOutRec, outerOutRec) {
+        ClipperLib3.Clipper.prototype.FixupFirstLefts2 = function(innerOutRec, outerOutRec) {
           var orfl = outerOutRec.FirstLeft;
           var outRec, firstLeft;
           for (var i = 0, ilen = this.m_PolyOuts.length; i < ilen; i++) {
             outRec = this.m_PolyOuts[i];
             if (outRec.Pts === null || outRec === outerOutRec || outRec === innerOutRec)
               continue;
-            firstLeft = ClipperLib2.Clipper.ParseFirstLeft(outRec.FirstLeft);
+            firstLeft = ClipperLib3.Clipper.ParseFirstLeft(outRec.FirstLeft);
             if (firstLeft !== orfl && firstLeft !== innerOutRec && firstLeft !== outerOutRec)
               continue;
             if (this.Poly2ContainsPoly1(outRec.Pts, innerOutRec.Pts))
@@ -4377,22 +4377,22 @@ var WoodblockEngine = (() => {
               outRec.FirstLeft = orfl;
           }
         };
-        ClipperLib2.Clipper.prototype.FixupFirstLefts3 = function(OldOutRec, NewOutRec) {
+        ClipperLib3.Clipper.prototype.FixupFirstLefts3 = function(OldOutRec, NewOutRec) {
           var outRec;
           var firstLeft;
           for (var i = 0, ilen = this.m_PolyOuts.length; i < ilen; i++) {
             outRec = this.m_PolyOuts[i];
-            firstLeft = ClipperLib2.Clipper.ParseFirstLeft(outRec.FirstLeft);
+            firstLeft = ClipperLib3.Clipper.ParseFirstLeft(outRec.FirstLeft);
             if (outRec.Pts !== null && firstLeft === OldOutRec)
               outRec.FirstLeft = NewOutRec;
           }
         };
-        ClipperLib2.Clipper.ParseFirstLeft = function(FirstLeft) {
+        ClipperLib3.Clipper.ParseFirstLeft = function(FirstLeft) {
           while (FirstLeft !== null && FirstLeft.Pts === null)
             FirstLeft = FirstLeft.FirstLeft;
           return FirstLeft;
         };
-        ClipperLib2.Clipper.prototype.JoinCommonEdges = function() {
+        ClipperLib3.Clipper.prototype.JoinCommonEdges = function() {
           for (var i = 0, ilen = this.m_Joins.length; i < ilen; i++) {
             var join = this.m_Joins[i];
             var outRec1 = this.GetOutRec(join.OutPt1.Idx);
@@ -4453,14 +4453,14 @@ var WoodblockEngine = (() => {
             }
           }
         };
-        ClipperLib2.Clipper.prototype.UpdateOutPtIdxs = function(outrec) {
+        ClipperLib3.Clipper.prototype.UpdateOutPtIdxs = function(outrec) {
           var op = outrec.Pts;
           do {
             op.Idx = outrec.Idx;
             op = op.Prev;
           } while (op !== outrec.Pts);
         };
-        ClipperLib2.Clipper.prototype.DoSimplePolygons = function() {
+        ClipperLib3.Clipper.prototype.DoSimplePolygons = function() {
           var i = 0;
           while (i < this.m_PolyOuts.length) {
             var outrec = this.m_PolyOuts[i++];
@@ -4470,7 +4470,7 @@ var WoodblockEngine = (() => {
             do {
               var op2 = op.Next;
               while (op2 !== outrec.Pts) {
-                if (ClipperLib2.IntPoint.op_Equality(op.Pt, op2.Pt) && op2.Next !== op && op2.Prev !== op) {
+                if (ClipperLib3.IntPoint.op_Equality(op.Pt, op2.Pt) && op2.Next !== op && op2.Prev !== op) {
                   var op3 = op.Prev;
                   var op4 = op2.Prev;
                   op.Prev = op4;
@@ -4504,7 +4504,7 @@ var WoodblockEngine = (() => {
             } while (op !== outrec.Pts);
           }
         };
-        ClipperLib2.Clipper.Area = function(poly) {
+        ClipperLib3.Clipper.Area = function(poly) {
           if (!Array.isArray(poly))
             return 0;
           var cnt = poly.length;
@@ -4517,7 +4517,7 @@ var WoodblockEngine = (() => {
           }
           return -a * 0.5;
         };
-        ClipperLib2.Clipper.prototype.Area = function(op) {
+        ClipperLib3.Clipper.prototype.Area = function(op) {
           var opFirst = op;
           if (op === null) return 0;
           var a = 0;
@@ -4527,75 +4527,75 @@ var WoodblockEngine = (() => {
           } while (op !== opFirst);
           return a * 0.5;
         };
-        ClipperLib2.Clipper.prototype.Area$1 = function(outRec) {
+        ClipperLib3.Clipper.prototype.Area$1 = function(outRec) {
           return this.Area(outRec.Pts);
         };
-        ClipperLib2.Clipper.SimplifyPolygon = function(poly, fillType) {
+        ClipperLib3.Clipper.SimplifyPolygon = function(poly, fillType) {
           var result = new Array();
-          var c = new ClipperLib2.Clipper(0);
+          var c = new ClipperLib3.Clipper(0);
           c.StrictlySimple = true;
-          c.AddPath(poly, ClipperLib2.PolyType.ptSubject, true);
-          c.Execute(ClipperLib2.ClipType.ctUnion, result, fillType, fillType);
+          c.AddPath(poly, ClipperLib3.PolyType.ptSubject, true);
+          c.Execute(ClipperLib3.ClipType.ctUnion, result, fillType, fillType);
           return result;
         };
-        ClipperLib2.Clipper.SimplifyPolygons = function(polys, fillType) {
-          if (typeof fillType === "undefined") fillType = ClipperLib2.PolyFillType.pftEvenOdd;
+        ClipperLib3.Clipper.SimplifyPolygons = function(polys, fillType) {
+          if (typeof fillType === "undefined") fillType = ClipperLib3.PolyFillType.pftEvenOdd;
           var result = new Array();
-          var c = new ClipperLib2.Clipper(0);
+          var c = new ClipperLib3.Clipper(0);
           c.StrictlySimple = true;
-          c.AddPaths(polys, ClipperLib2.PolyType.ptSubject, true);
-          c.Execute(ClipperLib2.ClipType.ctUnion, result, fillType, fillType);
+          c.AddPaths(polys, ClipperLib3.PolyType.ptSubject, true);
+          c.Execute(ClipperLib3.ClipType.ctUnion, result, fillType, fillType);
           return result;
         };
-        ClipperLib2.Clipper.DistanceSqrd = function(pt1, pt2) {
+        ClipperLib3.Clipper.DistanceSqrd = function(pt1, pt2) {
           var dx = pt1.X - pt2.X;
           var dy = pt1.Y - pt2.Y;
           return dx * dx + dy * dy;
         };
-        ClipperLib2.Clipper.DistanceFromLineSqrd = function(pt, ln1, ln2) {
+        ClipperLib3.Clipper.DistanceFromLineSqrd = function(pt, ln1, ln2) {
           var A = ln1.Y - ln2.Y;
           var B = ln2.X - ln1.X;
           var C = A * ln1.X + B * ln1.Y;
           C = A * pt.X + B * pt.Y - C;
           return C * C / (A * A + B * B);
         };
-        ClipperLib2.Clipper.SlopesNearCollinear = function(pt1, pt2, pt3, distSqrd) {
+        ClipperLib3.Clipper.SlopesNearCollinear = function(pt1, pt2, pt3, distSqrd) {
           if (Math.abs(pt1.X - pt2.X) > Math.abs(pt1.Y - pt2.Y)) {
             if (pt1.X > pt2.X === pt1.X < pt3.X)
-              return ClipperLib2.Clipper.DistanceFromLineSqrd(pt1, pt2, pt3) < distSqrd;
+              return ClipperLib3.Clipper.DistanceFromLineSqrd(pt1, pt2, pt3) < distSqrd;
             else if (pt2.X > pt1.X === pt2.X < pt3.X)
-              return ClipperLib2.Clipper.DistanceFromLineSqrd(pt2, pt1, pt3) < distSqrd;
+              return ClipperLib3.Clipper.DistanceFromLineSqrd(pt2, pt1, pt3) < distSqrd;
             else
-              return ClipperLib2.Clipper.DistanceFromLineSqrd(pt3, pt1, pt2) < distSqrd;
+              return ClipperLib3.Clipper.DistanceFromLineSqrd(pt3, pt1, pt2) < distSqrd;
           } else {
             if (pt1.Y > pt2.Y === pt1.Y < pt3.Y)
-              return ClipperLib2.Clipper.DistanceFromLineSqrd(pt1, pt2, pt3) < distSqrd;
+              return ClipperLib3.Clipper.DistanceFromLineSqrd(pt1, pt2, pt3) < distSqrd;
             else if (pt2.Y > pt1.Y === pt2.Y < pt3.Y)
-              return ClipperLib2.Clipper.DistanceFromLineSqrd(pt2, pt1, pt3) < distSqrd;
+              return ClipperLib3.Clipper.DistanceFromLineSqrd(pt2, pt1, pt3) < distSqrd;
             else
-              return ClipperLib2.Clipper.DistanceFromLineSqrd(pt3, pt1, pt2) < distSqrd;
+              return ClipperLib3.Clipper.DistanceFromLineSqrd(pt3, pt1, pt2) < distSqrd;
           }
         };
-        ClipperLib2.Clipper.PointsAreClose = function(pt1, pt2, distSqrd) {
+        ClipperLib3.Clipper.PointsAreClose = function(pt1, pt2, distSqrd) {
           var dx = pt1.X - pt2.X;
           var dy = pt1.Y - pt2.Y;
           return dx * dx + dy * dy <= distSqrd;
         };
-        ClipperLib2.Clipper.ExcludeOp = function(op) {
+        ClipperLib3.Clipper.ExcludeOp = function(op) {
           var result = op.Prev;
           result.Next = op.Next;
           op.Next.Prev = result;
           result.Idx = 0;
           return result;
         };
-        ClipperLib2.Clipper.CleanPolygon = function(path2, distance) {
+        ClipperLib3.Clipper.CleanPolygon = function(path2, distance) {
           if (typeof distance === "undefined") distance = 1.415;
           var cnt = path2.length;
           if (cnt === 0)
             return new Array();
           var outPts = new Array(cnt);
           for (var i = 0; i < cnt; ++i)
-            outPts[i] = new ClipperLib2.OutPt();
+            outPts[i] = new ClipperLib3.OutPt();
           for (var i = 0; i < cnt; ++i) {
             outPts[i].Pt = path2[i];
             outPts[i].Next = outPts[(i + 1) % cnt];
@@ -4605,15 +4605,15 @@ var WoodblockEngine = (() => {
           var distSqrd = distance * distance;
           var op = outPts[0];
           while (op.Idx === 0 && op.Next !== op.Prev) {
-            if (ClipperLib2.Clipper.PointsAreClose(op.Pt, op.Prev.Pt, distSqrd)) {
-              op = ClipperLib2.Clipper.ExcludeOp(op);
+            if (ClipperLib3.Clipper.PointsAreClose(op.Pt, op.Prev.Pt, distSqrd)) {
+              op = ClipperLib3.Clipper.ExcludeOp(op);
               cnt--;
-            } else if (ClipperLib2.Clipper.PointsAreClose(op.Prev.Pt, op.Next.Pt, distSqrd)) {
-              ClipperLib2.Clipper.ExcludeOp(op.Next);
-              op = ClipperLib2.Clipper.ExcludeOp(op);
+            } else if (ClipperLib3.Clipper.PointsAreClose(op.Prev.Pt, op.Next.Pt, distSqrd)) {
+              ClipperLib3.Clipper.ExcludeOp(op.Next);
+              op = ClipperLib3.Clipper.ExcludeOp(op);
               cnt -= 2;
-            } else if (ClipperLib2.Clipper.SlopesNearCollinear(op.Prev.Pt, op.Pt, op.Next.Pt, distSqrd)) {
-              op = ClipperLib2.Clipper.ExcludeOp(op);
+            } else if (ClipperLib3.Clipper.SlopesNearCollinear(op.Prev.Pt, op.Pt, op.Next.Pt, distSqrd)) {
+              op = ClipperLib3.Clipper.ExcludeOp(op);
               cnt--;
             } else {
               op.Idx = 1;
@@ -4624,19 +4624,19 @@ var WoodblockEngine = (() => {
             cnt = 0;
           var result = new Array(cnt);
           for (var i = 0; i < cnt; ++i) {
-            result[i] = new ClipperLib2.IntPoint1(op.Pt);
+            result[i] = new ClipperLib3.IntPoint1(op.Pt);
             op = op.Next;
           }
           outPts = null;
           return result;
         };
-        ClipperLib2.Clipper.CleanPolygons = function(polys, distance) {
+        ClipperLib3.Clipper.CleanPolygons = function(polys, distance) {
           var result = new Array(polys.length);
           for (var i = 0, ilen = polys.length; i < ilen; i++)
-            result[i] = ClipperLib2.Clipper.CleanPolygon(polys[i], distance);
+            result[i] = ClipperLib3.Clipper.CleanPolygon(polys[i], distance);
           return result;
         };
-        ClipperLib2.Clipper.Minkowski = function(pattern, path2, IsSum, IsClosed) {
+        ClipperLib3.Clipper.Minkowski = function(pattern, path2, IsSum, IsClosed) {
           var delta = IsClosed ? 1 : 0;
           var polyCnt = pattern.length;
           var pathCnt = path2.length;
@@ -4645,14 +4645,14 @@ var WoodblockEngine = (() => {
             for (var i = 0; i < pathCnt; i++) {
               var p = new Array(polyCnt);
               for (var j = 0, jlen = pattern.length, ip = pattern[j]; j < jlen; j++, ip = pattern[j])
-                p[j] = new ClipperLib2.IntPoint2(path2[i].X + ip.X, path2[i].Y + ip.Y);
+                p[j] = new ClipperLib3.IntPoint2(path2[i].X + ip.X, path2[i].Y + ip.Y);
               result.push(p);
             }
           else
             for (var i = 0; i < pathCnt; i++) {
               var p = new Array(polyCnt);
               for (var j = 0, jlen = pattern.length, ip = pattern[j]; j < jlen; j++, ip = pattern[j])
-                p[j] = new ClipperLib2.IntPoint2(path2[i].X - ip.X, path2[i].Y - ip.Y);
+                p[j] = new ClipperLib3.IntPoint2(path2[i].X - ip.X, path2[i].Y - ip.Y);
               result.push(p);
             }
           var quads = new Array();
@@ -4663,65 +4663,65 @@ var WoodblockEngine = (() => {
               quad.push(result[(i + 1) % pathCnt][j % polyCnt]);
               quad.push(result[(i + 1) % pathCnt][(j + 1) % polyCnt]);
               quad.push(result[i % pathCnt][(j + 1) % polyCnt]);
-              if (!ClipperLib2.Clipper.Orientation(quad))
+              if (!ClipperLib3.Clipper.Orientation(quad))
                 quad.reverse();
               quads.push(quad);
             }
           return quads;
         };
-        ClipperLib2.Clipper.MinkowskiSum = function(pattern, path_or_paths, pathIsClosed) {
+        ClipperLib3.Clipper.MinkowskiSum = function(pattern, path_or_paths, pathIsClosed) {
           if (!(path_or_paths[0] instanceof Array)) {
             var path2 = path_or_paths;
-            var paths = ClipperLib2.Clipper.Minkowski(pattern, path2, true, pathIsClosed);
-            var c = new ClipperLib2.Clipper();
-            c.AddPaths(paths, ClipperLib2.PolyType.ptSubject, true);
-            c.Execute(ClipperLib2.ClipType.ctUnion, paths, ClipperLib2.PolyFillType.pftNonZero, ClipperLib2.PolyFillType.pftNonZero);
+            var paths = ClipperLib3.Clipper.Minkowski(pattern, path2, true, pathIsClosed);
+            var c = new ClipperLib3.Clipper();
+            c.AddPaths(paths, ClipperLib3.PolyType.ptSubject, true);
+            c.Execute(ClipperLib3.ClipType.ctUnion, paths, ClipperLib3.PolyFillType.pftNonZero, ClipperLib3.PolyFillType.pftNonZero);
             return paths;
           } else {
             var paths = path_or_paths;
-            var solution = new ClipperLib2.Paths();
-            var c = new ClipperLib2.Clipper();
+            var solution = new ClipperLib3.Paths();
+            var c = new ClipperLib3.Clipper();
             for (var i = 0; i < paths.length; ++i) {
-              var tmp = ClipperLib2.Clipper.Minkowski(pattern, paths[i], true, pathIsClosed);
-              c.AddPaths(tmp, ClipperLib2.PolyType.ptSubject, true);
+              var tmp = ClipperLib3.Clipper.Minkowski(pattern, paths[i], true, pathIsClosed);
+              c.AddPaths(tmp, ClipperLib3.PolyType.ptSubject, true);
               if (pathIsClosed) {
-                var path2 = ClipperLib2.Clipper.TranslatePath(paths[i], pattern[0]);
-                c.AddPath(path2, ClipperLib2.PolyType.ptClip, true);
+                var path2 = ClipperLib3.Clipper.TranslatePath(paths[i], pattern[0]);
+                c.AddPath(path2, ClipperLib3.PolyType.ptClip, true);
               }
             }
             c.Execute(
-              ClipperLib2.ClipType.ctUnion,
+              ClipperLib3.ClipType.ctUnion,
               solution,
-              ClipperLib2.PolyFillType.pftNonZero,
-              ClipperLib2.PolyFillType.pftNonZero
+              ClipperLib3.PolyFillType.pftNonZero,
+              ClipperLib3.PolyFillType.pftNonZero
             );
             return solution;
           }
         };
-        ClipperLib2.Clipper.TranslatePath = function(path2, delta) {
-          var outPath = new ClipperLib2.Path();
+        ClipperLib3.Clipper.TranslatePath = function(path2, delta) {
+          var outPath = new ClipperLib3.Path();
           for (var i = 0; i < path2.length; i++)
-            outPath.push(new ClipperLib2.IntPoint2(path2[i].X + delta.X, path2[i].Y + delta.Y));
+            outPath.push(new ClipperLib3.IntPoint2(path2[i].X + delta.X, path2[i].Y + delta.Y));
           return outPath;
         };
-        ClipperLib2.Clipper.MinkowskiDiff = function(poly1, poly2) {
-          var paths = ClipperLib2.Clipper.Minkowski(poly1, poly2, false, true);
-          var c = new ClipperLib2.Clipper();
-          c.AddPaths(paths, ClipperLib2.PolyType.ptSubject, true);
-          c.Execute(ClipperLib2.ClipType.ctUnion, paths, ClipperLib2.PolyFillType.pftNonZero, ClipperLib2.PolyFillType.pftNonZero);
+        ClipperLib3.Clipper.MinkowskiDiff = function(poly1, poly2) {
+          var paths = ClipperLib3.Clipper.Minkowski(poly1, poly2, false, true);
+          var c = new ClipperLib3.Clipper();
+          c.AddPaths(paths, ClipperLib3.PolyType.ptSubject, true);
+          c.Execute(ClipperLib3.ClipType.ctUnion, paths, ClipperLib3.PolyFillType.pftNonZero, ClipperLib3.PolyFillType.pftNonZero);
           return paths;
         };
-        ClipperLib2.Clipper.PolyTreeToPaths = function(polytree) {
+        ClipperLib3.Clipper.PolyTreeToPaths = function(polytree) {
           var result = new Array();
-          ClipperLib2.Clipper.AddPolyNodeToPaths(polytree, ClipperLib2.Clipper.NodeType.ntAny, result);
+          ClipperLib3.Clipper.AddPolyNodeToPaths(polytree, ClipperLib3.Clipper.NodeType.ntAny, result);
           return result;
         };
-        ClipperLib2.Clipper.AddPolyNodeToPaths = function(polynode, nt, paths) {
+        ClipperLib3.Clipper.AddPolyNodeToPaths = function(polynode, nt, paths) {
           var match = true;
           switch (nt) {
-            case ClipperLib2.Clipper.NodeType.ntOpen:
+            case ClipperLib3.Clipper.NodeType.ntOpen:
               return;
-            case ClipperLib2.Clipper.NodeType.ntClosed:
+            case ClipperLib3.Clipper.NodeType.ntClosed:
               match = !polynode.IsOpen;
               break;
             default:
@@ -4730,32 +4730,32 @@ var WoodblockEngine = (() => {
           if (polynode.m_polygon.length > 0 && match)
             paths.push(polynode.m_polygon);
           for (var $i3 = 0, $t3 = polynode.Childs(), $l3 = $t3.length, pn = $t3[$i3]; $i3 < $l3; $i3++, pn = $t3[$i3])
-            ClipperLib2.Clipper.AddPolyNodeToPaths(pn, nt, paths);
+            ClipperLib3.Clipper.AddPolyNodeToPaths(pn, nt, paths);
         };
-        ClipperLib2.Clipper.OpenPathsFromPolyTree = function(polytree) {
-          var result = new ClipperLib2.Paths();
+        ClipperLib3.Clipper.OpenPathsFromPolyTree = function(polytree) {
+          var result = new ClipperLib3.Paths();
           for (var i = 0, ilen = polytree.ChildCount(); i < ilen; i++)
             if (polytree.Childs()[i].IsOpen)
               result.push(polytree.Childs()[i].m_polygon);
           return result;
         };
-        ClipperLib2.Clipper.ClosedPathsFromPolyTree = function(polytree) {
-          var result = new ClipperLib2.Paths();
-          ClipperLib2.Clipper.AddPolyNodeToPaths(polytree, ClipperLib2.Clipper.NodeType.ntClosed, result);
+        ClipperLib3.Clipper.ClosedPathsFromPolyTree = function(polytree) {
+          var result = new ClipperLib3.Paths();
+          ClipperLib3.Clipper.AddPolyNodeToPaths(polytree, ClipperLib3.Clipper.NodeType.ntClosed, result);
           return result;
         };
-        Inherit(ClipperLib2.Clipper, ClipperLib2.ClipperBase);
-        ClipperLib2.Clipper.NodeType = {
+        Inherit(ClipperLib3.Clipper, ClipperLib3.ClipperBase);
+        ClipperLib3.Clipper.NodeType = {
           ntAny: 0,
           ntOpen: 1,
           ntClosed: 2
         };
-        ClipperLib2.ClipperOffset = function(miterLimit, arcTolerance) {
+        ClipperLib3.ClipperOffset = function(miterLimit, arcTolerance) {
           if (typeof miterLimit === "undefined") miterLimit = 2;
-          if (typeof arcTolerance === "undefined") arcTolerance = ClipperLib2.ClipperOffset.def_arc_tolerance;
-          this.m_destPolys = new ClipperLib2.Paths();
-          this.m_srcPoly = new ClipperLib2.Path();
-          this.m_destPoly = new ClipperLib2.Path();
+          if (typeof arcTolerance === "undefined") arcTolerance = ClipperLib3.ClipperOffset.def_arc_tolerance;
+          this.m_destPolys = new ClipperLib3.Paths();
+          this.m_srcPoly = new ClipperLib3.Path();
+          this.m_destPoly = new ClipperLib3.Path();
           this.m_normals = new Array();
           this.m_delta = 0;
           this.m_sinA = 0;
@@ -4763,86 +4763,86 @@ var WoodblockEngine = (() => {
           this.m_cos = 0;
           this.m_miterLim = 0;
           this.m_StepsPerRad = 0;
-          this.m_lowest = new ClipperLib2.IntPoint0();
-          this.m_polyNodes = new ClipperLib2.PolyNode();
+          this.m_lowest = new ClipperLib3.IntPoint0();
+          this.m_polyNodes = new ClipperLib3.PolyNode();
           this.MiterLimit = miterLimit;
           this.ArcTolerance = arcTolerance;
           this.m_lowest.X = -1;
         };
-        ClipperLib2.ClipperOffset.two_pi = 6.28318530717959;
-        ClipperLib2.ClipperOffset.def_arc_tolerance = 0.25;
-        ClipperLib2.ClipperOffset.prototype.Clear = function() {
-          ClipperLib2.Clear(this.m_polyNodes.Childs());
+        ClipperLib3.ClipperOffset.two_pi = 6.28318530717959;
+        ClipperLib3.ClipperOffset.def_arc_tolerance = 0.25;
+        ClipperLib3.ClipperOffset.prototype.Clear = function() {
+          ClipperLib3.Clear(this.m_polyNodes.Childs());
           this.m_lowest.X = -1;
         };
-        ClipperLib2.ClipperOffset.Round = ClipperLib2.Clipper.Round;
-        ClipperLib2.ClipperOffset.prototype.AddPath = function(path2, joinType, endType) {
+        ClipperLib3.ClipperOffset.Round = ClipperLib3.Clipper.Round;
+        ClipperLib3.ClipperOffset.prototype.AddPath = function(path2, joinType, endType) {
           var highI = path2.length - 1;
           if (highI < 0)
             return;
-          var newNode = new ClipperLib2.PolyNode();
+          var newNode = new ClipperLib3.PolyNode();
           newNode.m_jointype = joinType;
           newNode.m_endtype = endType;
-          if (endType === ClipperLib2.EndType.etClosedLine || endType === ClipperLib2.EndType.etClosedPolygon)
-            while (highI > 0 && ClipperLib2.IntPoint.op_Equality(path2[0], path2[highI]))
+          if (endType === ClipperLib3.EndType.etClosedLine || endType === ClipperLib3.EndType.etClosedPolygon)
+            while (highI > 0 && ClipperLib3.IntPoint.op_Equality(path2[0], path2[highI]))
               highI--;
           newNode.m_polygon.push(path2[0]);
           var j = 0, k = 0;
           for (var i = 1; i <= highI; i++)
-            if (ClipperLib2.IntPoint.op_Inequality(newNode.m_polygon[j], path2[i])) {
+            if (ClipperLib3.IntPoint.op_Inequality(newNode.m_polygon[j], path2[i])) {
               j++;
               newNode.m_polygon.push(path2[i]);
               if (path2[i].Y > newNode.m_polygon[k].Y || path2[i].Y === newNode.m_polygon[k].Y && path2[i].X < newNode.m_polygon[k].X)
                 k = j;
             }
-          if (endType === ClipperLib2.EndType.etClosedPolygon && j < 2) return;
+          if (endType === ClipperLib3.EndType.etClosedPolygon && j < 2) return;
           this.m_polyNodes.AddChild(newNode);
-          if (endType !== ClipperLib2.EndType.etClosedPolygon)
+          if (endType !== ClipperLib3.EndType.etClosedPolygon)
             return;
           if (this.m_lowest.X < 0)
-            this.m_lowest = new ClipperLib2.IntPoint2(this.m_polyNodes.ChildCount() - 1, k);
+            this.m_lowest = new ClipperLib3.IntPoint2(this.m_polyNodes.ChildCount() - 1, k);
           else {
             var ip = this.m_polyNodes.Childs()[this.m_lowest.X].m_polygon[this.m_lowest.Y];
             if (newNode.m_polygon[k].Y > ip.Y || newNode.m_polygon[k].Y === ip.Y && newNode.m_polygon[k].X < ip.X)
-              this.m_lowest = new ClipperLib2.IntPoint2(this.m_polyNodes.ChildCount() - 1, k);
+              this.m_lowest = new ClipperLib3.IntPoint2(this.m_polyNodes.ChildCount() - 1, k);
           }
         };
-        ClipperLib2.ClipperOffset.prototype.AddPaths = function(paths, joinType, endType) {
+        ClipperLib3.ClipperOffset.prototype.AddPaths = function(paths, joinType, endType) {
           for (var i = 0, ilen = paths.length; i < ilen; i++)
             this.AddPath(paths[i], joinType, endType);
         };
-        ClipperLib2.ClipperOffset.prototype.FixOrientations = function() {
-          if (this.m_lowest.X >= 0 && !ClipperLib2.Clipper.Orientation(this.m_polyNodes.Childs()[this.m_lowest.X].m_polygon)) {
+        ClipperLib3.ClipperOffset.prototype.FixOrientations = function() {
+          if (this.m_lowest.X >= 0 && !ClipperLib3.Clipper.Orientation(this.m_polyNodes.Childs()[this.m_lowest.X].m_polygon)) {
             for (var i = 0; i < this.m_polyNodes.ChildCount(); i++) {
               var node = this.m_polyNodes.Childs()[i];
-              if (node.m_endtype === ClipperLib2.EndType.etClosedPolygon || node.m_endtype === ClipperLib2.EndType.etClosedLine && ClipperLib2.Clipper.Orientation(node.m_polygon))
+              if (node.m_endtype === ClipperLib3.EndType.etClosedPolygon || node.m_endtype === ClipperLib3.EndType.etClosedLine && ClipperLib3.Clipper.Orientation(node.m_polygon))
                 node.m_polygon.reverse();
             }
           } else {
             for (var i = 0; i < this.m_polyNodes.ChildCount(); i++) {
               var node = this.m_polyNodes.Childs()[i];
-              if (node.m_endtype === ClipperLib2.EndType.etClosedLine && !ClipperLib2.Clipper.Orientation(node.m_polygon))
+              if (node.m_endtype === ClipperLib3.EndType.etClosedLine && !ClipperLib3.Clipper.Orientation(node.m_polygon))
                 node.m_polygon.reverse();
             }
           }
         };
-        ClipperLib2.ClipperOffset.GetUnitNormal = function(pt1, pt2) {
+        ClipperLib3.ClipperOffset.GetUnitNormal = function(pt1, pt2) {
           var dx = pt2.X - pt1.X;
           var dy = pt2.Y - pt1.Y;
           if (dx === 0 && dy === 0)
-            return new ClipperLib2.DoublePoint2(0, 0);
+            return new ClipperLib3.DoublePoint2(0, 0);
           var f = 1 / Math.sqrt(dx * dx + dy * dy);
           dx *= f;
           dy *= f;
-          return new ClipperLib2.DoublePoint2(dy, -dx);
+          return new ClipperLib3.DoublePoint2(dy, -dx);
         };
-        ClipperLib2.ClipperOffset.prototype.DoOffset = function(delta) {
+        ClipperLib3.ClipperOffset.prototype.DoOffset = function(delta) {
           this.m_destPolys = new Array();
           this.m_delta = delta;
-          if (ClipperLib2.ClipperBase.near_zero(delta)) {
+          if (ClipperLib3.ClipperBase.near_zero(delta)) {
             for (var i = 0; i < this.m_polyNodes.ChildCount(); i++) {
               var node = this.m_polyNodes.Childs()[i];
-              if (node.m_endtype === ClipperLib2.EndType.etClosedPolygon)
+              if (node.m_endtype === ClipperLib3.EndType.etClosedPolygon)
                 this.m_destPolys.push(node.m_polygon);
             }
             return;
@@ -4853,29 +4853,29 @@ var WoodblockEngine = (() => {
             this.m_miterLim = 0.5;
           var y;
           if (this.ArcTolerance <= 0)
-            y = ClipperLib2.ClipperOffset.def_arc_tolerance;
-          else if (this.ArcTolerance > Math.abs(delta) * ClipperLib2.ClipperOffset.def_arc_tolerance)
-            y = Math.abs(delta) * ClipperLib2.ClipperOffset.def_arc_tolerance;
+            y = ClipperLib3.ClipperOffset.def_arc_tolerance;
+          else if (this.ArcTolerance > Math.abs(delta) * ClipperLib3.ClipperOffset.def_arc_tolerance)
+            y = Math.abs(delta) * ClipperLib3.ClipperOffset.def_arc_tolerance;
           else
             y = this.ArcTolerance;
           var steps = 3.14159265358979 / Math.acos(1 - y / Math.abs(delta));
-          this.m_sin = Math.sin(ClipperLib2.ClipperOffset.two_pi / steps);
-          this.m_cos = Math.cos(ClipperLib2.ClipperOffset.two_pi / steps);
-          this.m_StepsPerRad = steps / ClipperLib2.ClipperOffset.two_pi;
+          this.m_sin = Math.sin(ClipperLib3.ClipperOffset.two_pi / steps);
+          this.m_cos = Math.cos(ClipperLib3.ClipperOffset.two_pi / steps);
+          this.m_StepsPerRad = steps / ClipperLib3.ClipperOffset.two_pi;
           if (delta < 0)
             this.m_sin = -this.m_sin;
           for (var i = 0; i < this.m_polyNodes.ChildCount(); i++) {
             var node = this.m_polyNodes.Childs()[i];
             this.m_srcPoly = node.m_polygon;
             var len = this.m_srcPoly.length;
-            if (len === 0 || delta <= 0 && (len < 3 || node.m_endtype !== ClipperLib2.EndType.etClosedPolygon))
+            if (len === 0 || delta <= 0 && (len < 3 || node.m_endtype !== ClipperLib3.EndType.etClosedPolygon))
               continue;
             this.m_destPoly = new Array();
             if (len === 1) {
-              if (node.m_jointype === ClipperLib2.JoinType.jtRound) {
+              if (node.m_jointype === ClipperLib3.JoinType.jtRound) {
                 var X = 1, Y = 0;
                 for (var j = 1; j <= steps; j++) {
-                  this.m_destPoly.push(new ClipperLib2.IntPoint2(ClipperLib2.ClipperOffset.Round(this.m_srcPoly[0].X + X * delta), ClipperLib2.ClipperOffset.Round(this.m_srcPoly[0].Y + Y * delta)));
+                  this.m_destPoly.push(new ClipperLib3.IntPoint2(ClipperLib3.ClipperOffset.Round(this.m_srcPoly[0].X + X * delta), ClipperLib3.ClipperOffset.Round(this.m_srcPoly[0].Y + Y * delta)));
                   var X2 = X;
                   X = X * this.m_cos - this.m_sin * Y;
                   Y = X2 * this.m_sin + Y * this.m_cos;
@@ -4883,7 +4883,7 @@ var WoodblockEngine = (() => {
               } else {
                 var X = -1, Y = -1;
                 for (var j = 0; j < 4; ++j) {
-                  this.m_destPoly.push(new ClipperLib2.IntPoint2(ClipperLib2.ClipperOffset.Round(this.m_srcPoly[0].X + X * delta), ClipperLib2.ClipperOffset.Round(this.m_srcPoly[0].Y + Y * delta)));
+                  this.m_destPoly.push(new ClipperLib3.IntPoint2(ClipperLib3.ClipperOffset.Round(this.m_srcPoly[0].X + X * delta), ClipperLib3.ClipperOffset.Round(this.m_srcPoly[0].Y + Y * delta)));
                   if (X < 0)
                     X = 1;
                   else if (Y < 0)
@@ -4897,17 +4897,17 @@ var WoodblockEngine = (() => {
             }
             this.m_normals.length = 0;
             for (var j = 0; j < len - 1; j++)
-              this.m_normals.push(ClipperLib2.ClipperOffset.GetUnitNormal(this.m_srcPoly[j], this.m_srcPoly[j + 1]));
-            if (node.m_endtype === ClipperLib2.EndType.etClosedLine || node.m_endtype === ClipperLib2.EndType.etClosedPolygon)
-              this.m_normals.push(ClipperLib2.ClipperOffset.GetUnitNormal(this.m_srcPoly[len - 1], this.m_srcPoly[0]));
+              this.m_normals.push(ClipperLib3.ClipperOffset.GetUnitNormal(this.m_srcPoly[j], this.m_srcPoly[j + 1]));
+            if (node.m_endtype === ClipperLib3.EndType.etClosedLine || node.m_endtype === ClipperLib3.EndType.etClosedPolygon)
+              this.m_normals.push(ClipperLib3.ClipperOffset.GetUnitNormal(this.m_srcPoly[len - 1], this.m_srcPoly[0]));
             else
-              this.m_normals.push(new ClipperLib2.DoublePoint1(this.m_normals[len - 2]));
-            if (node.m_endtype === ClipperLib2.EndType.etClosedPolygon) {
+              this.m_normals.push(new ClipperLib3.DoublePoint1(this.m_normals[len - 2]));
+            if (node.m_endtype === ClipperLib3.EndType.etClosedPolygon) {
               var k = len - 1;
               for (var j = 0; j < len; j++)
                 k = this.OffsetPoint(j, k, node.m_jointype);
               this.m_destPolys.push(this.m_destPoly);
-            } else if (node.m_endtype === ClipperLib2.EndType.etClosedLine) {
+            } else if (node.m_endtype === ClipperLib3.EndType.etClosedLine) {
               var k = len - 1;
               for (var j = 0; j < len; j++)
                 k = this.OffsetPoint(j, k, node.m_jointype);
@@ -4915,8 +4915,8 @@ var WoodblockEngine = (() => {
               this.m_destPoly = new Array();
               var n = this.m_normals[len - 1];
               for (var j = len - 1; j > 0; j--)
-                this.m_normals[j] = new ClipperLib2.DoublePoint2(-this.m_normals[j - 1].X, -this.m_normals[j - 1].Y);
-              this.m_normals[0] = new ClipperLib2.DoublePoint2(-n.X, -n.Y);
+                this.m_normals[j] = new ClipperLib3.DoublePoint2(-this.m_normals[j - 1].X, -this.m_normals[j - 1].Y);
+              this.m_normals[0] = new ClipperLib3.DoublePoint2(-n.X, -n.Y);
               k = 0;
               for (var j = len - 1; j >= 0; j--)
                 k = this.OffsetPoint(j, k, node.m_jointype);
@@ -4926,37 +4926,37 @@ var WoodblockEngine = (() => {
               for (var j = 1; j < len - 1; ++j)
                 k = this.OffsetPoint(j, k, node.m_jointype);
               var pt1;
-              if (node.m_endtype === ClipperLib2.EndType.etOpenButt) {
+              if (node.m_endtype === ClipperLib3.EndType.etOpenButt) {
                 var j = len - 1;
-                pt1 = new ClipperLib2.IntPoint2(ClipperLib2.ClipperOffset.Round(this.m_srcPoly[j].X + this.m_normals[j].X * delta), ClipperLib2.ClipperOffset.Round(this.m_srcPoly[j].Y + this.m_normals[j].Y * delta));
+                pt1 = new ClipperLib3.IntPoint2(ClipperLib3.ClipperOffset.Round(this.m_srcPoly[j].X + this.m_normals[j].X * delta), ClipperLib3.ClipperOffset.Round(this.m_srcPoly[j].Y + this.m_normals[j].Y * delta));
                 this.m_destPoly.push(pt1);
-                pt1 = new ClipperLib2.IntPoint2(ClipperLib2.ClipperOffset.Round(this.m_srcPoly[j].X - this.m_normals[j].X * delta), ClipperLib2.ClipperOffset.Round(this.m_srcPoly[j].Y - this.m_normals[j].Y * delta));
+                pt1 = new ClipperLib3.IntPoint2(ClipperLib3.ClipperOffset.Round(this.m_srcPoly[j].X - this.m_normals[j].X * delta), ClipperLib3.ClipperOffset.Round(this.m_srcPoly[j].Y - this.m_normals[j].Y * delta));
                 this.m_destPoly.push(pt1);
               } else {
                 var j = len - 1;
                 k = len - 2;
                 this.m_sinA = 0;
-                this.m_normals[j] = new ClipperLib2.DoublePoint2(-this.m_normals[j].X, -this.m_normals[j].Y);
-                if (node.m_endtype === ClipperLib2.EndType.etOpenSquare)
+                this.m_normals[j] = new ClipperLib3.DoublePoint2(-this.m_normals[j].X, -this.m_normals[j].Y);
+                if (node.m_endtype === ClipperLib3.EndType.etOpenSquare)
                   this.DoSquare(j, k);
                 else
                   this.DoRound(j, k);
               }
               for (var j = len - 1; j > 0; j--)
-                this.m_normals[j] = new ClipperLib2.DoublePoint2(-this.m_normals[j - 1].X, -this.m_normals[j - 1].Y);
-              this.m_normals[0] = new ClipperLib2.DoublePoint2(-this.m_normals[1].X, -this.m_normals[1].Y);
+                this.m_normals[j] = new ClipperLib3.DoublePoint2(-this.m_normals[j - 1].X, -this.m_normals[j - 1].Y);
+              this.m_normals[0] = new ClipperLib3.DoublePoint2(-this.m_normals[1].X, -this.m_normals[1].Y);
               k = len - 1;
               for (var j = k - 1; j > 0; --j)
                 k = this.OffsetPoint(j, k, node.m_jointype);
-              if (node.m_endtype === ClipperLib2.EndType.etOpenButt) {
-                pt1 = new ClipperLib2.IntPoint2(ClipperLib2.ClipperOffset.Round(this.m_srcPoly[0].X - this.m_normals[0].X * delta), ClipperLib2.ClipperOffset.Round(this.m_srcPoly[0].Y - this.m_normals[0].Y * delta));
+              if (node.m_endtype === ClipperLib3.EndType.etOpenButt) {
+                pt1 = new ClipperLib3.IntPoint2(ClipperLib3.ClipperOffset.Round(this.m_srcPoly[0].X - this.m_normals[0].X * delta), ClipperLib3.ClipperOffset.Round(this.m_srcPoly[0].Y - this.m_normals[0].Y * delta));
                 this.m_destPoly.push(pt1);
-                pt1 = new ClipperLib2.IntPoint2(ClipperLib2.ClipperOffset.Round(this.m_srcPoly[0].X + this.m_normals[0].X * delta), ClipperLib2.ClipperOffset.Round(this.m_srcPoly[0].Y + this.m_normals[0].Y * delta));
+                pt1 = new ClipperLib3.IntPoint2(ClipperLib3.ClipperOffset.Round(this.m_srcPoly[0].X + this.m_normals[0].X * delta), ClipperLib3.ClipperOffset.Round(this.m_srcPoly[0].Y + this.m_normals[0].Y * delta));
                 this.m_destPoly.push(pt1);
               } else {
                 k = 1;
                 this.m_sinA = 0;
-                if (node.m_endtype === ClipperLib2.EndType.etOpenSquare)
+                if (node.m_endtype === ClipperLib3.EndType.etOpenSquare)
                   this.DoSquare(0, 1);
                 else
                   this.DoRound(0, 1);
@@ -4965,27 +4965,27 @@ var WoodblockEngine = (() => {
             }
           }
         };
-        ClipperLib2.ClipperOffset.prototype.Execute = function() {
-          var a = arguments, ispolytree = a[0] instanceof ClipperLib2.PolyTree;
+        ClipperLib3.ClipperOffset.prototype.Execute = function() {
+          var a = arguments, ispolytree = a[0] instanceof ClipperLib3.PolyTree;
           if (!ispolytree) {
             var solution = a[0], delta = a[1];
-            ClipperLib2.Clear(solution);
+            ClipperLib3.Clear(solution);
             this.FixOrientations();
             this.DoOffset(delta);
-            var clpr = new ClipperLib2.Clipper(0);
-            clpr.AddPaths(this.m_destPolys, ClipperLib2.PolyType.ptSubject, true);
+            var clpr = new ClipperLib3.Clipper(0);
+            clpr.AddPaths(this.m_destPolys, ClipperLib3.PolyType.ptSubject, true);
             if (delta > 0) {
-              clpr.Execute(ClipperLib2.ClipType.ctUnion, solution, ClipperLib2.PolyFillType.pftPositive, ClipperLib2.PolyFillType.pftPositive);
+              clpr.Execute(ClipperLib3.ClipType.ctUnion, solution, ClipperLib3.PolyFillType.pftPositive, ClipperLib3.PolyFillType.pftPositive);
             } else {
-              var r = ClipperLib2.Clipper.GetBounds(this.m_destPolys);
-              var outer = new ClipperLib2.Path();
-              outer.push(new ClipperLib2.IntPoint2(r.left - 10, r.bottom + 10));
-              outer.push(new ClipperLib2.IntPoint2(r.right + 10, r.bottom + 10));
-              outer.push(new ClipperLib2.IntPoint2(r.right + 10, r.top - 10));
-              outer.push(new ClipperLib2.IntPoint2(r.left - 10, r.top - 10));
-              clpr.AddPath(outer, ClipperLib2.PolyType.ptSubject, true);
+              var r = ClipperLib3.Clipper.GetBounds(this.m_destPolys);
+              var outer = new ClipperLib3.Path();
+              outer.push(new ClipperLib3.IntPoint2(r.left - 10, r.bottom + 10));
+              outer.push(new ClipperLib3.IntPoint2(r.right + 10, r.bottom + 10));
+              outer.push(new ClipperLib3.IntPoint2(r.right + 10, r.top - 10));
+              outer.push(new ClipperLib3.IntPoint2(r.left - 10, r.top - 10));
+              clpr.AddPath(outer, ClipperLib3.PolyType.ptSubject, true);
               clpr.ReverseSolution = true;
-              clpr.Execute(ClipperLib2.ClipType.ctUnion, solution, ClipperLib2.PolyFillType.pftNegative, ClipperLib2.PolyFillType.pftNegative);
+              clpr.Execute(ClipperLib3.ClipType.ctUnion, solution, ClipperLib3.PolyFillType.pftNegative, ClipperLib3.PolyFillType.pftNegative);
               if (solution.length > 0)
                 solution.splice(0, 1);
             }
@@ -4994,20 +4994,20 @@ var WoodblockEngine = (() => {
             solution.Clear();
             this.FixOrientations();
             this.DoOffset(delta);
-            var clpr = new ClipperLib2.Clipper(0);
-            clpr.AddPaths(this.m_destPolys, ClipperLib2.PolyType.ptSubject, true);
+            var clpr = new ClipperLib3.Clipper(0);
+            clpr.AddPaths(this.m_destPolys, ClipperLib3.PolyType.ptSubject, true);
             if (delta > 0) {
-              clpr.Execute(ClipperLib2.ClipType.ctUnion, solution, ClipperLib2.PolyFillType.pftPositive, ClipperLib2.PolyFillType.pftPositive);
+              clpr.Execute(ClipperLib3.ClipType.ctUnion, solution, ClipperLib3.PolyFillType.pftPositive, ClipperLib3.PolyFillType.pftPositive);
             } else {
-              var r = ClipperLib2.Clipper.GetBounds(this.m_destPolys);
-              var outer = new ClipperLib2.Path();
-              outer.push(new ClipperLib2.IntPoint2(r.left - 10, r.bottom + 10));
-              outer.push(new ClipperLib2.IntPoint2(r.right + 10, r.bottom + 10));
-              outer.push(new ClipperLib2.IntPoint2(r.right + 10, r.top - 10));
-              outer.push(new ClipperLib2.IntPoint2(r.left - 10, r.top - 10));
-              clpr.AddPath(outer, ClipperLib2.PolyType.ptSubject, true);
+              var r = ClipperLib3.Clipper.GetBounds(this.m_destPolys);
+              var outer = new ClipperLib3.Path();
+              outer.push(new ClipperLib3.IntPoint2(r.left - 10, r.bottom + 10));
+              outer.push(new ClipperLib3.IntPoint2(r.right + 10, r.bottom + 10));
+              outer.push(new ClipperLib3.IntPoint2(r.right + 10, r.top - 10));
+              outer.push(new ClipperLib3.IntPoint2(r.left - 10, r.top - 10));
+              clpr.AddPath(outer, ClipperLib3.PolyType.ptSubject, true);
               clpr.ReverseSolution = true;
-              clpr.Execute(ClipperLib2.ClipType.ctUnion, solution, ClipperLib2.PolyFillType.pftNegative, ClipperLib2.PolyFillType.pftNegative);
+              clpr.Execute(ClipperLib3.ClipType.ctUnion, solution, ClipperLib3.PolyFillType.pftNegative, ClipperLib3.PolyFillType.pftNegative);
               if (solution.ChildCount() === 1 && solution.Childs()[0].ChildCount() > 0) {
                 var outerNode = solution.Childs()[0];
                 solution.Childs()[0] = outerNode.Childs()[0];
@@ -5019,14 +5019,14 @@ var WoodblockEngine = (() => {
             }
           }
         };
-        ClipperLib2.ClipperOffset.prototype.OffsetPoint = function(j, k, jointype) {
+        ClipperLib3.ClipperOffset.prototype.OffsetPoint = function(j, k, jointype) {
           this.m_sinA = this.m_normals[k].X * this.m_normals[j].Y - this.m_normals[j].X * this.m_normals[k].Y;
           if (Math.abs(this.m_sinA * this.m_delta) < 1) {
             var cosA = this.m_normals[k].X * this.m_normals[j].X + this.m_normals[j].Y * this.m_normals[k].Y;
             if (cosA > 0) {
-              this.m_destPoly.push(new ClipperLib2.IntPoint2(
-                ClipperLib2.ClipperOffset.Round(this.m_srcPoly[j].X + this.m_normals[k].X * this.m_delta),
-                ClipperLib2.ClipperOffset.Round(this.m_srcPoly[j].Y + this.m_normals[k].Y * this.m_delta)
+              this.m_destPoly.push(new ClipperLib3.IntPoint2(
+                ClipperLib3.ClipperOffset.Round(this.m_srcPoly[j].X + this.m_normals[k].X * this.m_delta),
+                ClipperLib3.ClipperOffset.Round(this.m_srcPoly[j].Y + this.m_normals[k].Y * this.m_delta)
               ));
               return k;
             }
@@ -5035,18 +5035,18 @@ var WoodblockEngine = (() => {
           else if (this.m_sinA < -1)
             this.m_sinA = -1;
           if (this.m_sinA * this.m_delta < 0) {
-            this.m_destPoly.push(new ClipperLib2.IntPoint2(
-              ClipperLib2.ClipperOffset.Round(this.m_srcPoly[j].X + this.m_normals[k].X * this.m_delta),
-              ClipperLib2.ClipperOffset.Round(this.m_srcPoly[j].Y + this.m_normals[k].Y * this.m_delta)
+            this.m_destPoly.push(new ClipperLib3.IntPoint2(
+              ClipperLib3.ClipperOffset.Round(this.m_srcPoly[j].X + this.m_normals[k].X * this.m_delta),
+              ClipperLib3.ClipperOffset.Round(this.m_srcPoly[j].Y + this.m_normals[k].Y * this.m_delta)
             ));
-            this.m_destPoly.push(new ClipperLib2.IntPoint1(this.m_srcPoly[j]));
-            this.m_destPoly.push(new ClipperLib2.IntPoint2(
-              ClipperLib2.ClipperOffset.Round(this.m_srcPoly[j].X + this.m_normals[j].X * this.m_delta),
-              ClipperLib2.ClipperOffset.Round(this.m_srcPoly[j].Y + this.m_normals[j].Y * this.m_delta)
+            this.m_destPoly.push(new ClipperLib3.IntPoint1(this.m_srcPoly[j]));
+            this.m_destPoly.push(new ClipperLib3.IntPoint2(
+              ClipperLib3.ClipperOffset.Round(this.m_srcPoly[j].X + this.m_normals[j].X * this.m_delta),
+              ClipperLib3.ClipperOffset.Round(this.m_srcPoly[j].Y + this.m_normals[j].Y * this.m_delta)
             ));
           } else
             switch (jointype) {
-              case ClipperLib2.JoinType.jtMiter: {
+              case ClipperLib3.JoinType.jtMiter: {
                 var r = 1 + (this.m_normals[j].X * this.m_normals[k].X + this.m_normals[j].Y * this.m_normals[k].Y);
                 if (r >= this.m_miterLim)
                   this.DoMiter(j, k, r);
@@ -5054,96 +5054,96 @@ var WoodblockEngine = (() => {
                   this.DoSquare(j, k);
                 break;
               }
-              case ClipperLib2.JoinType.jtSquare:
+              case ClipperLib3.JoinType.jtSquare:
                 this.DoSquare(j, k);
                 break;
-              case ClipperLib2.JoinType.jtRound:
+              case ClipperLib3.JoinType.jtRound:
                 this.DoRound(j, k);
                 break;
             }
           k = j;
           return k;
         };
-        ClipperLib2.ClipperOffset.prototype.DoSquare = function(j, k) {
+        ClipperLib3.ClipperOffset.prototype.DoSquare = function(j, k) {
           var dx = Math.tan(Math.atan2(
             this.m_sinA,
             this.m_normals[k].X * this.m_normals[j].X + this.m_normals[k].Y * this.m_normals[j].Y
           ) / 4);
-          this.m_destPoly.push(new ClipperLib2.IntPoint2(
-            ClipperLib2.ClipperOffset.Round(this.m_srcPoly[j].X + this.m_delta * (this.m_normals[k].X - this.m_normals[k].Y * dx)),
-            ClipperLib2.ClipperOffset.Round(this.m_srcPoly[j].Y + this.m_delta * (this.m_normals[k].Y + this.m_normals[k].X * dx))
+          this.m_destPoly.push(new ClipperLib3.IntPoint2(
+            ClipperLib3.ClipperOffset.Round(this.m_srcPoly[j].X + this.m_delta * (this.m_normals[k].X - this.m_normals[k].Y * dx)),
+            ClipperLib3.ClipperOffset.Round(this.m_srcPoly[j].Y + this.m_delta * (this.m_normals[k].Y + this.m_normals[k].X * dx))
           ));
-          this.m_destPoly.push(new ClipperLib2.IntPoint2(
-            ClipperLib2.ClipperOffset.Round(this.m_srcPoly[j].X + this.m_delta * (this.m_normals[j].X + this.m_normals[j].Y * dx)),
-            ClipperLib2.ClipperOffset.Round(this.m_srcPoly[j].Y + this.m_delta * (this.m_normals[j].Y - this.m_normals[j].X * dx))
+          this.m_destPoly.push(new ClipperLib3.IntPoint2(
+            ClipperLib3.ClipperOffset.Round(this.m_srcPoly[j].X + this.m_delta * (this.m_normals[j].X + this.m_normals[j].Y * dx)),
+            ClipperLib3.ClipperOffset.Round(this.m_srcPoly[j].Y + this.m_delta * (this.m_normals[j].Y - this.m_normals[j].X * dx))
           ));
         };
-        ClipperLib2.ClipperOffset.prototype.DoMiter = function(j, k, r) {
+        ClipperLib3.ClipperOffset.prototype.DoMiter = function(j, k, r) {
           var q = this.m_delta / r;
-          this.m_destPoly.push(new ClipperLib2.IntPoint2(
-            ClipperLib2.ClipperOffset.Round(this.m_srcPoly[j].X + (this.m_normals[k].X + this.m_normals[j].X) * q),
-            ClipperLib2.ClipperOffset.Round(this.m_srcPoly[j].Y + (this.m_normals[k].Y + this.m_normals[j].Y) * q)
+          this.m_destPoly.push(new ClipperLib3.IntPoint2(
+            ClipperLib3.ClipperOffset.Round(this.m_srcPoly[j].X + (this.m_normals[k].X + this.m_normals[j].X) * q),
+            ClipperLib3.ClipperOffset.Round(this.m_srcPoly[j].Y + (this.m_normals[k].Y + this.m_normals[j].Y) * q)
           ));
         };
-        ClipperLib2.ClipperOffset.prototype.DoRound = function(j, k) {
+        ClipperLib3.ClipperOffset.prototype.DoRound = function(j, k) {
           var a = Math.atan2(
             this.m_sinA,
             this.m_normals[k].X * this.m_normals[j].X + this.m_normals[k].Y * this.m_normals[j].Y
           );
-          var steps = Math.max(ClipperLib2.Cast_Int32(ClipperLib2.ClipperOffset.Round(this.m_StepsPerRad * Math.abs(a))), 1);
+          var steps = Math.max(ClipperLib3.Cast_Int32(ClipperLib3.ClipperOffset.Round(this.m_StepsPerRad * Math.abs(a))), 1);
           var X = this.m_normals[k].X, Y = this.m_normals[k].Y, X2;
           for (var i = 0; i < steps; ++i) {
-            this.m_destPoly.push(new ClipperLib2.IntPoint2(
-              ClipperLib2.ClipperOffset.Round(this.m_srcPoly[j].X + X * this.m_delta),
-              ClipperLib2.ClipperOffset.Round(this.m_srcPoly[j].Y + Y * this.m_delta)
+            this.m_destPoly.push(new ClipperLib3.IntPoint2(
+              ClipperLib3.ClipperOffset.Round(this.m_srcPoly[j].X + X * this.m_delta),
+              ClipperLib3.ClipperOffset.Round(this.m_srcPoly[j].Y + Y * this.m_delta)
             ));
             X2 = X;
             X = X * this.m_cos - this.m_sin * Y;
             Y = X2 * this.m_sin + Y * this.m_cos;
           }
-          this.m_destPoly.push(new ClipperLib2.IntPoint2(
-            ClipperLib2.ClipperOffset.Round(this.m_srcPoly[j].X + this.m_normals[j].X * this.m_delta),
-            ClipperLib2.ClipperOffset.Round(this.m_srcPoly[j].Y + this.m_normals[j].Y * this.m_delta)
+          this.m_destPoly.push(new ClipperLib3.IntPoint2(
+            ClipperLib3.ClipperOffset.Round(this.m_srcPoly[j].X + this.m_normals[j].X * this.m_delta),
+            ClipperLib3.ClipperOffset.Round(this.m_srcPoly[j].Y + this.m_normals[j].Y * this.m_delta)
           ));
         };
-        ClipperLib2.Error = function(message) {
+        ClipperLib3.Error = function(message) {
           try {
             throw new Error(message);
           } catch (err) {
             alert(err.message);
           }
         };
-        ClipperLib2.JS = {};
-        ClipperLib2.JS.AreaOfPolygon = function(poly, scale) {
+        ClipperLib3.JS = {};
+        ClipperLib3.JS.AreaOfPolygon = function(poly, scale) {
           if (!scale) scale = 1;
-          return ClipperLib2.Clipper.Area(poly) / (scale * scale);
+          return ClipperLib3.Clipper.Area(poly) / (scale * scale);
         };
-        ClipperLib2.JS.AreaOfPolygons = function(poly, scale) {
+        ClipperLib3.JS.AreaOfPolygons = function(poly, scale) {
           if (!scale) scale = 1;
           var area = 0;
           for (var i = 0; i < poly.length; i++) {
-            area += ClipperLib2.Clipper.Area(poly[i]);
+            area += ClipperLib3.Clipper.Area(poly[i]);
           }
           return area / (scale * scale);
         };
-        ClipperLib2.JS.BoundsOfPath = function(path2, scale) {
-          return ClipperLib2.JS.BoundsOfPaths([path2], scale);
+        ClipperLib3.JS.BoundsOfPath = function(path2, scale) {
+          return ClipperLib3.JS.BoundsOfPaths([path2], scale);
         };
-        ClipperLib2.JS.BoundsOfPaths = function(paths, scale) {
+        ClipperLib3.JS.BoundsOfPaths = function(paths, scale) {
           if (!scale) scale = 1;
-          var bounds2 = ClipperLib2.Clipper.GetBounds(paths);
+          var bounds2 = ClipperLib3.Clipper.GetBounds(paths);
           bounds2.left /= scale;
           bounds2.bottom /= scale;
           bounds2.right /= scale;
           bounds2.top /= scale;
           return bounds2;
         };
-        ClipperLib2.JS.Clean = function(polygon, delta) {
+        ClipperLib3.JS.Clean = function(polygon, delta) {
           if (!(polygon instanceof Array)) return [];
           var isPolygons = polygon[0] instanceof Array;
-          var polygon = ClipperLib2.JS.Clone(polygon);
+          var polygon = ClipperLib3.JS.Clone(polygon);
           if (typeof delta !== "number" || delta === null) {
-            ClipperLib2.Error("Delta is not a number in Clean().");
+            ClipperLib3.Error("Delta is not a number in Clean().");
             return polygon;
           }
           if (polygon.length === 0 || polygon.length === 1 && polygon[0].length === 0 || delta < 0) return polygon;
@@ -5185,7 +5185,7 @@ var WoodblockEngine = (() => {
           ];
           return results;
         };
-        ClipperLib2.JS.Clone = function(polygon) {
+        ClipperLib3.JS.Clone = function(polygon) {
           if (!(polygon instanceof Array)) return [];
           if (polygon.length === 0) return [];
           else if (polygon.length === 1 && polygon[0].length === 0) return [
@@ -5209,14 +5209,14 @@ var WoodblockEngine = (() => {
           if (!isPolygons) results = results[0];
           return results;
         };
-        ClipperLib2.JS.Lighten = function(polygon, tolerance) {
+        ClipperLib3.JS.Lighten = function(polygon, tolerance) {
           if (!(polygon instanceof Array)) return [];
           if (typeof tolerance !== "number" || tolerance === null) {
-            ClipperLib2.Error("Tolerance is not a number in Lighten().");
-            return ClipperLib2.JS.Clone(polygon);
+            ClipperLib3.Error("Tolerance is not a number in Lighten().");
+            return ClipperLib3.JS.Clone(polygon);
           }
           if (polygon.length === 0 || polygon.length === 1 && polygon[0].length === 0 || tolerance < 0) {
-            return ClipperLib2.JS.Clone(polygon);
+            return ClipperLib3.JS.Clone(polygon);
           }
           var isPolygons = polygon[0] instanceof Array;
           if (!isPolygons) polygon = [polygon];
@@ -5307,7 +5307,7 @@ var WoodblockEngine = (() => {
           }
           return results;
         };
-        ClipperLib2.JS.PerimeterOfPath = function(path2, closed, scale) {
+        ClipperLib3.JS.PerimeterOfPath = function(path2, closed, scale) {
           if (typeof path2 === "undefined") return 0;
           var sqrt = Math.sqrt;
           var perimeter = 0;
@@ -5330,15 +5330,15 @@ var WoodblockEngine = (() => {
           if (closed) path2.pop();
           return perimeter / scale;
         };
-        ClipperLib2.JS.PerimeterOfPaths = function(paths, closed, scale) {
+        ClipperLib3.JS.PerimeterOfPaths = function(paths, closed, scale) {
           if (!scale) scale = 1;
           var perimeter = 0;
           for (var i = 0; i < paths.length; i++) {
-            perimeter += ClipperLib2.JS.PerimeterOfPath(paths[i], closed, scale);
+            perimeter += ClipperLib3.JS.PerimeterOfPath(paths[i], closed, scale);
           }
           return perimeter;
         };
-        ClipperLib2.JS.ScaleDownPath = function(path2, scale) {
+        ClipperLib3.JS.ScaleDownPath = function(path2, scale) {
           var i, p;
           if (!scale) scale = 1;
           i = path2.length;
@@ -5348,7 +5348,7 @@ var WoodblockEngine = (() => {
             p.Y = p.Y / scale;
           }
         };
-        ClipperLib2.JS.ScaleDownPaths = function(paths, scale) {
+        ClipperLib3.JS.ScaleDownPaths = function(paths, scale) {
           var i, j, p;
           if (!scale) scale = 1;
           i = paths.length;
@@ -5361,7 +5361,7 @@ var WoodblockEngine = (() => {
             }
           }
         };
-        ClipperLib2.JS.ScaleUpPath = function(path2, scale) {
+        ClipperLib3.JS.ScaleUpPath = function(path2, scale) {
           var i, p, round = Math.round;
           if (!scale) scale = 1;
           i = path2.length;
@@ -5371,7 +5371,7 @@ var WoodblockEngine = (() => {
             p.Y = round(p.Y * scale);
           }
         };
-        ClipperLib2.JS.ScaleUpPaths = function(paths, scale) {
+        ClipperLib3.JS.ScaleUpPaths = function(paths, scale) {
           var i, j, p, round = Math.round;
           if (!scale) scale = 1;
           i = paths.length;
@@ -5384,15 +5384,15 @@ var WoodblockEngine = (() => {
             }
           }
         };
-        ClipperLib2.ExPolygons = function() {
+        ClipperLib3.ExPolygons = function() {
           return [];
         };
-        ClipperLib2.ExPolygon = function() {
+        ClipperLib3.ExPolygon = function() {
           this.outer = null;
           this.holes = null;
         };
-        ClipperLib2.JS.AddOuterPolyNodeToExPolygons = function(polynode, expolygons) {
-          var ep = new ClipperLib2.ExPolygon();
+        ClipperLib3.JS.AddOuterPolyNodeToExPolygons = function(polynode, expolygons) {
+          var ep = new ClipperLib3.ExPolygon();
           ep.outer = polynode.Contour();
           var childs = polynode.Childs();
           var ilen = childs.length;
@@ -5403,14 +5403,14 @@ var WoodblockEngine = (() => {
             ep.holes[i] = node.Contour();
             for (j = 0, childs2 = node.Childs(), jlen = childs2.length; j < jlen; j++) {
               n = childs2[j];
-              ClipperLib2.JS.AddOuterPolyNodeToExPolygons(n, expolygons);
+              ClipperLib3.JS.AddOuterPolyNodeToExPolygons(n, expolygons);
             }
           }
           expolygons.push(ep);
         };
-        ClipperLib2.JS.ExPolygonsToPaths = function(expolygons) {
+        ClipperLib3.JS.ExPolygonsToPaths = function(expolygons) {
           var a, i, alen, ilen;
-          var paths = new ClipperLib2.Paths();
+          var paths = new ClipperLib3.Paths();
           for (a = 0, alen = expolygons.length; a < alen; a++) {
             paths.push(expolygons[a].outer);
             for (i = 0, ilen = expolygons[a].holes.length; i < ilen; i++) {
@@ -5419,12 +5419,12 @@ var WoodblockEngine = (() => {
           }
           return paths;
         };
-        ClipperLib2.JS.PolyTreeToExPolygons = function(polytree) {
-          var expolygons = new ClipperLib2.ExPolygons();
+        ClipperLib3.JS.PolyTreeToExPolygons = function(polytree) {
+          var expolygons = new ClipperLib3.ExPolygons();
           var node, i, childs, ilen;
           for (i = 0, childs = polytree.Childs(), ilen = childs.length; i < ilen; i++) {
             node = childs[i];
-            ClipperLib2.JS.AddOuterPolyNodeToExPolygons(node, expolygons);
+            ClipperLib3.JS.AddOuterPolyNodeToExPolygons(node, expolygons);
           }
           return expolygons;
         };
@@ -5442,8 +5442,12 @@ var WoodblockEngine = (() => {
     getCompletions: () => getCompletions,
     getConfiguredInstalledFonts: () => getConfiguredInstalledFonts2,
     getHoverInfo: () => getHoverInfo,
+    hasBanxinSetupBlock: () => hasBanxinSetupBlock2,
+    hasFishtailSetupBlock: () => hasFishtailSetupBlock2,
     hasFontSetupBlock: () => hasFontSetupBlock2,
     render: () => render,
+    renderFishtailPreview: () => renderFishtailPreview,
+    upsertFishtailSetupEntry: () => upsertFishtailSetupEntry2,
     upsertFontSetupEntry: () => upsertFontSetupEntry2
   });
 
@@ -5475,7 +5479,7 @@ var WoodblockEngine = (() => {
     setup: {
       type: "preamble",
       allowedIn: ["preamble"],
-      namedTargets: ["layout", "section", "subsection", "banxin", "profile", "meipi", "sidetext", "sidenote"],
+      namedTargets: ["layout", "section", "subsection", "banxin", "fishtail", "profile", "meipi", "sidetext", "sidenote"],
       inlineError: "Setup blocks must precede document content."
     },
     fontsetup: { type: "preamble", allowedIn: ["preamble"], setupTarget: "font" },
@@ -5483,6 +5487,7 @@ var WoodblockEngine = (() => {
     layoutsetup: { type: "preamble", allowedIn: ["preamble"], setupTarget: "layout" },
     metadata: { type: "preamble", allowedIn: ["preamble"], setupTarget: "metadata" },
     banxinsetup: { type: "preamble", allowedIn: ["preamble"], setupTarget: "banxin" },
+    fishtailsetup: { type: "preamble", allowedIn: ["preamble"], setupTarget: "fishtail" },
     titlepagesetup: { type: "preamble", allowedIn: ["preamble"], setupTarget: "titlepage" },
     sectionsetup: { type: "preamble", allowedIn: ["preamble"], setupTarget: "section" },
     subsectionsetup: { type: "preamble", allowedIn: ["preamble"], setupTarget: "subsection" },
@@ -5720,6 +5725,7 @@ var WoodblockEngine = (() => {
     return {
       ...banxinSetup.width != null ? { width: banxinSetup.width } : {},
       ...banxinSetup.text ? { text: structuredClone(banxinSetup.text) } : {},
+      ...banxinSetup.fishtailStyles ? { fishtailStyles: structuredClone(banxinSetup.fishtailStyles) } : {},
       ratios: [...banxinSetup.ratios],
       parts: banxinSetup.parts.map((part) => ({
         ...part,
@@ -5738,6 +5744,7 @@ var WoodblockEngine = (() => {
     layout: "layoutsetup",
     metadata: "metadata",
     banxin: "banxinsetup",
+    fishtail: "fishtailsetup",
     titlepage: "titlepagesetup",
     section: "sectionsetup",
     subsection: "subsectionsetup",
@@ -5783,7 +5790,7 @@ var WoodblockEngine = (() => {
   function normalizeTextDocumentLines(sourceText) {
     return splitSourceLines(sourceText).map((originalText, index) => {
       const { text, commentOnly } = stripCommentFromLine(originalText);
-      const old = maskEscapes(text).match(/\\(fontsetup|geometry|layoutsetup|metadata|banxinsetup|titlepagesetup|sectionsetup|subsectionsetup|profilesetup|meipisetup|sidetextsetup|sidenotesetup)\b/u);
+      const old = maskEscapes(text).match(/\\(fontsetup|geometry|layoutsetup|metadata|banxinsetup|fishtailsetup|titlepagesetup|sectionsetup|subsectionsetup|profilesetup|meipisetup|sidetextsetup|sidenotesetup)\b/u);
       if (old) {
         const target = SETUP_TARGETS[old[1]];
         throw createSyntaxError(`Use \\setup[${target}][...] instead of \\${old[1]}.`, index + 1);
@@ -5794,7 +5801,7 @@ var WoodblockEngine = (() => {
         const setup = normalized.match(/^(\s*)\\setup\[([a-z]+)\]\s*(?:\[([\p{L}_][\p{L}\p{N}_-]*)\]\s*)?\[/u);
         const targets = SETUP_COMMANDS;
         if (!setup || !targets[setup[2]]) throw createSyntaxError("Use \\setup[target][...] with a supported setup target.");
-        if (setup[3] && !["layout", "section", "subsection", "banxin", "profile", "meipi", "sidetext", "sidenote"].includes(setup[2])) throw createSyntaxError("This setup target does not support named definitions.");
+        if (setup[3] && !["layout", "section", "subsection", "banxin", "fishtail", "profile", "meipi", "sidetext", "sidenote"].includes(setup[2])) throw createSyntaxError("This setup target does not support named definitions.");
         normalized = setup[1] + "\\" + targets[setup[2]] + (setup[3] ? "[" + setup[3] + "]" : "") + "[" + normalized.slice(setup[0].length);
       }
       return {
@@ -6953,9 +6960,9 @@ ${getLineText(lines[cursor])}`;
         i = block.endIndex;
         continue;
       }
-      const match = raw.match(/^\s*\\(fontsetup|geometry|metadata|banxinsetup|titlepagesetup|sectionsetup|subsectionsetup|profilesetup|meipisetup|sidetextsetup|sidenotesetup)\[/u);
+      const match = raw.match(/^\s*\\(fontsetup|geometry|metadata|banxinsetup|fishtailsetup|titlepagesetup|sectionsetup|subsectionsetup|profilesetup|meipisetup|sidetextsetup|sidenotesetup)\[/u);
       if (match) {
-        const isNamedTarget = /^(?:banxinsetup|sectionsetup|subsectionsetup|profilesetup|meipisetup|sidetextsetup|sidenotesetup)$/u.test(match[1]);
+        const isNamedTarget = /^(?:banxinsetup|fishtailsetup|sectionsetup|subsectionsetup|profilesetup|meipisetup|sidetextsetup|sidenotesetup)$/u.test(match[1]);
         const block = isNamedTarget ? readNamedSetup(lines, i, match[1]) : readTopLevelBracketBlock(lines, i, match[1]);
         output.push(...lines.slice(i, block.endIndex + 1).map((l) => l.originalText));
         i = block.endIndex;
@@ -7009,26 +7016,819 @@ ${getLineText(lines[cursor])}`;
     return result;
   }
 
+  // engine/scene/decorations/fishtail_geometry.js
+  var import_clipper_lib = __toESM(require_clipper(), 1);
+  var CANONICAL_WIDTH = 6;
+  var BOTTOM_Y = 3;
+  var SHAPE_DEFAULTS = Object.freeze({
+    plain: Object.freeze({ high: 0.5, low: 1 / 6 }),
+    concave: Object.freeze({ high: 0.5, low: 1 / 6 }),
+    convex: Object.freeze({ high: 0.5, low: 1 / 6 }),
+    crown: Object.freeze({ high: 2.9 / 6, low: 1 / 6, mid: 2.06 / 6 }),
+    vase: Object.freeze({ high: 4.1 / 6, low: 0.85 / 6, mid: 2.35 / 6 }),
+    flower: Object.freeze({ high: 2.5605 / 6, low: 0.558 / 6, mid: 1.4225 / 6 }),
+    "flower-concave": Object.freeze({ high: 2.88 / 6, low: 0.7 / 6, mid: 1.66 / 6 })
+  });
+  var SHAPE_NAMES = Object.freeze(Object.keys(SHAPE_DEFAULTS));
+  var SHAPES_WITH_MID = /* @__PURE__ */ new Set(["crown", "vase", "flower", "flower-concave"]);
+  var DEFAULT_TOPCIRCLE_RADIUS = 0.55 / 6;
+  var DEFAULT_TOPCIRCLE_HEIGHT = 0.6 / 6;
+  function circlePath(cx, cy, r) {
+    const x0 = (cx - r).toFixed(4);
+    const x1 = (cx + r).toFixed(4);
+    const y = cy.toFixed(4);
+    const rs = Number(r.toFixed(4));
+    return `M${x0} ${y} A${rs} ${rs} 0 1 0 ${x1} ${y} A${rs} ${rs} 0 1 0 ${x0} ${y} Z`;
+  }
+  var FLOWER_PETAL_PATHS = Object.freeze([
+    "M0.964450 2.035550 C0.985664 2.438600 0.678072 2.682552 0.402301 2.597699 C0.317448 2.321928 0.561400 2.014336 0.964450 2.035550 Z",
+    "M1.123550 2.035550 C1.526600 2.014336 1.770552 2.321928 1.685699 2.597699 C1.409928 2.682552 1.102336 2.438600 1.123550 2.035550 Z",
+    "M0.964450 1.876450 C0.561400 1.897664 0.317448 1.590072 0.402301 1.314301 C0.678072 1.229448 0.985664 1.473400 0.964450 1.876450 Z",
+    "M5.035550 2.035550 C5.014336 2.438600 5.321928 2.682552 5.597699 2.597699 C5.682552 2.321928 5.438600 2.014336 5.035550 2.035550 Z",
+    "M4.876450 2.035550 C4.473400 2.014336 4.229448 2.321928 4.314301 2.597699 C4.590072 2.682552 4.897664 2.438600 4.876450 2.035550 Z",
+    "M5.035550 1.876450 C5.438600 1.897664 5.682552 1.590072 5.597699 1.314301 C5.321928 1.229448 5.014336 1.473400 5.035550 1.876450 Z"
+  ]);
+  var THREE_CIRCLE_CENTERS = Object.freeze([
+    [0.6834, 2.3166],
+    [1.5128, 2.3166],
+    [0.6834, 1.4872],
+    [5.3166, 2.3166],
+    [4.4872, 2.3166],
+    [5.3166, 1.4872]
+  ]);
+  var SINGLE_CIRCLE_CENTERS = Object.freeze([
+    [0.9599, 2.0401],
+    [5.0401, 2.0401]
+  ]);
+  function buildCornerArcPaths(sw) {
+    const inset = Math.min(0.45, sw * 0.5);
+    const R = 1.65;
+    const dx = Math.sqrt(Math.max(0, R * R - inset * inset));
+    const yTop = (BOTTOM_Y - dx).toFixed(4);
+    const xBot = dx.toFixed(4);
+    const xTopL = inset.toFixed(4);
+    const xTopR = (CANONICAL_WIDTH - inset).toFixed(4);
+    const yBot = (BOTTOM_Y - inset).toFixed(4);
+    const xBotR = (CANONICAL_WIDTH - dx).toFixed(4);
+    return [
+      `M${xTopL} ${yTop} A${R} ${R} 0 0 1 ${xBot} ${yBot}`,
+      `M${xTopR} ${yTop} A${R} ${R} 0 0 0 ${xBotR} ${yBot}`
+    ];
+  }
+  var CUTOUT_REGISTRY = Object.freeze({
+    none: Object.freeze({
+      allowedShapes: SHAPE_NAMES,
+      hollowOnly: false,
+      getPaths: () => []
+    }),
+    petal: Object.freeze({
+      allowedShapes: Object.freeze(["flower", "flower-concave", "plain", "concave", "convex"]),
+      hollowOnly: false,
+      getPaths: () => FLOWER_PETAL_PATHS
+    }),
+    circles: Object.freeze({
+      allowedShapes: Object.freeze(["flower", "flower-concave", "plain", "concave", "convex"]),
+      hollowOnly: false,
+      getPaths: () => THREE_CIRCLE_CENTERS.map(([cx, cy]) => circlePath(cx, cy, 0.16))
+    }),
+    circle: Object.freeze({
+      allowedShapes: SHAPE_NAMES,
+      hollowOnly: false,
+      getPaths: () => SINGLE_CIRCLE_CENTERS.map(([cx, cy]) => circlePath(cx, cy, 0.16))
+    }),
+    "corner-arc": Object.freeze({
+      allowedShapes: Object.freeze(["flower", "flower-concave", "plain", "concave", "convex"]),
+      hollowOnly: true,
+      getPaths: (sw) => {
+        const arcs = buildCornerArcPaths(sw);
+        return [
+          circlePath(0.72, 2.28, 0.22),
+          arcs[0],
+          circlePath(5.28, 2.28, 0.22),
+          arcs[1]
+        ];
+      }
+    }),
+    arc: Object.freeze({
+      allowedShapes: Object.freeze(["flower", "flower-concave", "plain", "concave", "convex"]),
+      hollowOnly: true,
+      getPaths: (sw) => buildCornerArcPaths(sw)
+    })
+  });
+  var CUTOUT_NAMES = Object.freeze(Object.keys(CUTOUT_REGISTRY));
+  var BUILT_IN_FISHTAILS = Object.freeze({
+    black: Object.freeze({
+      shape: "plain",
+      fill: "solid",
+      cutout: "none",
+      topLine: false,
+      bottomLine: true,
+      topGap: 1,
+      bottomGap: 1,
+      topCircle: null
+    }),
+    white: Object.freeze({
+      shape: "plain",
+      fill: "none",
+      cutout: "none",
+      topLine: false,
+      bottomLine: true,
+      topGap: 1,
+      bottomGap: 1,
+      topCircle: null
+    }),
+    flower: Object.freeze({
+      shape: "flower",
+      fill: "solid",
+      cutout: "petal",
+      topLine: true,
+      bottomLine: true,
+      topGap: 1,
+      bottomGap: 1,
+      topCircle: null
+    }),
+    "flower-solid": Object.freeze({
+      shape: "flower",
+      fill: "solid",
+      cutout: "none",
+      topLine: true,
+      bottomLine: true,
+      topGap: 1,
+      bottomGap: 1,
+      topCircle: null
+    }),
+    "flower-white": Object.freeze({
+      shape: "flower",
+      fill: "none",
+      cutout: "petal",
+      topLine: true,
+      bottomLine: true,
+      topGap: 1,
+      bottomGap: 1,
+      topCircle: null
+    })
+  });
+  var BUILT_IN_FISHTAIL_NAMES = Object.freeze(Object.keys(BUILT_IN_FISHTAILS));
+  var LEGACY_FISHTAIL_NAMES = /* @__PURE__ */ new Set(["black", "flower", "flower-solid"]);
+  function sampleFlowerPieces() {
+    const radius2 = 1.4225;
+    const apex2 = 2.442;
+    const arc = [];
+    for (let i = 0; i <= 80; i++) {
+      const angle = -Math.PI / 2 + Math.PI / 2 * (i / 80);
+      arc.push([radius2 * Math.cos(angle), 1.5775 + radius2 * 0.8 * Math.sin(angle)]);
+    }
+    const controls2 = [[radius2, 1.5775], [radius2 + 0.62, 1.4575], [2.82, apex2 - 0.4], [3, apex2]];
+    const bez = [];
+    for (let i = 0; i <= 80; i++) {
+      const t2 = i / 80;
+      const u = 1 - t2;
+      bez.push([
+        u ** 3 * controls2[0][0] + 3 * u * u * t2 * controls2[1][0] + 3 * u * t2 * t2 * controls2[2][0] + t2 ** 3 * controls2[3][0],
+        u ** 3 * controls2[0][1] + 3 * u * u * t2 * controls2[1][1] + 3 * u * t2 * t2 * controls2[2][1] + t2 ** 3 * controls2[3][1]
+      ]);
+    }
+    const arcConcave = [];
+    const y0c = 0.12;
+    const shoulderY = 1.34;
+    const apexConcave = 2.3;
+    const c1 = [0.48, 0.9];
+    for (let i = 0; i <= 80; i++) {
+      const t2 = i / 80;
+      const u = 1 - t2;
+      arcConcave.push([
+        2 * u * t2 * c1[0] + t2 * t2 * radius2,
+        u * u * y0c + 2 * u * t2 * c1[1] + t2 * t2 * shoulderY
+      ]);
+    }
+    const bezConcave = [];
+    const cc = [1.96, 2.02];
+    for (let i = 0; i <= 80; i++) {
+      const t2 = i / 80;
+      const u = 1 - t2;
+      bezConcave.push([
+        u * u * radius2 + 2 * u * t2 * cc[0] + t2 * t2 * 3,
+        u * u * shoulderY + 2 * u * t2 * cc[1] + t2 * t2 * apexConcave
+      ]);
+    }
+    return {
+      arc,
+      bez,
+      shoulder: [radius2, 1.5775],
+      arcConcave,
+      bezConcave,
+      shoulderConcave: [radius2, shoulderY]
+    };
+  }
+  var FLOWER_PIECES = sampleFlowerPieces();
+  function mirrorLeftHalf(leftPts) {
+    const hasCenter = leftPts.length > 0 && Math.abs(leftPts[leftPts.length - 1][0] - 3) < 1e-4;
+    const right = (hasCenter ? leftPts.slice(0, -1) : leftPts).slice().reverse().map(([x, y]) => [CANONICAL_WIDTH - x, y]);
+    return [...leftPts, ...right];
+  }
+  function sampleQuadLeftHalf(yStart, cx, cy, yEnd, steps = 80) {
+    const pts = [];
+    for (let i = 0; i <= steps; i++) {
+      const t2 = i / steps;
+      const u = 1 - t2;
+      pts.push([
+        2 * u * t2 * cx + t2 * t2 * 3,
+        u * u * yStart + 2 * u * t2 * cy + t2 * t2 * yEnd
+      ]);
+    }
+    return pts;
+  }
+  function sampleVaseLeftHalf(yTop, yApex, uWaist = 0.54) {
+    const dy = yApex - yTop;
+    const toPt = (x, u) => [x, yTop + u * dy];
+    const uw = Math.max(0.2, Math.min(0.75, uWaist));
+    const uBulb = uw + (1 - uw) * 0.56;
+    const seg1 = [toPt(0, 0), toPt(1.35, uw * 0.26), toPt(2.55, uw * 0.67), toPt(2.55, uw)];
+    const seg2 = [toPt(2.55, uw), toPt(2.55, uw + (uBulb - uw) * 0.38), toPt(2.05, uw + (uBulb - uw) * 0.62), toPt(2.05, uBulb)];
+    const seg3 = [toPt(2.05, uBulb), toPt(2.05, uBulb + (1 - uBulb) * 0.5), toPt(2.66, uBulb + (1 - uBulb) * 0.55), toPt(3, 1)];
+    const sampleCubic = (c, steps, start) => {
+      const out = [];
+      for (let i = start; i <= steps; i++) {
+        const t2 = i / steps;
+        const u = 1 - t2;
+        out.push([
+          u ** 3 * c[0][0] + 3 * u * u * t2 * c[1][0] + 3 * u * t2 * t2 * c[2][0] + t2 ** 3 * c[3][0],
+          u ** 3 * c[0][1] + 3 * u * u * t2 * c[1][1] + 3 * u * t2 * t2 * c[2][1] + t2 ** 3 * c[3][1]
+        ]);
+      }
+      return out;
+    };
+    return [...sampleCubic(seg1, 45, 0), ...sampleCubic(seg2, 35, 1), ...sampleCubic(seg3, 35, 1)];
+  }
+  function remapVertical(pts, oldMinY, oldMaxY, newMinY, newMaxY) {
+    const span = oldMaxY - oldMinY || 1;
+    const newSpan = newMaxY - newMinY;
+    return pts.map(([x, y]) => [x, newMinY + (y - oldMinY) / span * newSpan]);
+  }
+  var PRECISION = 1e6;
+  var toIntPath = (pts) => pts.map(([x, y]) => ({ X: Math.round(x * PRECISION), Y: Math.round(y * PRECISION) }));
+  function clipPaths(subject, clips, operation) {
+    const engine = new import_clipper_lib.default.Clipper();
+    engine.AddPaths(subject, import_clipper_lib.default.PolyType.ptSubject, true);
+    if (clips?.length) {
+      engine.AddPaths(clips, import_clipper_lib.default.PolyType.ptClip, true);
+    }
+    const result = [];
+    engine.Execute(operation, result, import_clipper_lib.default.PolyFillType.pftNonZero, import_clipper_lib.default.PolyFillType.pftNonZero);
+    return result;
+  }
+  function bufferOpenPolyline(pts, distance, joinType = import_clipper_lib.default.JoinType.jtRound) {
+    const extended = [[-1.5, pts[0][1]], ...pts, [CANONICAL_WIDTH + 1.5, pts[pts.length - 1][1]]];
+    const offset = new import_clipper_lib.default.ClipperOffset(3, PRECISION * 1e-4);
+    offset.AddPath(toIntPath(extended), joinType, import_clipper_lib.default.EndType.etOpenButt);
+    const result = [];
+    offset.Execute(result, distance * PRECISION);
+    return result;
+  }
+  function insetClosedPolygons(intPolygons, distance) {
+    const offset = new import_clipper_lib.default.ClipperOffset(3, PRECISION * 1e-4);
+    offset.AddPaths(intPolygons, import_clipper_lib.default.JoinType.jtMiter, import_clipper_lib.default.EndType.etClosedPolygon);
+    const result = [];
+    offset.Execute(result, -distance * PRECISION);
+    return result;
+  }
+  function polygonsToSvgPath(polygons) {
+    return polygons.map((points) => `M${points.map(({ X, Y }) => `${(X / PRECISION).toFixed(4)} ${(Y / PRECISION).toFixed(4)}`).join(" L")} Z`).join(" ");
+  }
+  function minYOfPolygons(polygons) {
+    let minY = Infinity;
+    for (const poly of polygons) {
+      for (const { Y } of poly) {
+        const y = Y / PRECISION;
+        if (y < minY) minY = y;
+      }
+    }
+    return minY;
+  }
+  function minYAtCenterX(polygons, centerX = 3) {
+    let minY = Infinity;
+    for (const poly of polygons) {
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i];
+        const b = poly[(i + 1) % poly.length];
+        const ax = a.X / PRECISION;
+        const ay = a.Y / PRECISION;
+        const bx = b.X / PRECISION;
+        const by = b.Y / PRECISION;
+        if (ax <= centerX && bx >= centerX || bx <= centerX && ax >= centerX) {
+          const dx = bx - ax;
+          const y = Math.abs(dx) < 1e-9 ? Math.min(ay, by) : ay + (centerX - ax) / dx * (by - ay);
+          if (y < minY) minY = y;
+        }
+      }
+    }
+    return minY;
+  }
+  function resolveDimInCanonical(val, defaultRatio, banxinWidth, dividerStrokeWidth) {
+    const scale = banxinWidth / CANONICAL_WIDTH;
+    if (val == null) return defaultRatio * CANONICAL_WIDTH;
+    if (typeof val === "number") return val * CANONICAL_WIDTH;
+    if (typeof val === "object") {
+      if (val.kind === "length") return val.px / scale;
+      if (val.kind === "ref") {
+        const basePx = val.target === "geometry.dividerstroke" ? dividerStrokeWidth : banxinWidth;
+        return basePx * val.factor / scale;
+      }
+    }
+    return defaultRatio * CANONICAL_WIDTH;
+  }
+  function resolveGapInCanonical(val, defaultMultiple, banxinWidth, dividerStrokeWidth) {
+    const scale = banxinWidth / CANONICAL_WIDTH;
+    const sw = dividerStrokeWidth / scale;
+    if (val == null) return defaultMultiple * sw;
+    if (typeof val === "number") return val * sw;
+    if (typeof val === "object") {
+      if (val.kind === "length") return val.px / scale;
+      if (val.kind === "ref") {
+        const basePx = val.target === "banxin.width" ? banxinWidth : dividerStrokeWidth;
+        return basePx * val.factor / scale;
+      }
+    }
+    return defaultMultiple * sw;
+  }
+  function resolveFishtailSpec(specOrName, fishtailStyles = null) {
+    if (!specOrName || specOrName === "none") return null;
+    if (typeof specOrName === "string") {
+      const custom = fishtailStyles?.[specOrName];
+      if (custom) return resolveFishtailSpec(custom, fishtailStyles);
+      const builtin = BUILT_IN_FISHTAILS[specOrName];
+      if (builtin) return { ...builtin };
+      return { ...BUILT_IN_FISHTAILS.black };
+    }
+    const base = specOrName.base ? resolveFishtailSpec(specOrName.base, fishtailStyles) : null;
+    const shape = specOrName.shape ?? base?.shape ?? "plain";
+    const fill = specOrName.fill ?? base?.fill ?? "solid";
+    const cutout = specOrName.cutout ?? base?.cutout ?? (shape === "flower" ? "petal" : "none");
+    const topLine = specOrName.topLine ?? base?.topLine ?? (shape === "flower" || shape === "flower-concave");
+    const bottomLine = specOrName.bottomLine ?? base?.bottomLine ?? true;
+    const topGap = specOrName.topGap ?? specOrName.gap ?? base?.topGap ?? 1;
+    const bottomGap = specOrName.bottomGap ?? specOrName.gap ?? base?.bottomGap ?? 1;
+    const high = specOrName.high ?? base?.high ?? null;
+    const low = specOrName.low ?? base?.low ?? null;
+    const mid = specOrName.mid ?? base?.mid ?? null;
+    let topCircle = base?.topCircle ? { ...base.topCircle } : null;
+    if (specOrName.topCircle === false) {
+      topCircle = null;
+    } else if (specOrName.topCircle === true) {
+      topCircle = topCircle ?? { radius: null, height: null };
+    } else if (specOrName.topCircle && typeof specOrName.topCircle === "object") {
+      topCircle = {
+        radius: specOrName.topCircle.radius ?? topCircle?.radius ?? null,
+        height: specOrName.topCircle.height ?? topCircle?.height ?? null
+      };
+    }
+    return { shape, fill, cutout, topLine, bottomLine, topGap, bottomGap, high, low, mid, topCircle };
+  }
+  var geometryCache = /* @__PURE__ */ new Map();
+  function computeParametricFishtail(spec, banxinWidth, dividerStrokeWidth) {
+    const scale = banxinWidth / CANONICAL_WIDTH;
+    const sw = dividerStrokeWidth / scale;
+    const defaults = SHAPE_DEFAULTS[spec.shape] ?? SHAPE_DEFAULTS.plain;
+    const filled = spec.fill !== "none";
+    const effTopH = Math.max(0.3, resolveDimInCanonical(spec.high, defaults.high, banxinWidth, dividerStrokeWidth));
+    const rawLowH = Math.max(
+      0,
+      Math.min(effTopH - 0.15, resolveDimInCanonical(spec.low, defaults.low, banxinWidth, dividerStrokeWidth))
+    );
+    const isTouchingBottom = rawLowH < 1e-4;
+    const effLowH = !filled && rawLowH < sw ? sw : rawLowH;
+    const yTop = BOTTOM_Y - effTopH;
+    const yApex = BOTTOM_Y - effLowH;
+    const topGap = Math.max(0, resolveGapInCanonical(spec.topGap, 1, banxinWidth, dividerStrokeWidth));
+    const bottomGap = Math.max(0, resolveGapInCanonical(spec.bottomGap, 1, banxinWidth, dividerStrokeWidth));
+    const bottomLineY = BOTTOM_Y + bottomGap + sw * 0.5;
+    const effMidRaw = spec.mid != null ? resolveDimInCanonical(spec.mid, defaults.mid ?? (defaults.high + defaults.low) / 2, banxinWidth, dividerStrokeWidth) : null;
+    const tcRadius = spec.topCircle ? resolveDimInCanonical(spec.topCircle.radius, DEFAULT_TOPCIRCLE_RADIUS, banxinWidth, dividerStrokeWidth) : 0;
+    const tcHeight = spec.topCircle ? resolveDimInCanonical(spec.topCircle.height, DEFAULT_TOPCIRCLE_HEIGHT, banxinWidth, dividerStrokeWidth) : 0;
+    const cacheKey = [
+      spec.shape,
+      filled ? "1" : "0",
+      spec.cutout,
+      spec.topLine ? "1" : "0",
+      spec.bottomLine ? "1" : "0",
+      sw.toFixed(5),
+      effTopH.toFixed(4),
+      rawLowH.toFixed(4),
+      effMidRaw != null ? effMidRaw.toFixed(4) : "-",
+      topGap.toFixed(4),
+      bottomGap.toFixed(4),
+      spec.topCircle ? `${tcRadius.toFixed(4)}:${tcHeight.toFixed(4)}` : "-"
+    ].join("|");
+    const cached = geometryCache.get(cacheKey);
+    if (cached) return cached;
+    let topEdge;
+    let bodyPolygonsPts;
+    let topCenterAnchorY = yApex;
+    let contourJoin = import_clipper_lib.default.JoinType.jtRound;
+    if (spec.shape === "plain") {
+      topEdge = [[0, yTop], [3, yApex], [6, yTop]];
+      contourJoin = import_clipper_lib.default.JoinType.jtMiter;
+      bodyPolygonsPts = filled && isTouchingBottom ? [[[0, yTop], [3, BOTTOM_Y], [0, BOTTOM_Y]], [[6, yTop], [6, BOTTOM_Y], [3, BOTTOM_Y]]] : [[...topEdge, [6, BOTTOM_Y], [0, BOTTOM_Y]]];
+    } else if (spec.shape === "crown") {
+      const defaultMidH = effLowH + (effTopH - effLowH) * 0.56;
+      const effMidH = Math.max(effLowH + 0.12, Math.min(effTopH, effMidRaw ?? defaultMidH));
+      const yTooth = BOTTOM_Y - effMidH;
+      const leftPts = [[0, yTop], [1.9, yApex], [3, yTooth]];
+      topEdge = mirrorLeftHalf(leftPts);
+      contourJoin = import_clipper_lib.default.JoinType.jtMiter;
+      topCenterAnchorY = yTooth;
+      bodyPolygonsPts = filled && isTouchingBottom ? [
+        [[0, yTop], [1.9, BOTTOM_Y], [0, BOTTOM_Y]],
+        [[1.9, BOTTOM_Y], [3, yTooth], [4.1, BOTTOM_Y]],
+        [[4.1, BOTTOM_Y], [6, yTop], [6, BOTTOM_Y]]
+      ] : [[...topEdge, [6, BOTTOM_Y], [0, BOTTOM_Y]]];
+    } else if (spec.shape === "vase") {
+      const defaultMidH = effLowH + (effTopH - effLowH) * 0.46;
+      const effMidH = Math.max(effLowH + 0.2, Math.min(effTopH - 0.2, effMidRaw ?? defaultMidH));
+      const uWaist = (effTopH - effMidH) / (effTopH - effLowH || 1);
+      const leftHalf = sampleVaseLeftHalf(yTop, yApex, uWaist);
+      topEdge = mirrorLeftHalf(leftHalf);
+      bodyPolygonsPts = filled && isTouchingBottom ? [
+        [...leftHalf, [0, BOTTOM_Y]],
+        [...leftHalf.slice().reverse().map(([x, y]) => [CANONICAL_WIDTH - x, y]), [6, BOTTOM_Y]]
+      ] : [[...topEdge, [6, BOTTOM_Y], [0, BOTTOM_Y]]];
+    } else if (spec.shape === "concave" || spec.shape === "convex") {
+      const dy = yApex - yTop;
+      const len = Math.hypot(3, dy);
+      const dir = spec.shape === "concave" ? 1 : -1;
+      const bend = 0.38 * (dy / 2);
+      const cx = 1.5 - dir * bend * (dy / len);
+      const cy = (yTop + yApex) / 2 + dir * bend * (3 / len);
+      const leftHalf = sampleQuadLeftHalf(yTop, cx, cy, yApex);
+      topEdge = mirrorLeftHalf(leftHalf);
+      bodyPolygonsPts = filled && isTouchingBottom ? [
+        [...leftHalf, [0, BOTTOM_Y]],
+        [...leftHalf.slice().reverse().map(([x, y]) => [CANONICAL_WIDTH - x, y]), [6, BOTTOM_Y]]
+      ] : [[...topEdge, [6, BOTTOM_Y], [0, BOTTOM_Y]]];
+    } else {
+      const isConcave = spec.shape === "flower-concave";
+      const nativeArc = isConcave ? FLOWER_PIECES.arcConcave : FLOWER_PIECES.arc;
+      const nativeBez = isConcave ? FLOWER_PIECES.bezConcave : FLOWER_PIECES.bez;
+      const nativeShoulder = isConcave ? FLOWER_PIECES.shoulderConcave : FLOWER_PIECES.shoulder;
+      const nativeTopY = nativeArc[0][1];
+      const nativeShoulderY = nativeShoulder[1];
+      const nativeApexY = nativeBez[nativeBez.length - 1][1];
+      const nativeMidRatio = (nativeApexY - nativeShoulderY) / (nativeApexY - nativeTopY);
+      const defaultMidH = effLowH + nativeMidRatio * (effTopH - effLowH);
+      const effMidH = Math.max(effLowH + 0.12, Math.min(effTopH - 0.12, effMidRaw ?? defaultMidH));
+      const yShoulder = BOTTOM_Y - effMidH;
+      const arcPiece = remapVertical(nativeArc, nativeTopY, nativeShoulderY, yTop, yShoulder);
+      const bezPiece = remapVertical(nativeBez, nativeShoulderY, nativeApexY, yShoulder, yApex);
+      const leftHalf = [...arcPiece, ...bezPiece.slice(1)];
+      topEdge = mirrorLeftHalf(leftHalf);
+      bodyPolygonsPts = filled && isTouchingBottom ? [
+        [...leftHalf, [0, BOTTOM_Y]],
+        [...leftHalf.slice().reverse().map(([x, y]) => [CANONICAL_WIDTH - x, y]), [6, BOTTOM_Y]]
+      ] : [[...topEdge, [6, BOTTOM_Y], [0, BOTTOM_Y]]];
+    }
+    const intBodyPolys = bodyPolygonsPts.map(toIntPath);
+    const { ctDifference, ctIntersection } = import_clipper_lib.default.ClipType;
+    let bandPath = "";
+    let topMinY = yTop;
+    if (spec.topLine) {
+      const innerSep = topGap > 1e-6 ? bufferOpenPolyline(topEdge, topGap, contourJoin) : [];
+      const outerBuf = bufferOpenPolyline(topEdge, topGap + sw, contourJoin);
+      const maxOffsetY = yTop - (topGap + sw) * 4 - 2;
+      const hClip = [toIntPath([[0, maxOffsetY], [CANONICAL_WIDTH, maxOffsetY], [CANONICAL_WIDTH, BOTTOM_Y], [0, BOTTOM_Y]])];
+      const bandPolys = clipPaths(
+        clipPaths(outerBuf, [...innerSep, ...intBodyPolys], ctDifference),
+        hClip,
+        ctIntersection
+      );
+      bandPath = polygonsToSvgPath(bandPolys);
+      const bandMinY = minYOfPolygons(bandPolys);
+      if (Number.isFinite(bandMinY)) topMinY = Math.min(topMinY, bandMinY);
+      const centerBandY = minYAtCenterX(bandPolys, 3);
+      if (Number.isFinite(centerBandY)) topCenterAnchorY = centerBandY;
+    }
+    const cutoutDef = CUTOUT_REGISTRY[spec.cutout] ?? CUTOUT_REGISTRY.none;
+    const cutoutPaths = filled && cutoutDef.hollowOnly ? [] : cutoutDef.getPaths(sw);
+    const layers = [];
+    if (filled) {
+      const bodyPath = polygonsToSvgPath(intBodyPolys);
+      const combinedD = cutoutPaths.length ? `${bodyPath} ${cutoutPaths.join(" ")}` : bodyPath;
+      layers.push(`<path fill="currentColor" fill-rule="evenodd" data-divider-contour="true" d="${combinedD}"/>`);
+    } else {
+      const ext = Math.max(2, sw * 4);
+      const p0 = topEdge[0];
+      const p1 = topEdge[1] ?? [3, BOTTOM_Y];
+      const pLast = topEdge[topEdge.length - 1];
+      const pPrev = topEdge[topEdge.length - 2] ?? [3, BOTTOM_Y];
+      const leftDx = p1[0] - p0[0];
+      const leftSlope = Math.abs(leftDx) > 1e-4 ? Math.max(-4, Math.min(4, (p1[1] - p0[1]) / leftDx)) : 0;
+      const rightDx = pLast[0] - pPrev[0];
+      const rightSlope = Math.abs(rightDx) > 1e-4 ? Math.max(-4, Math.min(4, (pLast[1] - pPrev[1]) / rightDx)) : 0;
+      const extTopEdge = [
+        [-ext, Math.min(BOTTOM_Y - 0.05, p0[1] - leftSlope * ext)],
+        ...topEdge,
+        [CANONICAL_WIDTH + ext, Math.min(BOTTOM_Y - 0.05, pLast[1] + rightSlope * ext)]
+      ];
+      const extBodyPolys = [toIntPath([...extTopEdge, [CANONICAL_WIDTH + ext, BOTTOM_Y], [-ext, BOTTOM_Y]])];
+      const insetPolys = insetClosedPolygons(extBodyPolys, sw);
+      const ringPolys = insetPolys.length ? clipPaths(intBodyPolys, insetPolys, ctDifference) : intBodyPolys;
+      const ringPath = polygonsToSvgPath(ringPolys);
+      layers.push(`<path fill="currentColor" fill-rule="evenodd" data-divider-contour="true" d="${ringPath}"/>`);
+      if (cutoutPaths.length) {
+        const cutoutSw = cutoutDef.hollowOnly ? sw * 0.9 : sw * 0.85;
+        layers.push(`<path fill="none" stroke="currentColor" stroke-width="${cutoutSw.toFixed(4)}" stroke-linejoin="round" d="${cutoutPaths.join(" ")}"/>`);
+      }
+    }
+    if (bandPath) {
+      layers.push(`<path fill="currentColor" fill-rule="nonzero" data-divider-band="true" d="${bandPath}"/>`);
+    }
+    let topCircleMinY = topMinY;
+    if (spec.topCircle) {
+      const cy = topCenterAnchorY - tcHeight - tcRadius - sw * 0.5;
+      topCircleMinY = cy - tcRadius - sw * 0.5;
+      layers.push(`<circle cx="3" cy="${cy.toFixed(4)}" r="${tcRadius.toFixed(4)}" fill="none" stroke="currentColor"/>`);
+    }
+    if (spec.bottomLine) {
+      layers.push(`<path d="M0 ${bottomLineY.toFixed(4)} H6" fill="none" stroke="currentColor"/>`);
+    }
+    const viewMinY = Math.min(yTop, topMinY, topCircleMinY);
+    const viewMaxY = spec.bottomLine ? bottomLineY + sw * 0.5 : BOTTOM_Y;
+    const viewHeight = viewMaxY - viewMinY;
+    const result = {
+      markup: layers.join("\n"),
+      viewMinY,
+      viewMaxY,
+      viewHeight,
+      bottomLineY,
+      strokeWidth: sw
+    };
+    geometryCache.set(cacheKey, result);
+    if (geometryCache.size > 64) {
+      geometryCache.delete(geometryCache.keys().next().value);
+    }
+    return result;
+  }
+
   // engine/language/banxin_parser.js
+  var BARE_NUM_RE = /^(?:\d+(?:\.\d+)?|\.\d+)$/u;
+  var UNIT_LEN_RE = /^(\d+(?:\.\d+)?|\.\d+)\s*(pt|mm|cm|px)$/u;
+  var FISHTAIL_REF_RE = /^(\d+(?:\.\d+)?|\.\d+)\s*\.\s*(banxin\.width|geometry\.dividerstroke)$/u;
+  function parseFishtailRatioOrLength(rawValue, lineNumber, fieldName, { min = 0, max = null, positive = false } = {}) {
+    const source = String(rawValue).trim();
+    if (BARE_NUM_RE.test(source)) {
+      const num = Number(source);
+      if (!Number.isFinite(num)) throw createSyntaxError(`Invalid "${fieldName}" value "${rawValue}".`, lineNumber);
+      if (positive && num <= 0) throw createSyntaxError(`"${fieldName}" must be positive.`, lineNumber);
+      if (min != null && num < min) throw createSyntaxError(`"${fieldName}" must be at least ${min}.`, lineNumber);
+      if (max != null && num > max) throw createSyntaxError(`"${fieldName}" must be at most ${max}.`, lineNumber);
+      return num;
+    }
+    const refMatch = source.match(FISHTAIL_REF_RE);
+    if (refMatch) {
+      const factor = Number(refMatch[1]);
+      if (!Number.isFinite(factor) || (positive ? factor <= 0 : factor < 0)) {
+        throw createSyntaxError(`Invalid "${fieldName}" reference "${rawValue}".`, lineNumber);
+      }
+      return { kind: "ref", target: refMatch[2], factor };
+    }
+    if (UNIT_LEN_RE.test(source)) {
+      const pt = parseLengthValue(source, lineNumber, fieldName, { min: min != null && min > 0 ? 0 : null, positive });
+      return { kind: "length", pt, px: pt * PT_TO_CSS_PX };
+    }
+    throw createSyntaxError(
+      `"${fieldName}" must be a ratio, length (e.g. 12pt, 4mm), or .banxin.width / .geometry.dividerstroke reference.`,
+      lineNumber
+    );
+  }
+  function parseBoolOption(rawValue, lineNumber, fieldName) {
+    const source = String(rawValue).trim();
+    if (source === "true") return true;
+    if (source === "false") return false;
+    throw createSyntaxError(`"${fieldName}" must be true or false.`, lineNumber);
+  }
+  var FISHTAIL_TOPCIRCLE_SCHEMA = {
+    radius: {
+      parse: (v, ln) => parseFishtailRatioOrLength(v, ln, "topcircle radius", { positive: true, max: 1 })
+    },
+    height: {
+      parse: (v, ln) => parseFishtailRatioOrLength(v, ln, "topcircle height", { min: 0, max: 2 })
+    }
+  };
+  function parseFishtailTopCircleDirectives(sourceText, lineNumber) {
+    return parseDirectiveBlock(sourceText, FISHTAIL_TOPCIRCLE_SCHEMA, lineNumber, "topcircle", {
+      allowEmpty: true,
+      initial: () => ({ radius: null, height: null })
+    });
+  }
+  var FISHTAIL_SCHEMA = {
+    base: {
+      parse(value, ln) {
+        const m = value.trim().match(/^\.([\p{L}_][\p{L}\p{N}_-]*)$/u);
+        if (!m || m[1] === "none") throw createSyntaxError('"base" must be a fishtail name like .flower.', ln);
+        return m[1];
+      }
+    },
+    shape: enumField(SHAPE_NAMES),
+    high: {
+      parse: (v, ln) => parseFishtailRatioOrLength(v, ln, "high", { positive: true, max: 3 })
+    },
+    low: {
+      parse: (v, ln) => parseFishtailRatioOrLength(v, ln, "low", { min: 0, max: 3 })
+    },
+    mid: {
+      parse: (v, ln) => parseFishtailRatioOrLength(v, ln, "mid", { min: 0, max: 3 })
+    },
+    fill: enumField(["solid", "none"]),
+    cutout: enumField(CUTOUT_NAMES),
+    topline: {
+      apply(v, out, ln) {
+        out.topLine = parseBoolOption(v, ln, "topline");
+      }
+    },
+    bottomline: {
+      apply(v, out, ln) {
+        out.bottomLine = parseBoolOption(v, ln, "bottomline");
+      }
+    },
+    gap: {
+      parse: (v, ln) => parseFishtailRatioOrLength(v, ln, "gap", { min: 0, max: 10 })
+    },
+    topgap: {
+      apply(v, out, ln) {
+        out.topGap = parseFishtailRatioOrLength(v, ln, "topgap", { min: 0, max: 10 });
+      }
+    },
+    bottomgap: {
+      apply(v, out, ln) {
+        out.bottomGap = parseFishtailRatioOrLength(v, ln, "bottomgap", { min: 0, max: 10 });
+      }
+    },
+    topcircle: {
+      apply(v, out, ln) {
+        out.topCircle = parseBoolOption(v, ln, "topcircle");
+      }
+    }
+  };
+  function validateFishtailSpec(spec, lineNumber = 0, fishtailStyles = null) {
+    const err = (msg) => lineNumber ? createSyntaxError(msg, lineNumber) : new Error(msg);
+    let resolvedShape = spec.shape;
+    let resolvedFill = spec.fill;
+    let resolvedCutout = spec.cutout;
+    let resolvedHigh = spec.high;
+    let resolvedLow = spec.low;
+    if (spec.base) {
+      const baseDef = fishtailStyles?.[spec.base] ?? BUILT_IN_FISHTAILS[spec.base];
+      if (fishtailStyles !== null && !baseDef) {
+        throw err(`Unknown base fishtail ".${spec.base}".`);
+      }
+      if (baseDef) {
+        resolvedShape = resolvedShape ?? baseDef.shape;
+        resolvedFill = resolvedFill ?? baseDef.fill;
+        resolvedCutout = resolvedCutout ?? baseDef.cutout;
+        resolvedHigh = resolvedHigh ?? baseDef.high;
+        resolvedLow = resolvedLow ?? baseDef.low;
+      }
+    }
+    const shape = resolvedShape ?? "plain";
+    const fill = resolvedFill ?? "solid";
+    const defaults = SHAPE_DEFAULTS[shape] ?? SHAPE_DEFAULTS.plain;
+    const highNum = typeof resolvedHigh === "number" ? resolvedHigh : resolvedHigh == null ? defaults.high : null;
+    const lowNum = typeof resolvedLow === "number" ? resolvedLow : resolvedLow == null ? defaults.low : null;
+    if (highNum != null && lowNum != null && highNum - lowNum < 0.05 - 1e-9) {
+      throw err(`Fishtail "high" (${highNum}) must be at least 0.05 greater than "low" (${lowNum}).`);
+    }
+    if (spec.mid != null && (spec.shape || !spec.base || fishtailStyles !== null) && !SHAPES_WITH_MID.has(shape)) {
+      throw err(`Fishtail "mid" is only supported for shapes: ${[...SHAPES_WITH_MID].join(", ")}.`);
+    }
+    if (resolvedCutout && resolvedCutout !== "none") {
+      const cutoutDef = CUTOUT_REGISTRY[resolvedCutout];
+      if (cutoutDef) {
+        if ((spec.shape || !spec.base || fishtailStyles !== null) && !cutoutDef.allowedShapes.includes(shape)) {
+          throw err(`Fishtail cutout ".${resolvedCutout}" is not supported on shape ".${shape}".`);
+        }
+        if (cutoutDef.hollowOnly && fill !== "none") {
+          throw err(`Fishtail cutout ".${resolvedCutout}" is only allowed when fill is .none (hollow).`);
+        }
+      }
+    }
+  }
+  function parseFishtailSpecDirectives(sourceText, lineNumber) {
+    const indexedBlocks = [
+      {
+        pattern: /^topcircle\s*\[(.*)\]$/su,
+        seenKey: () => "topcircle",
+        label: () => "topcircle",
+        apply(m, out, ln) {
+          out.topCircle = parseFishtailTopCircleDirectives(m[1], ln);
+        }
+      }
+    ];
+    return parseDirectiveBlock(sourceText, FISHTAIL_SCHEMA, lineNumber, "fishtail", {
+      indexedBlocks,
+      initial: () => ({}),
+      validate: (spec, ln) => validateFishtailSpec(spec, ln)
+    });
+  }
+  function parseFishtailSetupDirectives(sourceText, lineNumber) {
+    const styles = {};
+    const statements = splitTopLevelStatements(sourceText);
+    if (!statements.length) {
+      throw createSyntaxError("\\setup[fishtail] requires at least one named fishtail definition.", lineNumber);
+    }
+    for (const entry of statements) {
+      const match = entry.trim().match(/^([\p{L}_][\p{L}\p{N}_-]*)\s*\[(.*)\]$/su);
+      if (!match) {
+        throw createSyntaxError(`Invalid fishtail definition "${entry}". Use name[shape:...; ...];.`, lineNumber);
+      }
+      const [, name, body] = match;
+      if (name === "none" || Object.hasOwn(BUILT_IN_FISHTAILS, name)) {
+        throw createSyntaxError(`Cannot redefine built-in fishtail ".${name}".`, lineNumber);
+      }
+      if (Object.hasOwn(styles, name)) {
+        throw createSyntaxError(`Duplicate fishtail definition "${name}".`, lineNumber);
+      }
+      styles[name] = parseFishtailSpecDirectives(body, lineNumber);
+    }
+    return styles;
+  }
+  function isFishtailSetupLine(rawLine) {
+    return /^\s*\\fishtailsetup\[/u.test(rawLine);
+  }
   function parseBanxinTail(value, lineNumber, nested = false) {
     const source = value.trim();
-    if (!nested && /^\.(none|black|flower|flower-solid)$/u.test(source)) {
-      const style = source.slice(1);
+    if (!nested) {
+      const m = source.match(/^\.([\p{L}_][\p{L}\p{N}_-]*)$/u);
+      if (!m) {
+        throw createSyntaxError(
+          "Use tail:.flower (or .black, .white, .flower-solid, .flower-white, .none, or a named fishtail), or tail[...].",
+          lineNumber
+        );
+      }
+      const style = m[1];
       return style === "none" ? "none" : `top:${style},bottom:${style}`;
     }
-    if (!nested) throw createSyntaxError("Use tail:.flower (or .black, .flower-solid, .none), or tail[top:.black;bottom:.black;].", lineNumber);
     const entries = splitTopLevelStatements(source);
+    if (!entries.length) return "none";
+    const isSideMap = entries.every((entry) => /^(top|bottom)(?:\s*:|\s*\[)/u.test(entry.trim()));
+    if (!isSideMap) {
+      const spec = parseFishtailSpecDirectives(source, lineNumber);
+      return { top: spec, bottom: structuredClone(spec) };
+    }
     const seen = /* @__PURE__ */ new Set();
-    const tails = [];
+    const sideValues = { top: null, bottom: null };
+    let hasInlineSpec = false;
     for (const entry of entries) {
-      const match = entry.trim().match(/^(top|bottom)\s*:\s*\.(black|flower-solid|flower|none)$/u);
-      if (!match) throw createSyntaxError(`Invalid tail entry "${entry}".`, lineNumber);
-      const [, side, style] = match;
+      const trimmed = entry.trim();
+      const blockMatch = trimmed.match(/^(top|bottom)\s*\[(.*)\]$/su);
+      if (blockMatch) {
+        const [, side2, body] = blockMatch;
+        if (seen.has(side2)) throw createSyntaxError(`Duplicate tail "${side2}".`, lineNumber);
+        seen.add(side2);
+        sideValues[side2] = parseFishtailSpecDirectives(body, lineNumber);
+        hasInlineSpec = true;
+        continue;
+      }
+      const refMatch = trimmed.match(/^(top|bottom)\s*:\s*\.([\p{L}_][\p{L}\p{N}_-]*)$/u);
+      if (!refMatch) throw createSyntaxError(`Invalid tail entry "${entry}".`, lineNumber);
+      const [, side, style] = refMatch;
       if (seen.has(side)) throw createSyntaxError(`Duplicate tail "${side}".`, lineNumber);
       seen.add(side);
-      if (style !== "none") tails.push(`${side}:${style}`);
+      sideValues[side] = style === "none" ? null : style;
     }
-    return tails.join(",") || "none";
+    if (!hasInlineSpec) {
+      const tails = [];
+      if (sideValues.top) tails.push(`top:${sideValues.top}`);
+      if (sideValues.bottom) tails.push(`bottom:${sideValues.bottom}`);
+      return tails.join(",") || "none";
+    }
+    return sideValues;
+  }
+  function validateBanxinTailReferences(banxinSetup, fishtailStyles = {}, lineNumber = 1) {
+    if (!banxinSetup?.parts) return;
+    const checkTailEnd = (val) => {
+      if (!val || val === "none") return;
+      if (typeof val === "string") {
+        if (!Object.hasOwn(BUILT_IN_FISHTAILS, val) && !Object.hasOwn(fishtailStyles, val)) {
+          throw createSyntaxError(`Unknown fishtail ".${val}". Define it in \\setup[fishtail] or use a built-in preset.`, lineNumber);
+        }
+        return;
+      }
+      if (typeof val === "object") {
+        validateFishtailSpec(val, lineNumber, fishtailStyles);
+      }
+    };
+    for (const part of banxinSetup.parts) {
+      const tail = part?.tail;
+      if (!tail || tail === "none") continue;
+      if (typeof tail === "string") {
+        for (const seg of tail.split(",")) {
+          const m = seg.trim().match(/^(?:top|bottom):(.+)$/u);
+          if (m) checkTailEnd(m[1].trim());
+        }
+      } else if (typeof tail === "object") {
+        checkTailEnd(tail.top);
+        checkTailEnd(tail.bottom);
+      }
+    }
   }
   var BANXIN_SLOT_SCHEMA = {
     text: bracedTextField({ validate: (t2, ln) => mapMetadataReferences(t2, () => "", ln) }),
@@ -7102,7 +7902,8 @@ ${getLineText(lines[cursor])}`;
     }
     const xiangbiStyle = part.xiangbi?.style ?? "none";
     if (xiangbiStyle !== "none") {
-      if (part.tail && part.tail !== "none") {
+      const hasTail = typeof part.tail === "string" ? part.tail !== "none" : Boolean(part.tail && (part.tail.top || part.tail.bottom));
+      if (hasTail) {
         throw err("A banxin part with a fishtail cannot use xiangbi.");
       }
       if (part.full?.text) {
@@ -7331,6 +8132,7 @@ ${getLineText(lines[cursor])}`;
     };
     let banxin = profile.banxin ? mergeBanxin(document2.banxinSetup, lookup("banxin", profile.banxin)) : structuredClone(document2.banxinSetup);
     if (profile.banxinOverrides) banxin = mergeBanxin(banxin, profile.banxinOverrides);
+    if (banxin && document2.fishtailStyles) banxin = { ...banxin, fishtailStyles: document2.fishtailStyles };
     return { layoutOverrides, layout: mergeSettings(document2.layoutSetup, layoutOverrides), section: heading("section"), subsection: heading("subsection"), banxin };
   }
 
@@ -8909,8 +9711,8 @@ ${getLineText(lines[cursor])}`;
     const headingDefaults = structuredClone(inherited?.headingDefaults ?? {});
     const headingStyles = structuredClone(inherited?.headingStyles ?? { section: {}, subsection: {} });
     const seenHeadings = /* @__PURE__ */ new Set();
-    const profiles = structuredClone(inherited?.profiles ?? {}), banxinStyles = structuredClone(inherited?.banxinStyles ?? {});
-    const seenProfiles = /* @__PURE__ */ new Set(), seenBanxinStyles = /* @__PURE__ */ new Set();
+    const profiles = structuredClone(inherited?.profiles ?? {}), banxinStyles = structuredClone(inherited?.banxinStyles ?? {}), fishtailStyles = structuredClone(inherited?.fishtailStyles ?? {});
+    const seenProfiles = /* @__PURE__ */ new Set(), seenBanxinStyles = /* @__PURE__ */ new Set(), seenFishtailStyles = /* @__PURE__ */ new Set();
     const seenLayouts = /* @__PURE__ */ new Set();
     let sawFontSetup = false, sawTitlePageSetup = false, sawMeipiSetup = false, sawSidetextSetup = false, sawSidenoteSetup = false;
     let activeReverseRows = layoutSetup?.grid?.reserveRows ?? reserveRows;
@@ -9232,6 +10034,31 @@ ${getLineText(lines[cursor])}`;
         index = parsedMetadata.endIndex;
         continue;
       }
+      if (isFishtailSetupLine(rawLine)) {
+        if (sawRenderableContent) {
+          throw createSyntaxError("\\setup[fishtail] must appear before all paragraph content.", index + 1);
+        }
+        const named = readNamedSetup(lines, index, "fishtailsetup");
+        if (named.name) {
+          if (named.name === "none" || seenFishtailStyles.has(named.name)) {
+            throw createSyntaxError(`Duplicate or reserved fishtail definition "${named.name}".`, index + 1);
+          }
+          seenFishtailStyles.add(named.name);
+          fishtailStyles[named.name] = parseFishtailSpecDirectives(named.content, index + 1);
+          index = named.endIndex;
+          continue;
+        }
+        const parsedMap = parseFishtailSetupDirectives(named.content, index + 1);
+        for (const [ftName, ftSpec] of Object.entries(parsedMap)) {
+          if (seenFishtailStyles.has(ftName)) {
+            throw createSyntaxError(`Duplicate fishtail definition "${ftName}".`, index + 1);
+          }
+          seenFishtailStyles.add(ftName);
+          fishtailStyles[ftName] = ftSpec;
+        }
+        index = named.endIndex;
+        continue;
+      }
       if (isBanxinSetupLine(rawLine)) {
         const named = readNamedSetup(lines, index, "banxinsetup");
         if (named.name) {
@@ -9341,6 +10168,10 @@ ${getLineText(lines[cursor])}`;
       for (const name of ["default", ...Object.keys(profiles)]) resolvePresentation(presentationDocument, name);
       for (const node of segments) if (node.type === "ProfileChange" && node.name !== "default" && !Object.hasOwn(profiles, node.name)) throw createSyntaxError(`Unknown profile "${node.name}".`, node.lineNumber);
       validateFonts(banxinStyles);
+      for (const ftSpec of Object.values(fishtailStyles)) validateFishtailSpec(ftSpec, 1, fishtailStyles);
+      validateBanxinTailReferences(banxinSetup, fishtailStyles, 1);
+      for (const bs of Object.values(banxinStyles)) validateBanxinTailReferences(bs, fishtailStyles, 1);
+      for (const prof of Object.values(profiles)) validateBanxinTailReferences(prof.banxinOverrides, fishtailStyles, 1);
       for (const settings of [...Object.values(headingDefaults), ...Object.values(headingStyles.section), ...Object.values(headingStyles.subsection)]) if (settings.heading) validateFonts(validateHeadingTemplate(settings.heading, 1).children);
       validateFonts(children);
       validateFonts(activeText);
@@ -9405,8 +10236,9 @@ ${getLineText(lines[cursor])}`;
     }
     return {
       syntax: "ctex-v1",
-      contentKind: sawRenderableContent ? "renderable" : sawFormatting ? "formatting" : sawFontSetup || sawGeometry || sawMetadata || sawBanxinSetup || sawTitlePageSetup || sawMeipiSetup || sawSidetextSetup || sawSidenoteSetup || seenLayouts.size || seenHeadings.size || seenProfiles.size || seenBanxinStyles.size || seenMeipis.size || seenSidetexts.size || seenSidenotes.size ? "configuration" : "empty",
+      contentKind: sawRenderableContent ? "renderable" : sawFormatting ? "formatting" : sawFontSetup || sawGeometry || sawMetadata || sawBanxinSetup || sawTitlePageSetup || sawMeipiSetup || sawSidetextSetup || sawSidenoteSetup || seenLayouts.size || seenHeadings.size || seenProfiles.size || seenBanxinStyles.size || seenFishtailStyles.size || seenMeipis.size || seenSidetexts.size || seenSidenotes.size ? "configuration" : "empty",
       ...Object.keys(profiles).length || Object.keys(banxinStyles).length ? { profiles, banxinStyles } : {},
+      ...Object.keys(fishtailStyles).length ? { fishtailStyles } : {},
       ...Object.keys(headingDefaults).length || Object.values(headingStyles).some((v) => Object.keys(v).length) ? { headingDefaults, headingStyles } : {},
       ...fontSetup ? { fontSetup } : {},
       ...layoutSetup || Object.keys(layouts).length ? { layoutSetup: layoutSetup ?? {}, layouts } : {},
@@ -12164,11 +12996,15 @@ ${getLineText(lines[cursor])}`;
       if (initial) pageMode = initial.mode;
       let banxinSetup = documentModel.banxinSetup ?? null;
       if (banxinSetup) {
-        banxinSetup = { ...banxinSetup, text: Object.fromEntries(["full", "half"].map((kind) => [kind, {
-          font: getTokenTextFont2(kind),
-          size: getBaseTokenFontSize2(kind, true),
-          ...banxinSetup.text?.[kind]
-        }])) };
+        banxinSetup = {
+          ...banxinSetup,
+          ...documentModel.fishtailStyles ? { fishtailStyles: documentModel.fishtailStyles } : {},
+          text: Object.fromEntries(["full", "half"].map((kind) => [kind, {
+            font: getTokenTextFont2(kind),
+            size: getBaseTokenFontSize2(kind, true),
+            ...banxinSetup.text?.[kind]
+          }]))
+        };
       }
       let borderFromReserveRows = documentModel.layoutSetup ? initial.borderFromReserveRows : Boolean(options.borderFromReserveRows);
       const pageFrameHeight = borderFromReserveRows ? GRID_CONFIG.totalRows * GRID_CONFIG.cellHeight : (GRID_CONFIG.totalRows - GRID_CONFIG.frameStartRow) * GRID_CONFIG.cellHeight;
@@ -12429,7 +13265,7 @@ ${getLineText(lines[cursor])}`;
   };
 
   // engine/scene/decorations/flower_contour.js
-  var import_clipper_lib = __toESM(require_clipper(), 1);
+  var import_clipper_lib2 = __toESM(require_clipper(), 1);
   var radius = 1.4225;
   var apex = 2.442;
   var left = [];
@@ -12449,18 +13285,18 @@ ${getLineText(lines[cursor])}`;
   var solidBody = integerPath([...contour, [6, 3], [0, 3]]);
   var bounds = integerPath([[0, 0], [6, 0], [6, 3], [0, 3]]);
   function buffer(distance) {
-    const offset = new import_clipper_lib.default.ClipperOffset(2, precision * 1e-4);
-    offset.AddPath(centerline, import_clipper_lib.default.JoinType.jtRound, import_clipper_lib.default.EndType.etOpenButt);
+    const offset = new import_clipper_lib2.default.ClipperOffset(2, precision * 1e-4);
+    offset.AddPath(centerline, import_clipper_lib2.default.JoinType.jtRound, import_clipper_lib2.default.EndType.etOpenButt);
     const result = [];
     offset.Execute(result, distance * precision);
     return result;
   }
   function clip(subject, clips, operation) {
-    const engine = new import_clipper_lib.default.Clipper();
-    engine.AddPaths(subject, import_clipper_lib.default.PolyType.ptSubject, true);
-    engine.AddPaths(clips, import_clipper_lib.default.PolyType.ptClip, true);
+    const engine = new import_clipper_lib2.default.Clipper();
+    engine.AddPaths(subject, import_clipper_lib2.default.PolyType.ptSubject, true);
+    engine.AddPaths(clips, import_clipper_lib2.default.PolyType.ptClip, true);
     const result = [];
-    engine.Execute(operation, result, import_clipper_lib.default.PolyFillType.pftNonZero, import_clipper_lib.default.PolyFillType.pftNonZero);
+    engine.Execute(operation, result, import_clipper_lib2.default.PolyFillType.pftNonZero, import_clipper_lib2.default.PolyFillType.pftNonZero);
     return result;
   }
   function path(polygons) {
@@ -12470,7 +13306,7 @@ ${getLineText(lines[cursor])}`;
   function createFlowerContourPath(width) {
     const cached = contourCache.get(width);
     if (cached) return cached;
-    const { ctDifference, ctIntersection } = import_clipper_lib.default.ClipType;
+    const { ctDifference, ctIntersection } = import_clipper_lib2.default.ClipType;
     const separator = buffer(width / 2);
     const body = clip(clip([solidBody], separator, ctDifference), [bounds], ctIntersection);
     const outerBand = clip(buffer(width * 1.5), [...separator, solidBody], ctDifference);
@@ -12603,9 +13439,15 @@ ${getLineText(lines[cursor])}`;
     flower: parseFishTailAsset(flower_fishtail_default),
     "flower-solid": parseFishTailAsset(flower_fishtail_default)
   };
-  function getFishTailHeight(width, type) {
-    const asset = fishTailAssets[type];
-    return width * (asset.height / asset.width);
+  function getFishTailHeight(width, typeOrSpec, context = createLayoutContext(), fishtailStyles = null) {
+    if (typeof typeOrSpec === "string" && LEGACY_FISHTAIL_NAMES.has(typeOrSpec)) {
+      const asset = fishTailAssets[typeOrSpec];
+      return width * (asset.height / asset.width);
+    }
+    const spec = resolveFishtailSpec(typeOrSpec, fishtailStyles);
+    if (!spec) return 0;
+    const geom = computeParametricFishtail(spec, width, context.frame.dividerStrokeWidth);
+    return width * (geom.viewHeight / CANONICAL_WIDTH);
   }
   function resolveXiangbiWidth(xiangbi, banxinWidth, context) {
     if (!xiangbi || xiangbi.style === "none") return 0;
@@ -12635,7 +13477,7 @@ ${getLineText(lines[cursor])}`;
       };
     }
     return {
-      tail: typeof part.tail === "string" ? part.tail : "none",
+      tail: typeof part.tail === "string" ? part.tail : part.tail && typeof part.tail === "object" ? structuredClone(part.tail) : "none",
       xiangbi: part.xiangbi && typeof part.xiangbi === "object" ? {
         style: typeof part.xiangbi.style === "string" ? part.xiangbi.style : "none",
         ...Number.isFinite(part.xiangbi.width) ? { width: part.xiangbi.width } : {},
@@ -12661,12 +13503,25 @@ ${getLineText(lines[cursor])}`;
     const parts = Array.from({ length: partCount }, (_value, index) => normalizeBanxinPart(sourceParts[index] ?? fallbackParts[index] ?? {}));
     return {
       ...setup.text ? { text: setup.text } : {},
+      ...setup.fishtailStyles ? { fishtailStyles: setup.fishtailStyles } : {},
       ratios: ratios.slice(0, partCount),
       parts
     };
   }
   function parseTailSpec(tailSpec) {
-    const spec = String(tailSpec || "none").trim();
+    if (!tailSpec || tailSpec === "none") {
+      return {
+        top: false,
+        bottom: false
+      };
+    }
+    if (typeof tailSpec === "object") {
+      return {
+        top: tailSpec.top ?? false,
+        bottom: tailSpec.bottom ?? false
+      };
+    }
+    const spec = String(tailSpec).trim();
     if (!spec || spec === "none") {
       return {
         top: false,
@@ -12679,7 +13534,7 @@ ${getLineText(lines[cursor])}`;
     };
     const parts = spec.split(",").map((part) => part.trim()).filter(Boolean);
     for (const part of parts) {
-      const match = part.match(/^(top|bottom):(black|flower-solid|flower)$/u);
+      const match = part.match(/^(top|bottom):([\p{L}_][\p{L}\p{N}_-]*)$/u);
       if (match) {
         flags[match[1]] = match[2];
       }
@@ -12809,8 +13664,9 @@ ${getLineText(lines[cursor])}`;
       const height = isLast ? box.height - currentTop : box.height * (setup.ratios[index] / totalUnits);
       const tail = parseTailSpec(setup.parts[index]?.tail);
       const xiangbi = setup.parts[index]?.xiangbi ?? { style: "none" };
-      const topTailHeight = tail.top ? getFishTailHeight(box.width, tail.top) : 0;
-      const bottomTailHeight = tail.bottom ? getFishTailHeight(box.width, tail.bottom) : 0;
+      const fishtailStyles = setup.fishtailStyles ?? null;
+      const topTailHeight = tail.top ? getFishTailHeight(box.width, tail.top, context, fishtailStyles) : 0;
+      const bottomTailHeight = tail.bottom ? getFishTailHeight(box.width, tail.bottom, context, fishtailStyles) : 0;
       const bodyTop = currentTop + topTailHeight;
       const bodyHeight = Math.max(height - topTailHeight - bottomTailHeight, 0);
       const xiangbiWidth = resolveXiangbiWidth(xiangbi, box.width, context);
@@ -12844,7 +13700,8 @@ ${getLineText(lines[cursor])}`;
             width: box.width,
             height: topTailHeight,
             type: tail.top,
-            flipped: false
+            flipped: false,
+            ...fishtailStyles ? { fishtailStyles } : {}
           } : null,
           bottom: tail.bottom ? {
             left: 0,
@@ -12852,7 +13709,8 @@ ${getLineText(lines[cursor])}`;
             width: box.width,
             height: bottomTailHeight,
             type: tail.bottom,
-            flipped: true
+            flipped: true,
+            ...fishtailStyles ? { fishtailStyles } : {}
           } : null
         }
       };
@@ -12869,26 +13727,40 @@ ${getLineText(lines[cursor])}`;
   function getBanxinTextEntries(layout, exportMode = false, context = createLayoutContext(), boundsOptions = null) {
     return layout.parts.flatMap((part) => exportMode ? createPartTextEntries(part, true, context, boundsOptions) : part.textEntries);
   }
-  function createFishTailSvgMarkup(box, flipped = false, type = "black", context = createLayoutContext()) {
-    const asset = fishTailAssets[type];
-    const scaleX = box.width / asset.width;
-    const scaleY = box.height / asset.height;
-    const strokeWidth = context.frame.dividerStrokeWidth / scaleY;
-    const markup = type === "flower" || type === "flower-solid" ? asset.markup.replace(
-      /<path[^>]*data-divider-contour="true" d="([^"]+)"\/>/u,
-      (_, originalPath) => {
-        const { body, band } = createFlowerContourPath(strokeWidth);
-        const petals = type === "flower" ? originalPath.slice(originalPath.indexOf("\n")) : "";
-        return `<path fill="currentColor" fill-rule="evenodd" data-divider-contour="true" d="${body} ${petals}"/>
+  function createFishTailSvgMarkup(box, flipped = false, type = "black", context = createLayoutContext(), fishtailStyles = null) {
+    if (typeof type === "string" && LEGACY_FISHTAIL_NAMES.has(type)) {
+      const asset = fishTailAssets[type];
+      const scaleX = box.width / asset.width;
+      const scaleY = box.height / asset.height;
+      const strokeWidth = context.frame.dividerStrokeWidth / scaleY;
+      const markup = type === "flower" || type === "flower-solid" ? asset.markup.replace(
+        /<path[^>]*data-divider-contour="true" d="([^"]+)"\/>/u,
+        (_, originalPath) => {
+          const { body, band } = createFlowerContourPath(strokeWidth);
+          const petals = type === "flower" ? originalPath.slice(originalPath.indexOf("\n")) : "";
+          return `<path fill="currentColor" fill-rule="evenodd" data-divider-contour="true" d="${body} ${petals}"/>
 <path fill="currentColor" fill-rule="nonzero" data-divider-band="true" d="${band}"/>`;
-      }
-    ) : asset.markup;
-    const offset = 0.5 * scaleY;
-    const top = box.top + (flipped ? offset : box.height - offset);
-    return `
+        }
+      ) : asset.markup;
+      const offset = 0.5 * scaleY;
+      const top = box.top + (flipped ? offset : box.height - offset);
+      return `
 <g color="${context.frame.ruleColor ?? THEME_CONFIG.frame}" stroke-width="${strokeWidth}"
    transform="translate(${box.left} ${top}) scale(${scaleX} ${flipped ? scaleY : -scaleY})">
   ${markup}
+</g>
+`.trim();
+    }
+    const resolvedStyles = fishtailStyles ?? box.fishtailStyles ?? null;
+    const spec = resolveFishtailSpec(type, resolvedStyles);
+    if (!spec) return "";
+    const scale = box.width / CANONICAL_WIDTH;
+    const geom = computeParametricFishtail(spec, box.width, context.frame.dividerStrokeWidth);
+    const anchorY = flipped ? box.top + box.height - geom.viewMaxY * scale : box.top + geom.viewMaxY * scale;
+    return `
+<g color="${context.frame.ruleColor ?? THEME_CONFIG.frame}" stroke-width="${geom.strokeWidth}"
+   transform="translate(${box.left} ${anchorY}) scale(${scale} ${flipped ? scale : -scale})">
+  ${geom.markup}
 </g>
 `.trim();
   }
@@ -15314,6 +16186,274 @@ ${indent}];
     };
   }
 
+  // web/js/editor/fishtail_setup_edit.js
+  var RESERVED_FISHTAIL_NAMES = /* @__PURE__ */ new Set([
+    "none",
+    "black",
+    "white",
+    "flower",
+    "flower-solid"
+  ]);
+  function computeLineStarts2(text) {
+    const starts = [0];
+    for (let i = 0; i < text.length; i += 1) {
+      if (text[i] === "\n") {
+        starts.push(i + 1);
+      }
+    }
+    return starts;
+  }
+  function collectTopLevelNames(bodyText) {
+    const names = new Set(RESERVED_FISHTAIL_NAMES);
+    let bracketDepth = 0;
+    let braceDepth = 0;
+    let token = "";
+    const lines = bodyText.split(/\r\n|\r|\n/u);
+    for (const line of lines) {
+      const plain = stripLineComment(line);
+      for (let i = 0; i < plain.length; i += 1) {
+        const ch = plain[i];
+        if (isEscaped(plain, i)) {
+          token = "";
+          continue;
+        }
+        if (ch === "{") {
+          braceDepth += 1;
+          token = "";
+        } else if (ch === "}") {
+          braceDepth = Math.max(0, braceDepth - 1);
+          token = "";
+        } else if (ch === "[" && braceDepth === 0) {
+          if (bracketDepth === 0 && token.trim()) {
+            names.add(token.trim());
+          }
+          bracketDepth += 1;
+          token = "";
+        } else if (ch === "]" && braceDepth === 0) {
+          bracketDepth = Math.max(0, bracketDepth - 1);
+          token = "";
+        } else if (bracketDepth === 0 && braceDepth === 0 && /[\p{L}\p{N}_-]/u.test(ch)) {
+          token += ch;
+        } else if (bracketDepth === 0 && braceDepth === 0 && /\s/u.test(ch)) {
+        } else {
+          token = "";
+        }
+      }
+      token = "";
+    }
+    return names;
+  }
+  function findFishtailSetupBlock(sourceText) {
+    const text = String(sourceText ?? "");
+    const lineStarts = computeLineStarts2(text);
+    const lines = text.split("\n");
+    for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
+      const raw = lines[lineIdx];
+      const plain = stripLineComment(raw);
+      const match = plain.match(/^\s*\\setup\s*\[\s*fishtail\s*\]\s*\[/u);
+      if (!match) continue;
+      const startOffset = lineStarts[lineIdx];
+      const bodyStartOffset = startOffset + match[0].length;
+      let bracketDepth = 1;
+      let braceDepth = 0;
+      let pos = bodyStartOffset;
+      while (pos < text.length && bracketDepth > 0) {
+        const ch = text[pos];
+        if (ch === "%") {
+          const nl = text.indexOf("\n", pos);
+          pos = nl === -1 ? text.length : nl + 1;
+          continue;
+        }
+        if (ch === "\\") {
+          pos += 2;
+          continue;
+        }
+        if (ch === "{") {
+          braceDepth += 1;
+        } else if (ch === "}") {
+          braceDepth = Math.max(0, braceDepth - 1);
+        } else if (ch === "[" && braceDepth === 0) {
+          bracketDepth += 1;
+        } else if (ch === "]" && braceDepth === 0) {
+          bracketDepth -= 1;
+          if (bracketDepth === 0) {
+            const bodyEndOffset = pos;
+            const bodyText = text.slice(bodyStartOffset, bodyEndOffset);
+            return {
+              startOffset,
+              bodyStartOffset,
+              bodyEndOffset,
+              endOffset: pos + 1,
+              existingNames: collectTopLevelNames(bodyText)
+            };
+          }
+        }
+        pos += 1;
+      }
+    }
+    return null;
+  }
+  function findBanxinSetupBlockStart(sourceText) {
+    const text = String(sourceText ?? "");
+    const lineStarts = computeLineStarts2(text);
+    const lines = text.split("\n");
+    for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
+      const plain = stripLineComment(lines[lineIdx]);
+      if (/^\s*\\setup\s*\[\s*banxin\s*\]\s*\[/u.test(plain)) {
+        return lineStarts[lineIdx];
+      }
+    }
+    return null;
+  }
+  function hasFishtailSetupBlock(sourceText) {
+    return findFishtailSetupBlock(sourceText) !== null;
+  }
+  function hasBanxinSetupBlock(sourceText) {
+    return findBanxinSetupBlockStart(sourceText) !== null;
+  }
+  function sanitizeFishtailAlias(rawName) {
+    const cleaned = String(rawName ?? "").trim().replace(/\s+/gu, "-").replace(/[^\p{L}\p{N}_-]/gu, "");
+    return cleaned || "custom";
+  }
+  function makeUniqueFishtailAlias(rawName, existingNames) {
+    const base = sanitizeFishtailAlias(rawName);
+    if (!existingNames.has(base)) return base;
+    let index = 2;
+    while (existingNames.has(`${base}-${index}`)) {
+      index += 1;
+    }
+    return `${base}-${index}`;
+  }
+  function formatNum(value, maxDecimals = 2) {
+    const fixed = Number(value).toFixed(maxDecimals);
+    return fixed.replace(/(\.\d*?[1-9])0+$/u, "$1").replace(/\.0+$/u, "");
+  }
+  function formatFishtailProps(spec = {}) {
+    const shape = SHAPE_DEFAULTS[spec.shape] ? spec.shape : "plain";
+    const defaults = SHAPE_DEFAULTS[shape];
+    const fill = spec.fill === "none" ? "none" : "solid";
+    const noDecorations = shape === "crown" || shape === "vase";
+    const props = [`shape:.${shape};`];
+    if (fill !== "solid") {
+      props.push(`fill:.${fill};`);
+    }
+    let cutout = typeof spec.cutout === "string" ? spec.cutout : "none";
+    if (noDecorations || fill === "solid" && (cutout === "corner-arc" || cutout === "arc")) {
+      cutout = "none";
+    }
+    if (cutout !== "none") {
+      props.push(`cutout:.${cutout};`);
+    }
+    if (spec.topLine === true) {
+      props.push("topline:true;");
+    }
+    if (spec.bottomLine === false) {
+      props.push("bottomline:false;");
+    }
+    const topGap = Number.isFinite(spec.topGap) ? Number(spec.topGap) : 1;
+    const bottomGap = Number.isFinite(spec.bottomGap) ? Number(spec.bottomGap) : 1;
+    const topDiff = Math.abs(topGap - 1) > 5e-3;
+    const botDiff = Math.abs(bottomGap - 1) > 5e-3;
+    if (topDiff || botDiff) {
+      if (Math.abs(topGap - bottomGap) <= 5e-3) {
+        props.push(`gap:${formatNum(topGap, 2)};`);
+      } else {
+        if (topDiff) props.push(`topgap:${formatNum(topGap, 2)};`);
+        if (botDiff) props.push(`bottomgap:${formatNum(bottomGap, 2)};`);
+      }
+    }
+    if (Number.isFinite(spec.high) && Math.abs(Number(spec.high) - defaults.high) > 5e-3) {
+      props.push(`high:${formatNum(spec.high, 2)};`);
+    }
+    if (Number.isFinite(spec.low) && Math.abs(Number(spec.low) - defaults.low) > 5e-3) {
+      props.push(`low:${formatNum(spec.low, 2)};`);
+    }
+    if (SHAPES_WITH_MID.has(shape) && Number.isFinite(spec.mid) && Number.isFinite(defaults.mid) && Math.abs(Number(spec.mid) - defaults.mid) > 5e-3) {
+      props.push(`mid:${formatNum(spec.mid, 2)};`);
+    }
+    if (spec.topCircle && !noDecorations) {
+      const tcObj = typeof spec.topCircle === "object" ? spec.topCircle : {};
+      const radius2 = Number.isFinite(tcObj.radius) ? Number(tcObj.radius) : DEFAULT_TOPCIRCLE_RADIUS;
+      const height = Number.isFinite(tcObj.height) ? Number(tcObj.height) : DEFAULT_TOPCIRCLE_HEIGHT;
+      const customRadius = Math.abs(radius2 - DEFAULT_TOPCIRCLE_RADIUS) > 5e-3;
+      const customHeight = Math.abs(height - DEFAULT_TOPCIRCLE_HEIGHT) > 5e-3;
+      if (customRadius || customHeight) {
+        const inner = [];
+        if (customRadius) inner.push(`radius:${formatNum(radius2, 2)};`);
+        if (customHeight) inner.push(`height:${formatNum(height, 2)};`);
+        props.push(`topcircle[${inner.join(" ")}];`);
+      } else {
+        props.push("topcircle:true;");
+      }
+    }
+    return props;
+  }
+  function buildFishtailEntryLines(alias, spec, indent = "  ") {
+    const props = formatFishtailProps(spec);
+    const bodyLines = props.map((p) => `${indent}  ${p}`).join("\n");
+    const text = `${indent}${alias}[
+${bodyLines}
+${indent}];
+`;
+    return {
+      text,
+      aliasOffsetInEntry: indent.length
+    };
+  }
+  function upsertFishtailSetupEntry(sourceText, entrySpec = {}) {
+    const text = String(sourceText ?? "");
+    const requestedName = entrySpec.name ?? "custom";
+    const spec = entrySpec.spec ?? entrySpec;
+    const block = findFishtailSetupBlock(text);
+    if (block) {
+      const alias2 = makeUniqueFishtailAlias(requestedName, block.existingNames);
+      const entry2 = buildFishtailEntryLines(alias2, spec, "  ");
+      const beforeClose = text.slice(block.bodyStartOffset, block.bodyEndOffset);
+      const needsLeadingNewline = beforeClose.length > 0 && !beforeClose.endsWith("\n");
+      const insertPrefix = needsLeadingNewline ? "\n" : "";
+      const insertion2 = `${insertPrefix}${entry2.text}`;
+      const insertAt2 = block.bodyEndOffset;
+      const nextText2 = text.slice(0, insertAt2) + insertion2 + text.slice(insertAt2);
+      const aliasFrom2 = insertAt2 + insertPrefix.length + entry2.aliasOffsetInEntry;
+      return {
+        nextText: nextText2,
+        alias: alias2,
+        aliasFrom: aliasFrom2,
+        aliasTo: aliasFrom2 + alias2.length,
+        createdBlock: false
+      };
+    }
+    const alias = makeUniqueFishtailAlias(requestedName, RESERVED_FISHTAIL_NAMES);
+    const entry = buildFishtailEntryLines(alias, spec, "  ");
+    const banxinStart = findBanxinSetupBlockStart(text);
+    let insertAt;
+    if (banxinStart !== null) {
+      insertAt = banxinStart;
+    } else {
+      const lines = text.split("\n");
+      let insertLineIdx = 0;
+      while (insertLineIdx < lines.length && /^\s*%/.test(lines[insertLineIdx])) {
+        insertLineIdx += 1;
+      }
+      const lineStarts = computeLineStarts2(text);
+      insertAt = insertLineIdx < lineStarts.length ? lineStarts[insertLineIdx] : text.length;
+    }
+    const needsTrailingGap = insertAt < text.length && text[insertAt] !== "\n";
+    const prefix = insertAt > 0 && text[insertAt - 1] !== "\n" ? "\n" : "";
+    const blockOpen = "\\setup[fishtail][\n";
+    const blockClose = needsTrailingGap ? "]\n\n" : "]\n";
+    const insertion = `${prefix}${blockOpen}${entry.text}${blockClose}`;
+    const nextText = text.slice(0, insertAt) + insertion + text.slice(insertAt);
+    const aliasFrom = insertAt + prefix.length + blockOpen.length + entry.aliasOffsetInEntry;
+    return {
+      nextText,
+      alias,
+      aliasFrom,
+      aliasTo: aliasFrom + alias.length,
+      createdBlock: true
+    };
+  }
+
   // web/js/preview/selection.js
   function previewTextModel(scene) {
     const entries = [], byId = /* @__PURE__ */ new Map(), flows = [];
@@ -15500,7 +16640,7 @@ ${indent}];
       { key: "half", kind: "block", detail: "half slot size" }
     ],
     "banxin>part": [
-      { key: "tail", kind: "scalar", detail: ".none | .flower | .black | .flower-solid" },
+      { key: "tail", kind: "scalar", detail: ".none | .flower | .black | .white | .flower-solid | .flower-white | tail[...]" },
       { key: "xiangbi", kind: "scalar", detail: ".none | .thin | .thick | xiangbi[...]" },
       { key: "full", kind: "block", detail: "full-width slot" },
       { key: "both", kind: "block", detail: "both-side slot" },
@@ -15512,8 +16652,30 @@ ${indent}];
       { key: "width", kind: "scalar", detail: "0.25 .banxin.width | 2 .geometry.outerstroke" }
     ],
     "banxin>part>tail": [
-      { key: "top", kind: "scalar", detail: ".none | .flower | .black | .flower-solid" },
-      { key: "bottom", kind: "scalar", detail: ".none | .flower | .black | .flower-solid" }
+      { key: "top", kind: "scalar", detail: ".none | .flower | .black | .white | .flower-solid | .flower-white | top[...]" },
+      { key: "bottom", kind: "scalar", detail: ".none | .flower | .black | .white | .flower-solid | .flower-white | bottom[...]" },
+      { key: "shape", kind: "scalar", detail: ".plain | .concave | .convex | .crown | .vase | .flower | .flower-concave" },
+      { key: "fill", kind: "scalar", detail: ".solid | .none" },
+      { key: "cutout", kind: "scalar", detail: ".none | .petal | .circles | .circle | .corner-arc | .arc" }
+    ],
+    fishtail: [
+      { key: "base", kind: "scalar", detail: ".preset-or-named-fishtail" },
+      { key: "shape", kind: "scalar", detail: ".plain | .concave | .convex | .crown | .vase | .flower | .flower-concave" },
+      { key: "high", kind: "scalar", detail: "highest point ratio of banxin.width (<= 3.0)" },
+      { key: "low", kind: "scalar", detail: "lowest point ratio of banxin.width (0 = split)" },
+      { key: "mid", kind: "scalar", detail: "middle point (crown/vase/flower/flower-concave)" },
+      { key: "fill", kind: "scalar", detail: ".solid | .none" },
+      { key: "cutout", kind: "scalar", detail: ".none | .petal | .circles | .circle | .corner-arc | .arc" },
+      { key: "topline", kind: "scalar", detail: "true | false" },
+      { key: "bottomline", kind: "scalar", detail: "true | false" },
+      { key: "gap", kind: "scalar", detail: "both line gaps (multiple of dividerstroke or length)" },
+      { key: "topgap", kind: "scalar", detail: "top contour line gap" },
+      { key: "bottomgap", kind: "scalar", detail: "bottom straight line gap" },
+      { key: "topcircle", kind: "block", detail: "top hollow circle [radius; height;]" }
+    ],
+    "fishtail>topcircle": [
+      { key: "radius", kind: "scalar", detail: "circle radius (ratio of banxin.width or length)" },
+      { key: "height", kind: "scalar", detail: "height above top edge/contour (ratio or length)" }
     ],
     "banxin>slot": [
       { key: "text", kind: "scalar", detail: "braced text/meta template" },
@@ -15635,9 +16797,18 @@ ${indent}];
     reserverowplacement: [".inside", ".outside"],
     rulecolor: [".black", ".red", "rgb[${1:0}, ${2:0}, ${3:0}]", "cmyk[${1:0}, ${2:0}, ${3:0}, ${4:0}]"],
     borderstyle: [".all", ".sides", ".single"],
-    tail: [".none", ".flower", ".flower-solid", ".black"],
-    "banxin>part>tail:top": [".none", ".flower", ".flower-solid", ".black"],
-    "banxin>part>tail:bottom": [".none", ".flower", ".flower-solid", ".black"],
+    tail: [".none", ".flower", ".flower-solid", ".flower-white", ".black", ".white"],
+    "banxin>part>tail:top": [".none", ".flower", ".flower-solid", ".flower-white", ".black", ".white"],
+    "banxin>part>tail:bottom": [".none", ".flower", ".flower-solid", ".flower-white", ".black", ".white"],
+    "fishtail:shape": [".plain", ".concave", ".convex", ".crown", ".vase", ".flower", ".flower-concave"],
+    "banxin>part>tail:shape": [".plain", ".concave", ".convex", ".crown", ".vase", ".flower", ".flower-concave"],
+    "fishtail:fill": [".solid", ".none"],
+    "banxin>part>tail:fill": [".solid", ".none"],
+    "fishtail:cutout": [".none", ".petal", ".circles", ".circle", ".corner-arc", ".arc"],
+    "banxin>part>tail:cutout": [".none", ".petal", ".circles", ".circle", ".corner-arc", ".arc"],
+    "fishtail:topline": ["true", "false"],
+    "fishtail:bottomline": ["true", "false"],
+    "fishtail:topcircle": ["true", "false"],
     xiangbi: [".none", ".thin", ".thick"],
     "banxin>part>xiangbi:style": [".none", ".thin", ".thick"],
     "banxin>part>xiangbi:width": [".banxin.width", ".geometry.outerstroke"],
@@ -15909,11 +17080,17 @@ ${indent}];
     }
     const textSchema = resolveTextSubSchema(last, prev);
     if (textSchema) return textSchema;
+    if (squares[0] === "fishtail") {
+      if (last === "topcircle") return "fishtail>topcircle";
+      return "fishtail";
+    }
     if (squares[0] === "banxin" || squares[0] === "profile" && squares.includes("banxin")) {
       if (last === "banxin") return "banxin";
       if (last === "text") return "banxin>text";
       if (last === "part" || /^\d+$/u.test(last) && prev === "part") return "banxin>part";
       if (last === "tail") return "banxin>part>tail";
+      if ((last === "top" || last === "bottom") && prev === "tail") return "fishtail";
+      if (last === "topcircle") return "fishtail>topcircle";
       if (last === "xiangbi") return "banxin>part>xiangbi";
       if ((last === "full" || last === "both" || last === "left" || last === "right") && (prev === "part" || /^\d+$/u.test(prev))) {
         return "banxin>slot";
@@ -16216,8 +17393,8 @@ ${indent}];`);
     setup: {
       syntax: "\\setup[target][...]\n\\setup[target][name][...]",
       body: [
-        "Targets: font, geometry, layout, metadata, banxin, titlepage, meipi, sidetext, sidenote, section, subsection, profile",
-        "Named targets: layout, section, subsection, banxin, meipi, sidetext, sidenote, profile"
+        "Targets: font, geometry, layout, metadata, banxin, fishtail, titlepage, meipi, sidetext, sidenote, section, subsection, profile",
+        "Named targets: layout, section, subsection, banxin, fishtail, meipi, sidetext, sidenote, profile"
       ].join("\n")
     },
     "setup:geometry": {
@@ -16236,6 +17413,13 @@ ${indent}];`);
         "  half[font:; punctuation[...]; annotation[...]; normal[font:; size:;]; small[font:; size:;];];",
         "];"
       ].join("\n"))
+    },
+    "setup:fishtail": {
+      syntax: "\\setup[fishtail][name[...];]\n\\setup[fishtail][name][...]",
+      description: [
+        "Defines reusable parametric banxin fishtail styles referenced via tail:.name or tail[top:.name; bottom:.name;].",
+        formatSchemaFields("fishtail", { topcircle: "fishtail>topcircle" })
+      ].join("\n")
     },
     "setup:banxin": {
       syntax: "\\setup[banxin][...]\n\\setup[banxin][name][...]",
@@ -17842,6 +19026,42 @@ ${formatSchemaFields("font", {}, "  ")}
   }
   function hasFontSetupBlock2(sourceText) {
     return Boolean(hasFontSetupBlock(String(sourceText ?? "")));
+  }
+  function renderFishtailPreview(specJson, banxinWidth = 54, dividerStrokeWidth = 1.25) {
+    let raw = {};
+    try {
+      raw = JSON.parse(String(specJson ?? "{}"));
+    } catch {
+      raw = {};
+    }
+    const spec = resolveFishtailSpec(raw);
+    const w = Number.isFinite(Number(banxinWidth)) && Number(banxinWidth) > 0 ? Number(banxinWidth) : 54;
+    const swPx = Number.isFinite(Number(dividerStrokeWidth)) && Number(dividerStrokeWidth) > 0 ? Number(dividerStrokeWidth) : 1.25;
+    const geom = computeParametricFishtail(spec, w, swPx);
+    return JSON.stringify({
+      strokeWidth: geom.strokeWidth,
+      viewMinY: geom.viewMinY,
+      viewMaxY: geom.viewMaxY,
+      viewHeight: geom.viewHeight,
+      markup: geom.markup,
+      ctexProps: formatFishtailProps(raw)
+    });
+  }
+  function upsertFishtailSetupEntry2(sourceText, entrySpecJson) {
+    let entrySpec = {};
+    try {
+      entrySpec = JSON.parse(String(entrySpecJson ?? "{}"));
+    } catch {
+      entrySpec = {};
+    }
+    const result = upsertFishtailSetupEntry(String(sourceText ?? ""), entrySpec);
+    return JSON.stringify(result);
+  }
+  function hasFishtailSetupBlock2(sourceText) {
+    return Boolean(hasFishtailSetupBlock(String(sourceText ?? "")));
+  }
+  function hasBanxinSetupBlock2(sourceText) {
+    return Boolean(hasBanxinSetupBlock(String(sourceText ?? "")));
   }
   function formatPreviewSelection(entriesJson, startIndex, startOffset, endIndex, endOffset) {
     let entries = [];

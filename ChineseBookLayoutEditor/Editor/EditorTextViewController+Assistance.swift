@@ -118,6 +118,102 @@ extension EditorTextViewController {
         return candidates.first
     }
 
+    // MARK: - Fishtail Setup
+
+    func fishtailSetupTargetDisplayName() async -> String? {
+        if let url = await resolveFishtailSetupTargetURL() {
+            return url.lastPathComponent
+        }
+        return document.state.fileURL?.lastPathComponent ?? "Current document"
+    }
+
+    func applyFishtailSetupSelection(_ request: FishtailSetupEntryRequest) {
+        fishtailSetupTask?.cancel()
+        fishtailSetupTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let targetURL = await self.resolveFishtailSetupTargetURL()
+            guard !Task.isCancelled else { return }
+            if let targetURL,
+               targetURL.standardizedFileURL != self.document.state.fileURL?.standardizedFileURL {
+                do {
+                    try self.document.switchToProjectFile(at: targetURL)
+                } catch {
+                    NSApp.presentError(error)
+                    return
+                }
+            }
+
+            let expectedBufferID = self.document.state.activeBufferID
+            let currentText = self.document.state.text
+            let result: FishtailSetupUpsertResult
+            do {
+                result = try await WoodblockJSEngine.shared.upsertFishtailSetupEntry(
+                    sourceText: currentText,
+                    request: request
+                )
+            } catch {
+                if !Task.isCancelled {
+                    NSApp.presentError(error)
+                }
+                return
+            }
+
+            guard !Task.isCancelled,
+                  self.document.state.activeBufferID == expectedBufferID,
+                  self.textView.string == currentText else {
+                return
+            }
+
+            let fullRange = NSRange(location: 0, length: (currentText as NSString).length)
+            if self.textView.shouldChangeText(in: fullRange, replacementString: result.nextText) {
+                self.textView.replaceCharacters(in: fullRange, with: result.nextText)
+                self.textView.didChangeText()
+                let aliasRange = NSRange(
+                    location: result.aliasFrom,
+                    length: max(0, result.aliasTo - result.aliasFrom)
+                )
+                self.selectAndRevealRange(aliasRange)
+            }
+        }
+    }
+
+    private func resolveFishtailSetupTargetURL() async -> URL? {
+        let candidates = document.state.projectCtexFileURLs()
+        let activeURL = document.state.fileURL?.standardizedFileURL
+        let activeText = textView.string
+        let openContents = document.state.openBufferContentsByCanonicalURL()
+
+        let files = await Self.loadProjectCtexContents(
+            urls: candidates,
+            activeURL: activeURL,
+            activeText: activeText,
+            openContents: openContents
+        )
+        // Priority 1: existing \setup[fishtail] block
+        for item in files {
+            guard !Task.isCancelled else { return nil }
+            if (try? await WoodblockJSEngine.shared.hasFishtailSetupBlock(in: item.content)) == true {
+                return item.url
+            }
+        }
+        // Priority 2: existing \setup[banxin] block (e.g. layouts.ctex)
+        for item in files {
+            guard !Task.isCancelled else { return nil }
+            if (try? await WoodblockJSEngine.shared.hasBanxinSetupBlock(in: item.content)) == true {
+                return item.url
+            }
+        }
+        // Priority 3: main.ctex
+        if let mainURL = candidates.first(where: { $0.lastPathComponent == "main.ctex" }) {
+            return mainURL
+        }
+        // Priority 4: active .ctex file
+        if document.state.isActiveFileCtex, let activeURL {
+            return activeURL
+        }
+        return candidates.first
+    }
+
     private nonisolated static func loadProjectCtexContents(
         urls: [URL],
         activeURL: URL?,

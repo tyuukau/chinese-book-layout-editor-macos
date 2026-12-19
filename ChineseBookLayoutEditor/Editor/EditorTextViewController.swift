@@ -22,6 +22,7 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
     var hoverDwellTask: Task<Void, Never>?
     var hoverRequestID: UInt64 = 0
     var fontSetupTask: Task<Void, Never>?
+    var fishtailSetupTask: Task<Void, Never>?
     var isApplyingCompletion = false
     private var isSwitchingBuffer = false
     private var undoManagersByBufferID: [UUID: UndoManager] = [:]
@@ -50,6 +51,7 @@ final class EditorTextViewController: NSViewController, NSTextViewDelegate {
         completionTask?.cancel()
         hoverDwellTask?.cancel()
         fontSetupTask?.cancel()
+        fishtailSetupTask?.cancel()
         completionController.dismiss()
         hoverController.dismiss()
         if let scrollBoundsObserver {
