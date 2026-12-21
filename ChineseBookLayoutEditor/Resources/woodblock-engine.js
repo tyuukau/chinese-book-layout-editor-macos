@@ -5445,6 +5445,7 @@ var WoodblockEngine = (() => {
     hasBanxinSetupBlock: () => hasBanxinSetupBlock2,
     hasFishtailSetupBlock: () => hasFishtailSetupBlock2,
     hasFontSetupBlock: () => hasFontSetupBlock2,
+    inspectGlyphs: () => inspectGlyphs,
     render: () => render,
     renderFishtailPreview: () => renderFishtailPreview,
     upsertFishtailSetupEntry: () => upsertFishtailSetupEntry2,
@@ -18282,6 +18283,202 @@ ${formatSchemaFields("font", {}, "  ")}
     }
     return Math.max(1, hi + 1);
   }
+  function formatCodePoint2(ch) {
+    const cp = ch?.codePointAt?.(0);
+    if (cp == null) return "";
+    return `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
+  }
+  function queryHostGlyphCoverage(scene, fontDefs, host) {
+    const missingSetByFont = /* @__PURE__ */ new Map();
+    const substitutedSetByFont = /* @__PURE__ */ new Map();
+    let hasCoverageInfo = false;
+    if (typeof host?.checkMissingGlyphs !== "function") {
+      return { missingSetByFont, substitutedSetByFont, hasCoverageInfo };
+    }
+    const uniqueCharsByFont = /* @__PURE__ */ new Map();
+    const collectTextChars = (nodes) => {
+      for (const n of nodes ?? []) {
+        if (n.type === "text" && typeof n.text === "string" && n.font) {
+          let set = uniqueCharsByFont.get(n.font);
+          if (!set) {
+            set = /* @__PURE__ */ new Set();
+            uniqueCharsByFont.set(n.font, set);
+          }
+          for (const ch of n.text) {
+            set.add(ch);
+          }
+        }
+        if (n.children?.length) {
+          collectTextChars(n.children);
+        }
+      }
+    };
+    for (const p of scene?.pages ?? []) {
+      collectTextChars(p.children);
+    }
+    if (uniqueCharsByFont.size === 0) {
+      return { missingSetByFont, substitutedSetByFont, hasCoverageInfo };
+    }
+    const queryObj = {};
+    for (const [fontAlias, charSet] of uniqueCharsByFont.entries()) {
+      queryObj[fontAlias] = Array.from(charSet).join("");
+    }
+    try {
+      const rawMissing = host.checkMissingGlyphs(JSON.stringify(queryObj), JSON.stringify(fontDefs));
+      const parsedMissing = JSON.parse(rawMissing || "{}");
+      for (const [fontAlias, entry] of Object.entries(parsedMissing)) {
+        if (typeof entry === "string") {
+          if (entry.length > 0) {
+            missingSetByFont.set(fontAlias, new Set(Array.from(entry)));
+          }
+        } else if (entry && typeof entry === "object") {
+          hasCoverageInfo = true;
+          if (typeof entry.missing === "string" && entry.missing.length > 0) {
+            missingSetByFont.set(fontAlias, new Set(Array.from(entry.missing)));
+          }
+          if (typeof entry.substituted === "string" && entry.substituted.length > 0) {
+            substitutedSetByFont.set(fontAlias, new Set(Array.from(entry.substituted)));
+          }
+        }
+      }
+    } catch {
+    }
+    return { missingSetByFont, substitutedSetByFont, hasCoverageInfo };
+  }
+  function collectRawInspectorTemplatesByPage(scene, fontDefs, coverage) {
+    const { missingSetByFont, substitutedSetByFont, hasCoverageInfo } = coverage;
+    const subMapByFont = /* @__PURE__ */ new Map();
+    for (const [fontName, fontDef] of Object.entries(fontDefs ?? {})) {
+      const subMap = fontDef?.substitutions;
+      if (subMap && typeof subMap === "object" && Object.keys(subMap).length > 0) {
+        subMapByFont.set(fontName, subMap);
+      }
+    }
+    const hasAnyMissing = [...missingSetByFont.values()].some((s) => s && s.size > 0);
+    const builtRawInspectorByLocalPage = /* @__PURE__ */ new Map();
+    if (!hasAnyMissing && subMapByFont.size === 0) {
+      return builtRawInspectorByLocalPage;
+    }
+    const visitInspectorNodes = (nodes, localIdx) => {
+      for (const node of nodes ?? []) {
+        if (node.type === "text" && typeof node.text === "string" && node.text.length > 0 && node.font) {
+          const missingSet = missingSetByFont.get(node.font);
+          const substitutedSet = substitutedSetByFont.get(node.font);
+          const subMap = subMapByFont.get(node.font);
+          const needsMissing = Boolean(missingSet && missingSet.size > 0);
+          const needsSubs = Boolean(subMap) && (!hasCoverageInfo || Boolean(substitutedSet && substitutedSet.size > 0));
+          if (needsMissing || needsSubs) {
+            const source = node.source ?? null;
+            let bucket = builtRawInspectorByLocalPage.get(localIdx);
+            if (!bucket) {
+              bucket = [];
+              builtRawInspectorByLocalPage.set(localIdx, bucket);
+            }
+            for (const ch of node.text) {
+              if (needsMissing && missingSet.has(ch)) {
+                bucket.push({
+                  kind: "missing",
+                  character: ch,
+                  displayCharacter: "\u3007",
+                  codePoint: formatCodePoint2(ch),
+                  targetCodePoint: null,
+                  font: node.font,
+                  file: source?.file ?? null,
+                  line: Number.isInteger(source?.line) ? source.line : null,
+                  charIndex: Number.isInteger(source?.charIndex) ? source.charIndex : null,
+                  noteKind: source?.noteKind ?? null,
+                  noteIndex: Number.isInteger(source?.noteIndex) ? source.noteIndex : null,
+                  side: source?.side ?? null
+                });
+              } else if (needsSubs && Object.hasOwn(subMap, ch) && (!hasCoverageInfo || substitutedSet.has(ch))) {
+                const target = subMap[ch];
+                if (target && target !== ch) {
+                  bucket.push({
+                    kind: "substitution",
+                    character: ch,
+                    displayCharacter: target,
+                    codePoint: formatCodePoint2(ch),
+                    targetCodePoint: formatCodePoint2(target),
+                    font: node.font,
+                    file: source?.file ?? null,
+                    line: Number.isInteger(source?.line) ? source.line : null,
+                    charIndex: Number.isInteger(source?.charIndex) ? source.charIndex : null,
+                    noteKind: source?.noteKind ?? null,
+                    noteIndex: Number.isInteger(source?.noteIndex) ? source.noteIndex : null,
+                    side: source?.side ?? null
+                  });
+                }
+              }
+            }
+          }
+        }
+        if (node.children?.length) {
+          visitInspectorNodes(node.children, localIdx);
+        }
+      }
+    };
+    (scene?.pages ?? []).forEach((p, idx) => visitInspectorNodes(p.children, idx));
+    return builtRawInspectorByLocalPage;
+  }
+  function createSourceSpanResolver(loadedFiles, activePath, activeText) {
+    const splitLinesByFile = /* @__PURE__ */ new Map();
+    const paragraphOffsetsCache = /* @__PURE__ */ new Map();
+    return (file, line, charIndex, noteKind = null, noteIndex = null, side = null) => {
+      if (!Number.isInteger(line) || line <= 0) return null;
+      const fileKey = String(file || activePath).replaceAll("\\", "/");
+      const fileText = loadedFiles.get(fileKey) ?? (fileKey === activePath ? activeText : null);
+      if (typeof fileText !== "string") return null;
+      const cacheKey = `${fileKey}:${line}`;
+      let cached = paragraphOffsetsCache.get(cacheKey);
+      if (!cached) {
+        let preSplit = splitLinesByFile.get(fileKey);
+        if (!preSplit) {
+          preSplit = splitLinesWithOffsets(fileText);
+          splitLinesByFile.set(fileKey, preSplit);
+        }
+        const spans = scanParagraphSourceSpans(fileText, line, preSplit);
+        const metaEntry2 = spans.body.find((e) => e.isMeta) ?? null;
+        cached = { ...spans, metaEntry: metaEntry2 };
+        paragraphOffsetsCache.set(cacheKey, cached);
+      }
+      let entries;
+      if (noteKind === "meipi" && Number.isInteger(noteIndex)) {
+        entries = cached.meipi[noteIndex] ?? [];
+      } else if (noteKind === "sidenote" && Number.isInteger(noteIndex)) {
+        entries = cached.sidenote[noteIndex] ?? [];
+      } else if (noteKind === "sidetext" && Number.isInteger(noteIndex) && (side === "right" || side === "left")) {
+        entries = cached.sidetext[noteIndex]?.[side] ?? [];
+      } else {
+        entries = cached.body;
+      }
+      if (!entries.length) return null;
+      const metaEntry = noteKind ? null : cached.metaEntry;
+      const entry = Number.isInteger(charIndex) && charIndex >= 0 ? entries[charIndex] ?? metaEntry ?? entries[entries.length - 1] : metaEntry ?? entries[0];
+      if (!entry || !Number.isFinite(entry.from) || !Number.isFinite(entry.to)) return null;
+      return { fileKey, fileText, from: entry.from, to: entry.to };
+    };
+  }
+  function enrichInspectorItemsWithSourceSpans(rawInspectorItems, resolveSourceSpan) {
+    const lineStartsByFile = /* @__PURE__ */ new Map();
+    return rawInspectorItems.map((item) => {
+      let displayLine = item.line ?? null;
+      const span = resolveSourceSpan(item.file, item.line, item.charIndex, item.noteKind, item.noteIndex, item.side);
+      if (span) {
+        let lineStarts = lineStartsByFile.get(span.fileKey);
+        if (!lineStarts) {
+          lineStarts = buildLineStarts(span.fileText);
+          lineStartsByFile.set(span.fileKey, lineStarts);
+        }
+        displayLine = lineNumberForOffset(lineStarts, span.from);
+      }
+      return {
+        ...item,
+        displayLine,
+        from: span?.from ?? null,
+        to: span?.to ?? null
+      };
+    });
+  }
   function render(payloadJson, host, onSuccess, onError) {
     let pdfPreview = false;
     let entryPath = "main.ctex";
@@ -18431,46 +18628,8 @@ ${formatSchemaFields("font", {}, "  ")}
         }
       }
       const utf8Encoder = new TextEncoder();
-      const missingSetByFont = /* @__PURE__ */ new Map();
-      if (typeof host.checkMissingGlyphs === "function") {
-        const uniqueCharsByFont = /* @__PURE__ */ new Map();
-        const collectTextChars = (nodes) => {
-          for (const n of nodes ?? []) {
-            if (n.type === "text" && typeof n.text === "string" && n.font) {
-              let set = uniqueCharsByFont.get(n.font);
-              if (!set) {
-                set = /* @__PURE__ */ new Set();
-                uniqueCharsByFont.set(n.font, set);
-              }
-              for (const ch of n.text) {
-                set.add(ch);
-              }
-            }
-            if (n.children?.length) {
-              collectTextChars(n.children);
-            }
-          }
-        };
-        for (const p of scene.pages) {
-          collectTextChars(p.children);
-        }
-        if (uniqueCharsByFont.size > 0) {
-          const queryObj = {};
-          for (const [fontAlias, charSet] of uniqueCharsByFont.entries()) {
-            queryObj[fontAlias] = Array.from(charSet).join("");
-          }
-          try {
-            const rawMissing = host.checkMissingGlyphs(JSON.stringify(queryObj), JSON.stringify(fontDefs));
-            const parsedMissing = JSON.parse(rawMissing || "{}");
-            for (const [fontAlias, missingStr] of Object.entries(parsedMissing)) {
-              if (typeof missingStr === "string" && missingStr.length > 0) {
-                missingSetByFont.set(fontAlias, new Set(Array.from(missingStr)));
-              }
-            }
-          } catch {
-          }
-        }
-      }
+      const glyphCoverage = queryHostGlyphCoverage(scene, fontDefs, host);
+      const { missingSetByFont, substitutedSetByFont, hasCoverageInfo } = glyphCoverage;
       const resolveTextNode = (n) => {
         if (fontDefs[n.font]?.installed) {
           n.browserFamily = `ctex-font-${n.font}`;
@@ -18479,8 +18638,9 @@ ${formatSchemaFields("font", {}, "  ")}
         if (n.correction == null) n.correction = 0;
         const subMap = fontDefs[n.font]?.substitutions;
         const missingSet = n.font ? missingSetByFont.get(n.font) : null;
+        const substitutedSet = n.font ? substitutedSetByFont.get(n.font) : null;
         if (typeof n.text === "string") {
-          const needsSubs = Boolean(subMap && !n.substitutions?.length);
+          const needsSubs = Boolean(subMap && !n.substitutions?.length) && (!hasCoverageInfo || Boolean(substitutedSet && substitutedSet.size > 0));
           const needsMissing = Boolean(missingSet && !n.missingClusters?.length);
           if (needsSubs || needsMissing) {
             const subs = [];
@@ -18490,7 +18650,7 @@ ${formatSchemaFields("font", {}, "  ")}
               if (needsMissing && missingSet.has(ch)) {
                 missingClusters.push(byteOffset);
               }
-              if (needsSubs) {
+              if (needsSubs && (!hasCoverageInfo || substitutedSet.has(ch))) {
                 const target = Object.hasOwn(subMap, ch) ? subMap[ch] : null;
                 if (target) {
                   const fromCp = ch.codePointAt(0);
@@ -18561,80 +18721,7 @@ ${formatSchemaFields("font", {}, "  ")}
       };
       let rawInspectorItems;
       if (pdfPreview) {
-        const formatCP = (ch) => {
-          const cp = ch?.codePointAt?.(0);
-          if (cp == null) return "";
-          return `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
-        };
-        const subMapByFont = /* @__PURE__ */ new Map();
-        for (const [fontName, fontDef] of Object.entries(fontDefs)) {
-          const subMap = fontDef?.substitutions;
-          if (subMap && typeof subMap === "object" && Object.keys(subMap).length > 0) {
-            subMapByFont.set(fontName, subMap);
-          }
-        }
-        const hasAnyMissing = [...missingSetByFont.values()].some((s) => s && s.size > 0);
-        const builtRawInspectorByLocalPage = /* @__PURE__ */ new Map();
-        if (hasAnyMissing || subMapByFont.size > 0) {
-          const visitInspectorNodes = (nodes, localIdx) => {
-            for (const node of nodes ?? []) {
-              if (node.type === "text" && typeof node.text === "string" && node.text.length > 0 && node.font) {
-                const missingSet = missingSetByFont.get(node.font);
-                const subMap = subMapByFont.get(node.font);
-                const needsMissing = Boolean(missingSet && missingSet.size > 0);
-                const needsSubs = Boolean(subMap);
-                if (needsMissing || needsSubs) {
-                  const source = node.source ?? null;
-                  let bucket = builtRawInspectorByLocalPage.get(localIdx);
-                  if (!bucket) {
-                    bucket = [];
-                    builtRawInspectorByLocalPage.set(localIdx, bucket);
-                  }
-                  for (const ch of node.text) {
-                    if (needsMissing && missingSet.has(ch)) {
-                      bucket.push({
-                        kind: "missing",
-                        character: ch,
-                        displayCharacter: "\u3007",
-                        codePoint: formatCP(ch),
-                        targetCodePoint: null,
-                        font: node.font,
-                        file: source?.file ?? null,
-                        line: Number.isInteger(source?.line) ? source.line : null,
-                        charIndex: Number.isInteger(source?.charIndex) ? source.charIndex : null,
-                        noteKind: source?.noteKind ?? null,
-                        noteIndex: Number.isInteger(source?.noteIndex) ? source.noteIndex : null,
-                        side: source?.side ?? null
-                      });
-                    } else if (needsSubs && Object.hasOwn(subMap, ch)) {
-                      const target = subMap[ch];
-                      if (target && target !== ch) {
-                        bucket.push({
-                          kind: "substitution",
-                          character: ch,
-                          displayCharacter: target,
-                          codePoint: formatCP(ch),
-                          targetCodePoint: formatCP(target),
-                          font: node.font,
-                          file: source?.file ?? null,
-                          line: Number.isInteger(source?.line) ? source.line : null,
-                          charIndex: Number.isInteger(source?.charIndex) ? source.charIndex : null,
-                          noteKind: source?.noteKind ?? null,
-                          noteIndex: Number.isInteger(source?.noteIndex) ? source.noteIndex : null,
-                          side: source?.side ?? null
-                        });
-                      }
-                    }
-                  }
-                }
-              }
-              if (node.children?.length) {
-                visitInspectorNodes(node.children, localIdx);
-              }
-            }
-          };
-          scene.pages.forEach((p, idx) => visitInspectorNodes(p.children, idx));
-        }
+        const builtRawInspectorByLocalPage = collectRawInspectorTemplatesByPage(scene, fontDefs, glyphCoverage);
         const builtSyncByLocalPage = /* @__PURE__ */ new Map();
         const builtSyncAll = collectSceneTextGeometry(scene);
         for (const item of builtSyncAll) {
@@ -18690,61 +18777,8 @@ ${formatSchemaFields("font", {}, "  ")}
         }
         rawInspectorItems = collectSceneInspectorItems(scene);
       }
-      const lineStartsByFile = /* @__PURE__ */ new Map();
-      const splitLinesByFile = /* @__PURE__ */ new Map();
-      const paragraphOffsetsCache = /* @__PURE__ */ new Map();
-      const resolveSourceSpan = (file, line, charIndex, noteKind = null, noteIndex = null, side = null) => {
-        if (!Number.isInteger(line) || line <= 0) return null;
-        const fileKey = String(file || activePath).replaceAll("\\", "/");
-        const fileText = loadedFiles.get(fileKey) ?? (fileKey === activePath ? activeText : null);
-        if (typeof fileText !== "string") return null;
-        const cacheKey = `${fileKey}:${line}`;
-        let cached = paragraphOffsetsCache.get(cacheKey);
-        if (!cached) {
-          let preSplit = splitLinesByFile.get(fileKey);
-          if (!preSplit) {
-            preSplit = splitLinesWithOffsets(fileText);
-            splitLinesByFile.set(fileKey, preSplit);
-          }
-          const spans = scanParagraphSourceSpans(fileText, line, preSplit);
-          const metaEntry2 = spans.body.find((e) => e.isMeta) ?? null;
-          cached = { ...spans, metaEntry: metaEntry2 };
-          paragraphOffsetsCache.set(cacheKey, cached);
-        }
-        let entries;
-        if (noteKind === "meipi" && Number.isInteger(noteIndex)) {
-          entries = cached.meipi[noteIndex] ?? [];
-        } else if (noteKind === "sidenote" && Number.isInteger(noteIndex)) {
-          entries = cached.sidenote[noteIndex] ?? [];
-        } else if (noteKind === "sidetext" && Number.isInteger(noteIndex) && (side === "right" || side === "left")) {
-          entries = cached.sidetext[noteIndex]?.[side] ?? [];
-        } else {
-          entries = cached.body;
-        }
-        if (!entries.length) return null;
-        const metaEntry = noteKind ? null : cached.metaEntry;
-        const entry = Number.isInteger(charIndex) && charIndex >= 0 ? entries[charIndex] ?? metaEntry ?? entries[entries.length - 1] : metaEntry ?? entries[0];
-        if (!entry || !Number.isFinite(entry.from) || !Number.isFinite(entry.to)) return null;
-        return { fileKey, fileText, from: entry.from, to: entry.to };
-      };
-      const inspectorItems = rawInspectorItems.map((item) => {
-        let displayLine = item.line ?? null;
-        const span = resolveSourceSpan(item.file, item.line, item.charIndex, item.noteKind, item.noteIndex, item.side);
-        if (span) {
-          let lineStarts = lineStartsByFile.get(span.fileKey);
-          if (!lineStarts) {
-            lineStarts = buildLineStarts(span.fileText);
-            lineStartsByFile.set(span.fileKey, lineStarts);
-          }
-          displayLine = lineNumberForOffset(lineStarts, span.from);
-        }
-        return {
-          ...item,
-          displayLine,
-          from: span?.from ?? null,
-          to: span?.to ?? null
-        };
-      });
+      const resolveSourceSpan = createSourceSpanResolver(loadedFiles, activePath, activeText);
+      const inspectorItems = enrichInspectorItemsWithSourceSpans(rawInspectorItems, resolveSourceSpan);
       if (pdfPreview) {
         const syncGeometry2 = [];
         const pageMetrics = [];
@@ -18965,6 +18999,66 @@ ${formatSchemaFields("font", {}, "  ")}
         problems.push(formatEngineErrorAsProblem(error, sourceMap, entryPath));
       }
       onSuccess(JSON.stringify({ problems }));
+    }).catch((error) => {
+      const msg = error instanceof Error ? error.message : String(error);
+      onError(msg);
+    });
+  }
+  function inspectGlyphs(payloadJson, host, onSuccess, onError) {
+    Promise.resolve().then(async () => {
+      const input = JSON.parse(payloadJson);
+      const hasProjectRoot = Boolean(input.hasProjectRoot);
+      const entryPath = input.entryPath || "main.ctex";
+      const activePath = input.activePath || "main.ctex";
+      const activeText = input.activeText ?? "";
+      const loadedFiles = /* @__PURE__ */ new Map();
+      const loadFile = makeFileLoader(host, activePath, activeText, hasProjectRoot, loadedFiles);
+      const prepared = await prepareProjectPreview({
+        entryPath: hasProjectRoot ? entryPath : null,
+        sourcePath: activePath,
+        sourceText: activeText,
+        loadFile
+      });
+      const documentModel = parseTextCommandDocument(
+        prepared.sourceText ?? activeText,
+        prepared.inheritedSetup ?? null,
+        { sourceMap: prepared.sourceMap ?? null }
+      );
+      const { context, mode, borderFromReserveRows } = resolveLayoutContext(
+        documentModel,
+        null,
+        "folio",
+        createLayoutContext()
+      );
+      const layoutModel = layoutDocument(documentModel, mode, {
+        context,
+        previewFile: prepared.previewFile ?? null,
+        borderFromReserveRows
+      });
+      const scene = buildScene(layoutModel, {
+        plainText: true,
+        borderMode: false,
+        debug: false,
+        borderFromReserveRows,
+        displayOptions: {},
+        geometry: documentModel.geometry ?? null,
+        skipReadingOrder: true
+      });
+      const fontDefs = scene.fontDefinitions ?? {};
+      const glyphCoverage = queryHostGlyphCoverage(scene, fontDefs, host);
+      const rawByPage = collectRawInspectorTemplatesByPage(scene, fontDefs, glyphCoverage);
+      const rawInspectorItems = [];
+      for (let i = 0; i < (scene.pages?.length ?? 0); i += 1) {
+        const templates = rawByPage.get(i);
+        if (!templates?.length) continue;
+        const pageLabel = `Pg ${i + 1}`;
+        for (const it of templates) {
+          rawInspectorItems.push({ ...it, pageIndex: i, pageLabel });
+        }
+      }
+      const resolveSourceSpan = createSourceSpanResolver(loadedFiles, activePath, activeText);
+      const inspectorItems = enrichInspectorItemsWithSourceSpans(rawInspectorItems, resolveSourceSpan);
+      onSuccess(JSON.stringify({ inspectorItems }));
     }).catch((error) => {
       const msg = error instanceof Error ? error.message : String(error);
       onError(msg);
