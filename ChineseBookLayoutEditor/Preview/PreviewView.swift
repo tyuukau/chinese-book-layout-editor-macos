@@ -87,6 +87,10 @@ struct PreviewToolbarView: View {
 
     private static let zoomPresets: [Double] = [0.1, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0]
 
+    static func zoomMenuLabel(zoom: Double, isAutoFit: Bool) -> String {
+        isAutoFit ? "Fit Width" : "\(Int(round(zoom * 100)))%"
+    }
+
     var body: some View {
         HStack(spacing: 8) {
             HStack(spacing: 6) {
@@ -94,7 +98,7 @@ struct PreviewToolbarView: View {
                     Button {
                         navigateToPage(state.currentPage - 1)
                     } label: {
-                        Image(systemName: "arrow.up.document")
+                        Image(systemName: "chevron.up")
                     }
                     .buttonStyle(.accessoryBar)
                     .controlSize(.small)
@@ -104,7 +108,7 @@ struct PreviewToolbarView: View {
                     Button {
                         navigateToPage(state.currentPage + 1)
                     } label: {
-                        Image(systemName: "arrow.down.document")
+                        Image(systemName: "chevron.down")
                     }
                     .buttonStyle(.accessoryBar)
                     .controlSize(.small)
@@ -166,39 +170,42 @@ struct PreviewToolbarView: View {
                 }
 
                 Menu {
-                    ForEach(Self.zoomPresets, id: \.self) { preset in
-                        Button("\(Int(round(preset * 100)))%") {
-                            state.isPreviewAutoScaling = false
-                            state.previewZoom = preset
+                    Button {
+                        state.setPreviewAutoFit(true)
+                    } label: {
+                        if state.isPreviewAutoScaling {
+                            Label("Fit Width", systemImage: "checkmark")
+                        } else {
+                            Text("Fit Width")
                         }
                     }
+                    .disabled(!state.hasPreviewPages)
+
                     Divider()
-                    Toggle(
-                        "Auto Fit",
-                        isOn: Binding(
-                            get: { state.isPreviewAutoScaling },
-                            set: { state.setPreviewAutoFit($0) }
-                        )
-                    )
+
+                    ForEach(Self.zoomPresets, id: \.self) { preset in
+                        let isSelected = !state.isPreviewAutoScaling && abs(state.previewZoom - preset) < 0.005
+                        Button {
+                            state.isPreviewAutoScaling = false
+                            state.previewZoom = preset
+                        } label: {
+                            if isSelected {
+                                Label("\(Int(round(preset * 100)))%", systemImage: "checkmark")
+                            } else {
+                                Text("\(Int(round(preset * 100)))%")
+                            }
+                        }
+                    }
                 } label: {
-                    Text("\(Int(round(state.previewZoom * 100)))%")
+                    Text(Self.zoomMenuLabel(zoom: state.previewZoom, isAutoFit: state.isPreviewAutoScaling))
                         .font(.system(size: 11))
                         .monospacedDigit()
-                        .frame(minWidth: 30)
+                        .frame(minWidth: 44)
                 }
                 .menuStyle(.button)
                 .controlSize(.small)
                 .fixedSize()
-                .help("Choose Zoom Level")
-
-                NativeAutoFitCheckbox(
-                    isOn: state.isPreviewAutoScaling,
-                    isEnabled: state.hasPreviewPages
-                ) { enabled in
-                    state.setPreviewAutoFit(enabled)
-                }
-                .fixedSize()
-                .padding(.leading, 2)
+                .help("Choose Zoom Level (Fit Width: ⌥⌘9)")
             }
 
             Divider()
@@ -276,53 +283,5 @@ struct PreviewToolbarView: View {
             pageInputText = "\(state.currentPage)"
         }
         isPageFieldFocused = false
-    }
-}
-
-/// Native AppKit `NSButton` checkbox for toggling `PDFView.autoScales` in `preview-accessory`.
-private struct NativeAutoFitCheckbox: NSViewRepresentable {
-    let isOn: Bool
-    let isEnabled: Bool
-    let onToggle: (Bool) -> Void
-
-    final class Coordinator: NSObject {
-        var onToggle: (Bool) -> Void
-        init(onToggle: @escaping (Bool) -> Void) {
-            self.onToggle = onToggle
-        }
-
-        @objc func handleClick(_ sender: NSButton) {
-            onToggle(sender.state == .on)
-        }
-    }
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(onToggle: onToggle)
-    }
-
-    func makeNSView(context: Context) -> NSButton {
-        let button = NSButton(
-            checkboxWithTitle: "Auto Fit",
-            target: context.coordinator,
-            action: #selector(Coordinator.handleClick(_:))
-        )
-        button.controlSize = .small
-        button.font = .systemFont(ofSize: 11)
-        button.toolTip = "Automatically Resize to Fit Width (⌥⌘9)"
-        button.setContentHuggingPriority(.required, for: .horizontal)
-        button.state = isOn ? .on : .off
-        button.isEnabled = isEnabled
-        return button
-    }
-
-    func updateNSView(_ nsView: NSButton, context: Context) {
-        context.coordinator.onToggle = onToggle
-        let targetState: NSControl.StateValue = isOn ? .on : .off
-        if nsView.state != targetState {
-            nsView.state = targetState
-        }
-        if nsView.isEnabled != isEnabled {
-            nsView.isEnabled = isEnabled
-        }
     }
 }

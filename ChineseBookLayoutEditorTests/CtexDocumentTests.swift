@@ -1532,8 +1532,16 @@ final class CtexDocumentTests: XCTestCase {
         windowController.fitPreviewToWidth(nil)
         XCTAssertTrue(document.state.isPreviewAutoScaling)
         XCTAssertEqual(document.state.previewZoom, 1.0, accuracy: 0.01)
+        XCTAssertEqual(
+            PreviewToolbarView.zoomMenuLabel(zoom: document.state.previewZoom, isAutoFit: document.state.isPreviewAutoScaling),
+            "Fit Width"
+        )
         windowController.zoomOutPreview(nil)
         XCTAssertFalse(document.state.isPreviewAutoScaling)
+        XCTAssertEqual(
+            PreviewToolbarView.zoomMenuLabel(zoom: 1.5, isAutoFit: false),
+            "150%"
+        )
 
         windowController.togglePreviewDebugOverlays(nil)
         XCTAssertTrue(document.state.previewDebugOptions.enabled)

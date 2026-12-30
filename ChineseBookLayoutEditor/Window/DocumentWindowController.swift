@@ -897,7 +897,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
             return StandardToolbarItemSpec(
                 label: "Export", paletteLabel: "Export PDF",
                 toolTip: "Export book layout as PDF (⇧⌘E)",
-                symbolName: "arrow.down.doc", action: #selector(exportPDF(_:))
+                symbolName: "square.and.arrow.up", action: #selector(exportPDF(_:))
             )
         case ToolbarItemID.togglePreview:
             return StandardToolbarItemSpec(
