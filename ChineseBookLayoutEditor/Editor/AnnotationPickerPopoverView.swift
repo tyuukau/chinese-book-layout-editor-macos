@@ -263,7 +263,7 @@ struct AnnotationPickerPopoverView: View {
     }
 }
 
-private enum AnnotationSVGLoader {
+enum AnnotationSVGLoader {
     private static let fileMap: [String: String] = [
         "oc": "outlined-circle",
         "fc": "filled-circle",
@@ -304,14 +304,6 @@ private enum AnnotationSVGLoader {
     @MainActor
     private static var cache: [String: NSImage] = [:]
 
-    private static var submoduleAnnotationsDir: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent() // Editor
-            .deletingLastPathComponent() // ChineseBookLayoutEditor
-            .deletingLastPathComponent() // repo root
-            .appendingPathComponent("chinese-book-layout-editor/assets/annotations", isDirectory: true)
-    }
-
     @MainActor
     static func image(for id: String) -> NSImage? {
         if let cached = cache[id] {
@@ -319,20 +311,10 @@ private enum AnnotationSVGLoader {
         }
 
         let loaded: NSImage?
-        if let filename = fileMap[id] {
-            var resolvedURL = Bundle.main.url(forResource: filename, withExtension: "svg", subdirectory: "annotations")
-            if resolvedURL == nil,
-               ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-                || Bundle.main.bundlePath.contains("/DerivedData/") {
-                resolvedURL = submoduleAnnotationsDir.appendingPathComponent("\(filename).svg")
-            }
-            if let url = resolvedURL,
-               let rawSVG = try? String(contentsOf: url, encoding: .utf8) {
-                let paddedSVG = padSVGViewBox(rawSVG, fraction: 0.10)
-                loaded = paddedSVG.data(using: .utf8).flatMap { NSImage(data: $0) }
-            } else {
-                loaded = nil
-            }
+        if let filename = fileMap[id],
+           let rawSVG = CtexLanguageMetadata.annotationSVGs[filename] {
+            let paddedSVG = padSVGViewBox(rawSVG, fraction: 0.10)
+            loaded = paddedSVG.data(using: .utf8).flatMap { NSImage(data: $0) }
         } else if let inner = inlineSVGs[id] {
             let markup = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">"# + inner + "</svg>"
             loaded = markup.data(using: .utf8).flatMap { NSImage(data: $0) }

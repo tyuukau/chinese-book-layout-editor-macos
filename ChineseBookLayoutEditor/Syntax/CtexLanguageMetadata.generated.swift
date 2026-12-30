@@ -180,6 +180,26 @@ enum CtexLanguageMetadata {
     static let defaultTopCircleRadius: Double = 0.09166666666666667
     static let defaultTopCircleHeight: Double = 0.09999999999999999
 
+    /// Annotation mark SVGs synced from `assets/annotations/*.svg`.
+    static let annotationSVGs: [String: String] = [
+        "bullseye": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 225 224\">\n  <circle cx=\"112.5\" cy=\"112\" r=\"95\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"22\"/>\n  <circle cx=\"112.5\" cy=\"112\" r=\"46\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"22\"/>\n</svg>",
+        "filled-circle": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 225 224\">\n  <path d=\"M625 306Q625 260 592 227Q558 194 512 194Q465 194 432 226Q400 259 400 306Q400 352 432 385Q465 418 512 418Q558 418 592 385Q625 352 625 306Z\" transform=\"translate(-400 418) scale(1 -1)\" fill=\"currentColor\"/>\n</svg>",
+        "filled-diamond": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 225 224\">\n  <polygon points=\"112.5,4 220.5,112 112.5,220 4.5,112\" fill=\"currentColor\"/>\n</svg>",
+        "filled-sesame": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 202.083 225\">\n  <path d=\"M587 260Q587 236 574 220Q562 203 541 203Q507 203 488 269Q468 345 416 381Q393 397 393 400Q393 419 411 419Q422 419 459 405Q495 392 510 383Q587 338 587 260Z\" transform=\"scale(1.041667) translate(-393 419) scale(1 -1)\" fill=\"currentColor\"/>\n</svg>",
+        "filled-square": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 225 224\">\n  <rect x=\"20.5\" y=\"20\" width=\"184\" height=\"184\" fill=\"currentColor\"/>\n</svg>",
+        "filled-triangle": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 225 224\">\n  <polygon points=\"112.5,14 217.5,206 7.5,206\" fill=\"currentColor\"/>\n</svg>",
+        "fisheye": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 225 224\">\n  <circle cx=\"112.5\" cy=\"112\" r=\"95\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"24\"/>\n  <circle cx=\"112.5\" cy=\"112\" r=\"46\" fill=\"currentColor\"/>\n</svg>",
+        "half-circle-left": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 225 224\">\n  <path d=\"M112.5,21 A91,91 0 0,0 112.5,203\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"42\" stroke-linecap=\"round\"/>\n</svg>",
+        "half-circle-right": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 225 224\">\n  <path d=\"M112.5,21 A91,91 0 0,1 112.5,203\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"42\" stroke-linecap=\"round\"/>\n</svg>",
+        "half-filled-left": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 225 224\">\n  <path d=\"M112.5,0 A112,112 0 1,0 112.5,224 A112,112 0 1,0 112.5,0 Z M112.5,42 A70,70 0 0,1 112.5,182 Z\" fill-rule=\"evenodd\" fill=\"currentColor\"/>\n</svg>",
+        "half-filled-right": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 225 224\">\n  <path d=\"M112.5,0 A112,112 0 1,0 112.5,224 A112,112 0 1,0 112.5,0 Z M112.5,42 A70,70 0 0,0 112.5,182 Z\" fill-rule=\"evenodd\" fill=\"currentColor\"/>\n</svg>",
+        "outlined-circle": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 225 224\">\n  <path d=\"M625 306Q625 260 592 227Q558 194 512 194Q465 194 432 226Q400 259 400 306Q400 352 432 385Q465 418 512 418Q558 418 592 385Q625 352 625 306ZM583 306Q583 335 562 355Q542 376 513 376Q483 376 463 355Q443 335 443 306Q443 277 463 257Q483 236 513 236Q542 236 562 257Q583 277 583 306Z\" transform=\"translate(-400 418) scale(1 -1)\" fill=\"currentColor\"/>\n</svg>",
+        "outlined-diamond": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 225 224\">\n  <path d=\"M112.5,4 L220.5,112 L112.5,220 L4.5,112 Z M112.5,55 L55.5,112 L112.5,169 L169.5,112 Z\" fill-rule=\"evenodd\" fill=\"currentColor\"/>\n</svg>",
+        "outlined-sesame": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 202.083 225\">\n  <path d=\"M587 260Q587 236 574 220Q562 203 541 203Q507 203 488 269Q468 345 416 381Q393 397 393 400Q393 419 411 419Q422 419 459 405Q495 392 510 383Q587 338 587 260Z\" transform=\"scale(1.041667) translate(-393 419) scale(1 -1)\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"42\" stroke-linejoin=\"round\"/>\n</svg>",
+        "outlined-square": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 225 224\">\n  <path d=\"M20.5,20 H204.5 V204 H20.5 Z M56.5,56 V168 H168.5 V56 Z\" fill-rule=\"evenodd\" fill=\"currentColor\"/>\n</svg>",
+        "outlined-triangle": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 225 224\">\n  <polygon points=\"112.5,24 204,192 21,192\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"32\" stroke-linejoin=\"round\"/>\n</svg>",
+    ]
+
     /// Escaped regex alternation helper (longest-first to avoid prefix shadowing).
     static func regexAlternation(_ items: [String]) -> String {
         items

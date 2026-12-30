@@ -161,4 +161,18 @@ final class SubmoduleSyncAuditTests: XCTestCase {
             "Unexpected CTEX diagnostics errors: \(errors.map(\.message).joined(separator: "; "))"
         )
     }
+
+    @MainActor
+    func testAllAnnotationPickerSVGsLoadFromEmbeddedMetadata() {
+        let allGlyphIDs = AnnotationPickerPopoverView.sideMarks
+            + ["hcl", "hcr"]
+            + AnnotationPickerPopoverView.lineMarks
+            + AnnotationPickerPopoverView.boxMarks
+
+        for glyphID in allGlyphIDs {
+            let img = AnnotationSVGLoader.image(for: glyphID)
+            XCTAssertNotNil(img, "AnnotationSVGLoader returned nil for mark '\(glyphID)'")
+            XCTAssertGreaterThan(img?.size.width ?? 0, 0, "Zero-width SVG image for mark '\(glyphID)'")
+        }
+    }
 }
