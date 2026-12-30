@@ -12,15 +12,18 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 if [[ -z "${ENGINE_ROOT:-}" ]]; then
-  if [[ -d "${APP_ROOT}/../chinese-book-layout-editor" ]]; then
-    ENGINE_ROOT="$(cd "${APP_ROOT}/../chinese-book-layout-editor" && pwd)"
-  elif [[ -d "${APP_ROOT}/chinese-book-layout-editor" ]]; then
+  if [[ -d "${APP_ROOT}/chinese-book-layout-editor" ]]; then
     ENGINE_ROOT="$(cd "${APP_ROOT}/chinese-book-layout-editor" && pwd)"
+  elif [[ -d "${APP_ROOT}/../chinese-book-layout-editor" ]]; then
+    ENGINE_ROOT="$(cd "${APP_ROOT}/../chinese-book-layout-editor" && pwd)"
   else
-    echo "Error: Could not locate chinese-book-layout-editor (checked sibling and submodule)." >&2
+    echo "Error: Could not locate chinese-book-layout-editor (checked submodule and sibling)." >&2
     exit 1
   fi
 fi
+
+ENGINE_SHA="$(git -C "${ENGINE_ROOT}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+echo "==> Engine root: ${ENGINE_ROOT} (${ENGINE_SHA})"
 
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-15.0}"
 
@@ -237,10 +240,18 @@ if [[ -n "${EXPORT_WORKER_DIR}" ]]; then
   exit 0
 fi
 
-# Piece 2: Compile JS woodblock-engine.js
+# Piece 2: Compile JS woodblock-engine.js & sync CTEX metadata Swift constants
 if [[ "$SKIP_JS" -eq 0 ]]; then
-  echo "==> [2/3] Bundling JS woodblock-engine.js..."
-  npm --prefix "${ENGINE_ROOT}" run build:woodblock-engine
+  echo "==> [2/3] Bundling JS woodblock-engine.js & syncing CTEX metadata..."
+  if [[ ! -d "${ENGINE_ROOT}/node_modules" ]]; then
+    echo "==> Installing engine JS dependencies (npm ci)..."
+    npm --prefix "${ENGINE_ROOT}" ci
+  fi
+  npm --prefix "${ENGINE_ROOT}" run build:woodblock-engine -- \
+    --outfile="${APP_ROOT}/ChineseBookLayoutEditor/Resources/woodblock-engine.js"
+  node "${APP_ROOT}/scripts/sync-ctex-metadata.mjs" \
+    "${ENGINE_ROOT}" \
+    "${APP_ROOT}/ChineseBookLayoutEditor/Syntax/CtexLanguageMetadata.generated.swift"
 fi
 
 # Piece 3: Compile Swift app (or run tests)

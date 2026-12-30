@@ -31,40 +31,13 @@ enum FishtailSVGImageBuilder {
     }
 }
 
-// MARK: - Shape, Cutout & Preset Metadata
+// MARK: - Shape, Cutout & Preset Metadata (Synced from CtexLanguageMetadata)
 
-private struct FishtailShapeMeta {
-    let id: String
-    let high: Double
-    let low: Double
-    let mid: Double?
-    var supportsDecorations: Bool { id != "crown" && id != "vase" }
-}
+private typealias FishtailShapeMeta = FishtailShapeSpec
+private typealias FishtailCutoutMeta = FishtailCutoutSpec
 
-private let fishtailShapes: [FishtailShapeMeta] = [
-    FishtailShapeMeta(id: "plain", high: 0.50, low: 1.0 / 6.0, mid: nil),
-    FishtailShapeMeta(id: "concave", high: 0.50, low: 1.0 / 6.0, mid: nil),
-    FishtailShapeMeta(id: "convex", high: 0.50, low: 1.0 / 6.0, mid: nil),
-    FishtailShapeMeta(id: "crown", high: 2.9 / 6.0, low: 1.0 / 6.0, mid: 2.06 / 6.0),
-    FishtailShapeMeta(id: "vase", high: 4.1 / 6.0, low: 0.85 / 6.0, mid: 2.35 / 6.0),
-    FishtailShapeMeta(id: "flower", high: 2.5605 / 6.0, low: 0.558 / 6.0, mid: 1.4225 / 6.0),
-    FishtailShapeMeta(id: "flower-concave", high: 2.88 / 6.0, low: 0.7 / 6.0, mid: 1.66 / 6.0),
-]
-
-private struct FishtailCutoutMeta {
-    let id: String
-    let label: String
-    let hollowOnly: Bool
-}
-
-private let fishtailCutouts: [FishtailCutoutMeta] = [
-    FishtailCutoutMeta(id: "none", label: "None", hollowOnly: false),
-    FishtailCutoutMeta(id: "petal", label: "Petal", hollowOnly: false),
-    FishtailCutoutMeta(id: "circles", label: "3 Circles", hollowOnly: false),
-    FishtailCutoutMeta(id: "circle", label: "Circle", hollowOnly: false),
-    FishtailCutoutMeta(id: "corner-arc", label: "Corner Arc", hollowOnly: true),
-    FishtailCutoutMeta(id: "arc", label: "Arc", hollowOnly: true),
-]
+private let fishtailShapes: [FishtailShapeMeta] = CtexLanguageMetadata.fishtailShapes
+private let fishtailCutouts: [FishtailCutoutMeta] = CtexLanguageMetadata.fishtailCutouts
 
 private struct FishtailQuickPreset {
     let id: String
@@ -87,8 +60,8 @@ private let fishtailPresets: [FishtailQuickPreset] = [
     FishtailQuickPreset(id: "split", label: "split", defaultName: "split-tail", shape: "plain", fill: "solid", cutout: "none", topLine: false, bottomLine: true, lowOverride: 0.0),
 ]
 
-private let defaultTopCircleRadius: Double = 0.55 / 6.0
-private let defaultTopCircleHeight: Double = 0.6 / 6.0
+private let defaultTopCircleRadius: Double = CtexLanguageMetadata.defaultTopCircleRadius
+private let defaultTopCircleHeight: Double = CtexLanguageMetadata.defaultTopCircleHeight
 
 // MARK: - AppKit Layout Helpers
 

@@ -19,18 +19,26 @@ private struct CtexCompletionListView: View {
         let theme = model.theme
         ScrollViewReader { proxy in
             ScrollView(.vertical) {
-                LazyVStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 1) {
                     ForEach(Array(model.items.enumerated()), id: \.element.id) { index, item in
                         row(for: item, index: index, theme: theme)
-                            .id(index)
+                            .id(item.id)
                     }
                 }
                 .padding(4)
             }
             .background(Color(nsColor: theme.background.color))
+            .onChange(of: model.items) { _, newItems in
+                hoveredIndex = nil
+                if let first = newItems.first {
+                    proxy.scrollTo(first.id, anchor: .top)
+                }
+            }
             .onChange(of: model.selectedIndex) { _, newIndex in
+                guard newIndex >= 0, newIndex < model.items.count else { return }
+                let targetID = model.items[newIndex].id
                 withAnimation(.easeOut(duration: 0.08)) {
-                    proxy.scrollTo(newIndex, anchor: .center)
+                    proxy.scrollTo(targetID, anchor: .center)
                 }
             }
         }

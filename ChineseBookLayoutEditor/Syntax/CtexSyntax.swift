@@ -26,10 +26,10 @@ enum CtexSyntax {
             pattern: #"(?<![\\.\w-])[A-Za-z][A-Za-z0-9-]*\s*:\s*(\{[^}\\]*\})"#
         ),
 
-        // Structural, preamble, environment & block commands (synced with commands.json)
+        // Structural, preamble, environment & block commands (auto-synced from commands.json)
         SyntaxHighlightRule(
             type: .keywords,
-            pattern: #"\\(?:begin|end|setup|fontsetup|geometry|layoutsetup|metadata|banxinsetup|titlepagesetup|sectionsetup|subsectionsetup|profilesetup|meipisetup|sidetextsetup|sidenotesetup|include|input|juan|section|subsection|titlepage|topbox|col|entry|useprofile|parlayout|image|newpage|newfolio)\b"#
+            pattern: #"\\(?:\#(CtexLanguageMetadata.regexAlternation(CtexLanguageMetadata.keywordCommands)))\b"#
         ),
 
         // Inline & remaining backslash commands
@@ -50,10 +50,10 @@ enum CtexSyntax {
             pattern: #"\\(?:meta|useprofile)\s*\[\s*(\.[\p{L}_][\p{L}\p{N}_-]*)"#
         ),
 
-        // Named definition references after ref-taking keys (font, layout, banxin, section, subsection, preset)
+        // Named definition references after ref-taking keys (auto-synced from commands.json)
         SyntaxHighlightRule(
             type: .variables,
-            pattern: #"(?<![\\.\w-])(?:font|layout|banxin|section|subsection|preset)\s*:\s*(\.[\p{L}_][\p{L}\p{N}_-]*)"#
+            pattern: #"(?<![\\.\w-])(?:\#(CtexLanguageMetadata.regexAlternation(CtexLanguageMetadata.refTakingKeys)))\s*:\s*(\.[\p{L}_][\p{L}\p{N}_-]*)"#
         ),
 
         // Booleans and physical length units
@@ -62,10 +62,10 @@ enum CtexSyntax {
             pattern: #"\b(?:true|false)\b|(?<=\d)(?:pt|mm|cm|px)\b"#
         ),
 
-        // Named color values
+        // Named color values (auto-synced from CtexLanguageMetadata)
         SyntaxHighlightRule(
             type: .values,
-            pattern: #"(?<![\p{L}\p{N}_])(\.(?:black|red|blue|green|amber|purple|gray|grey))(?![\p{L}\p{N}_-])"#
+            pattern: #"(?<![\p{L}\p{N}_])(\.(?:\#(CtexLanguageMetadata.regexAlternation(CtexLanguageMetadata.namedColors))))(?![\p{L}\p{N}_-])"#
         ),
 
         // Hex color values (#RGB, #RRGGBB)

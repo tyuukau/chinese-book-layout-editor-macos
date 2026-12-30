@@ -597,7 +597,7 @@ final class EditorToolsBarView: NSView, NSPopoverDelegate {
     private func scopeItems() -> [CommandPopoverItem] {
         [
             CommandPopoverItem(title: "Brace scope", code: "{ ... }") { [weak self] in self?.onWrapSelection("{", "}") },
-            CommandPopoverItem(title: "Paragraph layout", code: "\\parlayout[...]") { [weak self] in self?.onInsertSnippet("\\parlayout[indent:1;]", 1) },
+            CommandPopoverItem(title: "Paragraph layout", code: "\\parlayout[...]") { [weak self] in self?.onInsertSnippet("\\parlayout[top:1;]", 1) },
             CommandPopoverItem(title: "Text style", code: "\\text[...]") { [weak self] in self?.onInsertSnippet("\\text[full[normal[size:25];];]", 1) }
         ]
     }

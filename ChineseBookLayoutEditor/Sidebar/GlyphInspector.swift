@@ -659,13 +659,9 @@ enum GlyphInspectorAnalyzer {
 
     // MARK: - Body Scanning & CoreText Glyph Check
 
-    private static let nonTextCommands: Set<String> = [
-        "setup", "fontsetup", "geometry", "layoutsetup", "metadata", "banxinsetup",
-        "titlepagesetup", "sectionsetup", "subsectionsetup", "profilesetup",
-        "meipisetup", "sidetextsetup", "sidenotesetup",
-        "input", "include", "useprofile", "parlayout", "image", "meta",
-        "begin", "end", "newpage", "newfolio", "lastcol", "newline", "nuotai", "pushup"
-    ]
+    static var nonTextCommands: Set<String> {
+        CtexLanguageMetadata.nonTextCommands
+    }
 
     private static func scanBodyGlyphs(
         in text: String,

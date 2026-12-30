@@ -92,10 +92,10 @@ struct AnnotationPickerPopoverView: View {
     @State private var selectedLineSide: AnnotationLineSide = .auto
     @State private var hoveredKey: String?
 
-    private let sideMarks = ["oc", "fc", "os", "fs", "fe", "be", "ot", "ft", "od", "fd", "osq", "fsq", "hfl", "hfr"]
-    private let toneMarks = ["oc", "fc", "hc"]
-    private let lineMarks = ["sl", "wl", "dl", "dsl", "dtl", "ob", "fb"]
-    private let boxMarks = ["ox", "fx", "orx", "frx", "ocx", "fcx", "ocir", "fcir"]
+    nonisolated static let sideMarks = ["oc", "fc", "os", "fs", "fe", "be", "ot", "ft", "od", "fd", "osq", "fsq", "hfl", "hfr"]
+    nonisolated static let toneMarks = ["oc", "fc", "hc"]
+    nonisolated static let lineMarks = ["sl", "wl", "dl", "dsl", "dtl", "ob", "fb"]
+    nonisolated static let boxMarks = ["ox", "fx", "orx", "frx", "ocx", "fcx", "ocir", "fcir"]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -130,7 +130,7 @@ struct AnnotationPickerPopoverView: View {
                 .fixedSize()
             }
 
-            grid(columns: 4, ids: sideMarks, section: "mark") { id in
+            grid(columns: 4, ids: Self.sideMarks, section: "mark") { id in
                 var parts = [id]
                 if selectedMarkPos != .side { parts.append(selectedMarkPos.rawValue) }
                 if selectedColor != .default { parts.append(selectedColor.rawValue) }
@@ -151,7 +151,7 @@ struct AnnotationPickerPopoverView: View {
                 .fixedSize()
             }
 
-            grid(columns: 3, ids: toneMarks, section: "tone") { id in
+            grid(columns: 3, ids: Self.toneMarks, section: "tone") { id in
                 var parts = [id, selectedToneCorner.rawValue]
                 if selectedColor != .default { parts.append(selectedColor.rawValue) }
                 return parts.joined(separator: ", ")
@@ -171,7 +171,7 @@ struct AnnotationPickerPopoverView: View {
                 .fixedSize()
             }
 
-            grid(columns: 5, ids: lineMarks, section: "line") { id in
+            grid(columns: 5, ids: Self.lineMarks, section: "line") { id in
                 var parts = [id]
                 if selectedLineSide != .auto { parts.append(selectedLineSide.rawValue) }
                 if selectedColor != .default { parts.append(selectedColor.rawValue) }
@@ -180,7 +180,7 @@ struct AnnotationPickerPopoverView: View {
 
             // Boxes
             sectionHeader("Boxes")
-            grid(columns: 4, ids: boxMarks, section: "box") { id in
+            grid(columns: 4, ids: Self.boxMarks, section: "box") { id in
                 var parts = [id]
                 if selectedColor != .default { parts.append(selectedColor.rawValue) }
                 return parts.joined(separator: ", ")

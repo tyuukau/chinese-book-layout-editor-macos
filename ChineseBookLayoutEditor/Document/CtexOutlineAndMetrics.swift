@@ -123,10 +123,9 @@ enum CtexOutlineParser {
 
 /// Pure CJKV body-character counter ignoring `.ctex` comments and non-body directives.
 enum CtexCJKVMetrics {
-    private static let nonBodyDirectiveCommands: Set<String> = [
-        "setup", "metadata", "include", "input", "banxin", "topbox", "image",
-        "useprofile", "sectionsetup", "parlayout", "begin", "end"
-    ]
+    static var nonBodyDirectiveCommands: Set<String> {
+        CtexLanguageMetadata.nonBodyDirectiveCommands
+    }
 
     static func isCJKVScalar(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.value {

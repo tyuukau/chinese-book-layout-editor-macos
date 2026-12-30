@@ -48,11 +48,9 @@ enum CtexFoldDetector {
         let headingLevel: Int?
     }
 
-    private static let headingLevels: [String: Int] = [
-        "juan": 1,
-        "section": 2,
-        "subsection": 3,
-    ]
+    private static var headingLevels: [String: Int] {
+        CtexLanguageMetadata.headingLevels
+    }
 
     /// Computes all foldable regions in `text`, ordered by `startLine`.
     static func detectRegions(in text: String) -> [FoldableRegion] {

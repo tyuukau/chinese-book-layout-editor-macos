@@ -54,11 +54,9 @@ enum CtexHoverMarkupParser {
         return segments
     }
 
-    private static let structuralKeywords: Set<String> = [
-        "\\begin", "\\end", "\\setup", "\\include", "\\input",
-        "\\juan", "\\section", "\\subsection", "\\titlepage",
-        "\\topbox", "\\col", "\\useprofile", "\\parlayout",
-    ]
+    private static var structuralKeywords: Set<String> {
+        CtexLanguageMetadata.structuralKeywordTokens
+    }
 
     private static func classifyToken(_ token: String, theme: Theme) -> (color: Color, isBold: Bool) {
         if token.hasPrefix("\\") {
