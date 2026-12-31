@@ -70,10 +70,8 @@ final class CtexCompletionHoverTests: XCTestCase {
         XCTAssertTrue(hfrProblems.filter { $0.severity == .error }.isEmpty)
 
         let preamble = """
-        \\setup[font][
-          mySong[installed:{Songti SC};];
-        ]
-        \\setup[profile][commentary][layout:.main;]
+        \\setup[font][mySong][installed: {Songti SC}]
+        \\setup[profile][commentary][layout: .main]
         """
         let fontDoc = "\\text[font:."
         let fontResult = try await WoodblockJSEngine.shared.completions(
@@ -133,7 +131,7 @@ final class CtexCompletionHoverTests: XCTestCase {
     // MARK: - Hover Engine Tests
 
     func testCommandAndSetupTargetHoverInfo() async throws {
-        let doc = "\\setup[layout][format:.folio;]\n\\meipi{note}"
+        let doc = "\\setup[layout][format:.folio]\n\\meipi{note}"
         let setupHover = try await WoodblockJSEngine.shared.hoverInfo(docText: doc, pos: 3)
         let unwrappedSetup = try XCTUnwrap(setupHover)
         XCTAssertTrue(unwrappedSetup.syntax.contains("\\setup[layout]"))
@@ -148,17 +146,17 @@ final class CtexCompletionHoverTests: XCTestCase {
 
     func testVariableMetaUnitAndCrossFileNamedSetupHoverInfo() async throws {
         let doc = """
-        \\setup[metadata][book:{論語};]
+        \\setup[metadata][book:{論語}]
         \\setup[banxin][
-          width:20pt;
-          part[1][xiangbi[width:0.5 .banxin.width;];];
+          width:20pt
+          part[1][xiangbi[width:0.5 .banxin.width]]
         ]
         \\begin{document}
         \\meta[.book]
         \\useprofile[.custom]
         \\end{document}
         """
-        let extra = "\\setup[profile][custom][layout:.compact;]"
+        let extra = "\\setup[profile][custom][layout:.compact]"
 
         let unitPos = (doc as NSString).range(of: ".banxin.width").location + 3
         let unitHover = try await WoodblockJSEngine.shared.hoverInfo(docText: doc, pos: unitPos)
@@ -180,7 +178,7 @@ final class CtexCompletionHoverTests: XCTestCase {
         )
         let unwrappedProfile = try XCTUnwrap(profileHover)
         XCTAssertEqual(unwrappedProfile.syntax, "\\setup[profile][custom]")
-        XCTAssertTrue(unwrappedProfile.body.contains("layout:.compact;"))
+        XCTAssertTrue(unwrappedProfile.body.contains("layout:.compact"))
     }
 
     // MARK: - Markup Parser & EditorTextView Tests

@@ -5480,7 +5480,7 @@ var WoodblockEngine = (() => {
     setup: {
       type: "preamble",
       allowedIn: ["preamble"],
-      namedTargets: ["layout", "section", "subsection", "banxin", "fishtail", "parlayout", "profile", "meipi", "sidetext", "sidenote"],
+      namedTargets: ["font", "layout", "section", "subsection", "banxin", "fishtail", "parlayout", "profile", "meipi", "sidetext", "sidenote"],
       inlineError: "Setup blocks must precede document content."
     },
     fontsetup: { type: "preamble", allowedIn: ["preamble"], setupTarget: "font" },
@@ -5804,7 +5804,7 @@ var WoodblockEngine = (() => {
         const setup = normalized.match(/^(\s*)\\setup\[([a-z]+)\]\s*(?:\[([\p{L}_][\p{L}\p{N}_-]*)\]\s*)?\[/u);
         const targets = SETUP_COMMANDS;
         if (!setup || !targets[setup[2]]) throw createSyntaxError("Use \\setup[target][...] with a supported setup target.");
-        if (setup[3] && !["layout", "section", "subsection", "banxin", "fishtail", "parlayout", "profile", "meipi", "sidetext", "sidenote"].includes(setup[2])) throw createSyntaxError("This setup target does not support named definitions.");
+        if (setup[3] && !["font", "layout", "section", "subsection", "banxin", "fishtail", "parlayout", "profile", "meipi", "sidetext", "sidenote"].includes(setup[2])) throw createSyntaxError("This setup target does not support named definitions.");
         normalized = setup[1] + "\\" + targets[setup[2]] + (setup[3] ? "[" + setup[3] + "]" : "") + "[" + normalized.slice(setup[0].length);
       }
       return {
@@ -5961,7 +5961,7 @@ var WoodblockEngine = (() => {
     const closeIndex = findMatchingDelimiter(sourceText, i, "[", "]");
     return closeIndex < 0 ? null : { value: sourceText.slice(i + 1, closeIndex).trim(), nextIndex: closeIndex + 1 };
   }
-  function splitTopLevelStatements(sourceText) {
+  function splitTopLevelStatements(sourceText, lineNumber = null) {
     const statements = [];
     let current = "";
     let braceDepth = 0;
@@ -5993,6 +5993,9 @@ var WoodblockEngine = (() => {
         continue;
       }
       if (character === ";" && braceDepth === 0 && bracketDepth === 0) {
+        throw createSyntaxError('Use "," or a newline instead of ";" to separate directives.', lineNumber);
+      }
+      if ((character === "," || character === "\n" || character === "\r") && braceDepth === 0 && bracketDepth === 0) {
         const trimmed = current.trim();
         if (trimmed) {
           statements.push(trimmed);
@@ -6181,9 +6184,9 @@ ${getLineText(lines[cursor])}`;
     const source = String(rawValue).trim();
     const match = source.match(LENGTH_PATTERN);
     if (!match) {
-      throw createSyntaxError(`"${fieldName}" must be a length (e.g. 14pt, 20mm, or a number).`, lineNumber);
+      throw createSyntaxError(`"${fieldName}" must be a length with a unit (e.g. 14pt, 20mm) or 0.`, lineNumber);
     }
-    const [, numText, unit = "pt"] = match;
+    const [, numText, unit] = match;
     if (!signed && (numText.startsWith("+") || numText.startsWith("-"))) {
       throw createSyntaxError(`"${fieldName}" cannot be signed.`, lineNumber);
     }
@@ -6191,7 +6194,10 @@ ${getLineText(lines[cursor])}`;
     if (!Number.isFinite(raw)) {
       throw createSyntaxError(`Invalid "${fieldName}" value "${rawValue}".`, lineNumber);
     }
-    const pt = raw * UNIT_TO_PT[unit];
+    if (!unit && raw !== 0) {
+      throw createSyntaxError(`"${fieldName}" must include a length unit (e.g. ${numText}pt, ${numText}mm) or be 0.`, lineNumber);
+    }
+    const pt = raw * UNIT_TO_PT[unit ?? "pt"];
     if (positive && pt <= 0) {
       throw createSyntaxError(`"${fieldName}" must be positive.`, lineNumber);
     }
@@ -6262,12 +6268,14 @@ ${getLineText(lines[cursor])}`;
       indexedBlocks = [],
       validate = null
     } = options;
-    const parts = splitTopLevelStatements(sourceText);
+    const parts = splitTopLevelStatements(sourceText, lineNumber);
     if (!parts.length && !allowEmpty) {
       throw createSyntaxError(`${label} requires at least one directive.`, lineNumber);
     }
     const out = typeof initial === "function" ? initial() : { ...initial };
     const seen = /* @__PURE__ */ new Set();
+    const seenExplicitBlocks = /* @__PURE__ */ new Set();
+    const groupedBlocks = /* @__PURE__ */ new Map();
     for (const entry of parts) {
       let matchedIndexed = false;
       for (const indexed of indexedBlocks) {
@@ -6284,6 +6292,17 @@ ${getLineText(lines[cursor])}`;
         }
       }
       if (matchedIndexed) continue;
+      const dottedMatch = entry.match(/^([a-zA-Z][a-zA-Z0-9-]*)\.([\s\S]+)$/u);
+      if (dottedMatch) {
+        const [, head, rest] = dottedMatch;
+        const spec = schema[head];
+        if (!spec?.block) {
+          throw createSyntaxError(`Unknown ${label} directive "${entry}".`, lineNumber);
+        }
+        if (!groupedBlocks.has(head)) groupedBlocks.set(head, []);
+        groupedBlocks.get(head).push(rest.trim());
+        continue;
+      }
       const blockMatch = entry.match(/^([a-zA-Z][a-zA-Z0-9-]*)\s*\[([\s\S]*)\]$/u);
       if (blockMatch) {
         const [, key, content] = blockMatch;
@@ -6292,15 +6311,12 @@ ${getLineText(lines[cursor])}`;
           throw createSyntaxError(`Unknown ${label} directive "${entry}".`, lineNumber);
         }
         const seenKey = spec.seenKey ?? spec.target ?? key;
-        if (seen.has(seenKey)) {
+        if (seenExplicitBlocks.has(seenKey)) {
           throw createSyntaxError(`Duplicate "${key}" block in ${label}.`, lineNumber);
         }
-        seen.add(seenKey);
-        if (spec.apply) {
-          spec.apply(content, out, lineNumber, key);
-        } else {
-          out[spec.target ?? key] = spec.parse(content, lineNumber, key);
-        }
+        seenExplicitBlocks.add(seenKey);
+        if (!groupedBlocks.has(key)) groupedBlocks.set(key, []);
+        groupedBlocks.get(key).push(content);
         continue;
       }
       const kvMatch = entry.match(/^([a-zA-Z][a-zA-Z0-9-]*)\s*:\s*([\s\S]+)$/u);
@@ -6323,6 +6339,15 @@ ${getLineText(lines[cursor])}`;
         }
       }
       throw createSyntaxError(`Unknown ${label} directive "${entry}".`, lineNumber);
+    }
+    for (const [key, fragments] of groupedBlocks.entries()) {
+      const spec = schema[key];
+      const combined = fragments.join("\n");
+      if (spec.apply) {
+        spec.apply(combined, out, lineNumber, key);
+      } else {
+        out[spec.target ?? key] = spec.parse(combined, lineNumber, key);
+      }
     }
     if (validate) {
       validate(out, lineNumber);
@@ -6585,7 +6610,7 @@ ${getLineText(lines[cursor])}`;
     if (statements.length === 1) {
       return base;
     }
-    const rest = statements.slice(1).join("; ");
+    const rest = statements.slice(1).join(", ");
     return {
       ...base,
       ...parseParlayoutDirectives(rest, lineNumber, "\\parlayout[...]")
@@ -6693,88 +6718,116 @@ ${getLineText(lines[cursor])}`;
     }
     return bounds2;
   }
-  function parseFontSetup(sourceText, lineNumber) {
-    const fonts = {};
+  function parseSubstitutionsRules(sourceText, lineNumber, { baseOffset = 0 } = {}) {
+    const substitutions = {};
+    const substitutionLines = {};
     const lineAtOffset = (offset) => offset >= 0 ? lineNumber + sourceText.slice(0, offset).split("\n").length - 1 : lineNumber;
-    const entries = splitTopLevelStatements(sourceText);
-    const defaults = entries.filter((entry) => /^opticalcorrection\s*:/u.test(entry));
-    if (defaults.length > 1 || defaults.length && !/^opticalcorrection\s*:\s*(true|false)$/u.test(defaults[0])) throw createSyntaxError("opticalcorrection requires one true or false default.", lineNumber);
-    const opticalCorrection = defaults.length ? /true$/u.test(defaults[0]) : true;
-    let searchFrom = 0;
-    for (const entry of entries.filter((entry2) => !defaults.includes(entry2))) {
-      const entryOffset = sourceText.indexOf(entry, searchFrom);
-      if (entryOffset >= 0) searchFrom = entryOffset + entry.length;
-      const entryLine = lineAtOffset(entryOffset);
-      const match = entry.match(/^([\p{L}_][\p{L}\p{N}_-]*)\s*\[(.*)\]$/su);
-      if (!match) throw createSyntaxError(`Invalid font registration "${entry}".`, entryLine);
-      const [, name, content] = match;
-      if (Object.hasOwn(fonts, name)) throw createSyntaxError(`Duplicate font "${name}".`, entryLine);
-      const font = { opticalCorrection };
-      const substitutionLines = {};
-      const seen = /* @__PURE__ */ new Set();
-      for (const part of splitTopLevelStatements(content)) {
-        const substitutions = part.match(/^substitutions\s*\[(.*)\]$/su);
-        if (substitutions) {
-          if (seen.has("substitutions")) throw createSyntaxError("Duplicate font substitutions.", entryLine);
-          seen.add("substitutions");
-          font.substitutions = {};
-          let ruleFrom = Math.max(0, entryOffset);
-          for (const rule of splitTopLevelStatements(substitutions[1])) {
-            const ruleOffset = sourceText.indexOf(rule, ruleFrom);
-            if (ruleOffset >= 0) ruleFrom = ruleOffset + rule.length;
-            const ruleLine = lineAtOffset(ruleOffset);
-            const pair = rule.match(/^\{([^{}]*)\}\s*:\s*\{([^{}]*)\}$/u);
-            const scalar = (value2) => Array.from(value2).length === 1 && !/[\uD800-\uDFFF]/u.test(value2);
-            if (!pair || !scalar(pair[1]) || !scalar(pair[2]) || pair[1] === pair[2]) throw createSyntaxError("Substitutions require distinct single Unicode characters: {\u7232}:{\u70BA}.", ruleLine);
-            if (Object.hasOwn(font.substitutions, pair[1])) throw createSyntaxError(`Duplicate substitution for "${pair[1]}".`, ruleLine);
-            Object.defineProperty(font.substitutions, pair[1], { value: pair[2], enumerable: true });
-            substitutionLines[pair[1]] = ruleLine;
-          }
-          if (!Object.keys(font.substitutions).length) throw createSyntaxError("Substitutions require at least one mapping.", entryLine);
-          continue;
-        }
-        const verticalBounds = part.match(/^verticalbounds\s*\[(.*)\]$/su);
-        if (verticalBounds) {
-          if (seen.has("verticalbounds")) throw createSyntaxError("Duplicate font verticalbounds.", lineNumber);
-          seen.add("verticalbounds");
-          font.verticalBounds = parseVerticalBoundsSetup(verticalBounds[1], lineNumber);
-          continue;
-        }
-        const directive = part.match(/^(file|installed|face|opticalcorrection)\s*:\s*(.*)$/su);
-        if (!directive) throw createSyntaxError(`Unknown font directive "${part}".`, lineNumber);
-        const [, key, value] = directive;
-        if (seen.has(key)) throw createSyntaxError(`Duplicate font directive "${key}".`, lineNumber);
-        seen.add(key);
-        if (key === "file" || key === "installed") {
-          font[key] = parseRequiredBracedValue(value, lineNumber, key).trim();
-          if (!font[key]) throw createSyntaxError(`Empty font ${key}.`, lineNumber);
-        } else if (key === "face") {
-          if (!/^\d+$/u.test(value)) throw createSyntaxError("Font face must be a non-negative integer.", lineNumber);
-          font.face = Number(value);
-          if (!Number.isSafeInteger(font.face)) throw createSyntaxError("Invalid font face index.", lineNumber);
-        } else {
-          if (!/^(true|false)$/u.test(value)) throw createSyntaxError("opticalcorrection requires true or false.", lineNumber);
-          font.opticalCorrection = value === "true";
-        }
+    let ruleFrom = baseOffset;
+    for (const rule of splitTopLevelStatements(sourceText, lineNumber)) {
+      const ruleOffset = sourceText.indexOf(rule, ruleFrom);
+      if (ruleOffset >= 0) ruleFrom = ruleOffset + rule.length;
+      const ruleLine = lineAtOffset(ruleOffset);
+      const pair = rule.match(/^\{([^{}]*)\}\s*:\s*\{([^{}]*)\}$/u);
+      const scalar = (value) => Array.from(value).length === 1 && !/[\uD800-\uDFFF]/u.test(value);
+      if (!pair || !scalar(pair[1]) || !scalar(pair[2]) || pair[1] === pair[2]) {
+        throw createSyntaxError("Substitutions require distinct single Unicode characters: {\u7232}: {\u70BA}.", ruleLine);
       }
-      if (Boolean(font.file) === Boolean(font.installed)) throw createSyntaxError(`Font "${name}" requires either file or installed.`, lineNumber);
-      if (font.installed && font.face != null) throw createSyntaxError("Installed fonts select their face by PostScript name; omit face.", entryLine);
-      Object.defineProperty(font, "lineNumber", { value: entryLine, enumerable: false });
-      Object.defineProperty(font, "substitutionLines", { value: substitutionLines, enumerable: false });
-      Object.defineProperty(fonts, name, { value: font, enumerable: true });
+      if (Object.hasOwn(substitutions, pair[1])) {
+        throw createSyntaxError(`Duplicate substitution for "${pair[1]}".`, ruleLine);
+      }
+      Object.defineProperty(substitutions, pair[1], { value: pair[2], enumerable: true });
+      substitutionLines[pair[1]] = ruleLine;
     }
-    if (!Object.keys(fonts).length) throw createSyntaxError("\\setup[font] requires a font registration.", lineNumber);
-    return fonts;
+    if (!Object.keys(substitutions).length) {
+      throw createSyntaxError("Substitutions require at least one mapping.", lineNumber);
+    }
+    return { substitutions, substitutionLines };
+  }
+  function parseFontGlobalSetup(sourceText, lineNumber) {
+    const entries = splitTopLevelStatements(sourceText, lineNumber);
+    if (!entries.length) {
+      throw createSyntaxError("\\setup[font][...] requires opticalcorrection or substitutions[...].", lineNumber);
+    }
+    let opticalCorrection = null;
+    let substitutions = null;
+    let substitutionLines = null;
+    for (const entry of entries) {
+      const ocMatch = entry.match(/^opticalcorrection\s*:\s*(.*)$/su);
+      if (ocMatch) {
+        if (opticalCorrection !== null) {
+          throw createSyntaxError("Duplicate opticalcorrection in \\setup[font].", lineNumber);
+        }
+        const val = ocMatch[1].trim();
+        if (!/^(true|false)$/u.test(val)) {
+          throw createSyntaxError("opticalcorrection requires true or false.", lineNumber);
+        }
+        opticalCorrection = val === "true";
+        continue;
+      }
+      const subMatch = entry.match(/^substitutions\s*\[(.*)\]$/su);
+      if (subMatch) {
+        if (substitutions !== null) {
+          throw createSyntaxError("Duplicate substitutions block in \\setup[font].", lineNumber);
+        }
+        const subOffset = sourceText.indexOf(subMatch[1]);
+        const subStartLine = subOffset >= 0 ? lineNumber + sourceText.slice(0, subOffset).split("\n").length - 1 : lineNumber;
+        const parsed = parseSubstitutionsRules(subMatch[1], subStartLine);
+        substitutions = parsed.substitutions;
+        substitutionLines = parsed.substitutionLines;
+        continue;
+      }
+      const aliasMatch = entry.match(/^([\p{L}_][\p{L}\p{N}_-]*)\s*\[.*\]$/su);
+      if (aliasMatch) {
+        throw createSyntaxError(`Use \\setup[font][${aliasMatch[1]}][...] to register font "${aliasMatch[1]}".`, lineNumber);
+      }
+      throw createSyntaxError(`Unknown \\setup[font] directive "${entry}".`, lineNumber);
+    }
+    return { opticalCorrection, substitutions, substitutionLines };
+  }
+  function parseNamedFontSetup(alias, sourceText, lineNumber, defaultOpticalCorrection = false) {
+    const font = { opticalCorrection: defaultOpticalCorrection };
+    const seen = /* @__PURE__ */ new Set();
+    for (const part of splitTopLevelStatements(sourceText, lineNumber)) {
+      const substitutions = part.match(/^substitutions\s*\[(.*)\]$/su);
+      if (substitutions) {
+        throw createSyntaxError("Move substitutions[...] to an unnamed \\setup[font][substitutions[...]] block (shared across all fonts).", lineNumber);
+      }
+      const verticalBounds = part.match(/^verticalbounds\s*\[(.*)\]$/su);
+      if (verticalBounds) {
+        if (seen.has("verticalbounds")) throw createSyntaxError("Duplicate font verticalbounds.", lineNumber);
+        seen.add("verticalbounds");
+        font.verticalBounds = parseVerticalBoundsSetup(verticalBounds[1], lineNumber);
+        continue;
+      }
+      const directive = part.match(/^(file|installed|face|opticalcorrection)\s*:\s*(.*)$/su);
+      if (!directive) throw createSyntaxError(`Unknown font directive "${part}".`, lineNumber);
+      const [, key, value] = directive;
+      if (seen.has(key)) throw createSyntaxError(`Duplicate font directive "${key}".`, lineNumber);
+      seen.add(key);
+      if (key === "file" || key === "installed") {
+        font[key] = parseRequiredBracedValue(value, lineNumber, key).trim();
+        if (!font[key]) throw createSyntaxError(`Empty font ${key}.`, lineNumber);
+      } else if (key === "face") {
+        if (!/^\d+$/u.test(value)) throw createSyntaxError("Font face must be a non-negative integer.", lineNumber);
+        font.face = Number(value);
+        if (!Number.isSafeInteger(font.face)) throw createSyntaxError("Invalid font face index.", lineNumber);
+      } else {
+        if (!/^(true|false)$/u.test(value)) throw createSyntaxError("opticalcorrection requires true or false.", lineNumber);
+        font.opticalCorrection = value === "true";
+        Object.defineProperty(font, "explicitOpticalCorrection", { value: true, enumerable: false });
+      }
+    }
+    if (Boolean(font.file) === Boolean(font.installed)) {
+      throw createSyntaxError(`Font "${alias}" requires either file or installed.`, lineNumber);
+    }
+    if (font.installed && font.face != null) {
+      throw createSyntaxError("Installed fonts select their face by PostScript name; omit face.", lineNumber);
+    }
+    Object.defineProperty(font, "lineNumber", { value: lineNumber, enumerable: false });
+    return font;
   }
   function isFontSetupLine(rawLine) {
     return /^\s*\\fontsetup\[/u.test(rawLine);
-  }
-  function parseSharedFont(entry, target, lineNumber) {
-    const match = entry.match(/^font\s*:\s*(.*)$/su);
-    if (!match) return false;
-    if (Object.hasOwn(target, "font") || !/^\.[\p{L}_][\p{L}\p{N}_-]*$/u.test(match[1])) throw createSyntaxError("Font requires one named choice such as .songke.", lineNumber);
-    target.font = match[1].slice(1);
-    return true;
   }
   function expandTextFont(text, variants) {
     if (text.font == null) return text;
@@ -6885,7 +6938,7 @@ ${getLineText(lines[cursor])}`;
       key,
       {
         apply(value, out, ln) {
-          const parsed = parseDirectiveBlock(`${key}:${value};`, { [key]: field }, ln, "\\setup[geometry][...]");
+          const parsed = parseDirectiveBlock(`${key}:${value}`, { [key]: field }, ln, "\\setup[geometry][...]");
           out.frame = { ...out.frame, ...parsed };
         }
       }
@@ -6997,7 +7050,7 @@ ${getLineText(lines[cursor])}`;
       }
       const match = raw.match(/^\s*\\(fontsetup|geometry|metadata|banxinsetup|fishtailsetup|titlepagesetup|sectionsetup|subsectionsetup|profilesetup|meipisetup|sidetextsetup|sidenotesetup)\[/u);
       if (match) {
-        const isNamedTarget = /^(?:banxinsetup|fishtailsetup|sectionsetup|subsectionsetup|profilesetup|meipisetup|sidetextsetup|sidenotesetup)$/u.test(match[1]);
+        const isNamedTarget = /^(?:fontsetup|banxinsetup|fishtailsetup|sectionsetup|subsectionsetup|profilesetup|meipisetup|sidetextsetup|sidenotesetup)$/u.test(match[1]);
         const block = isNamedTarget ? readNamedSetup(lines, i, match[1]) : readTopLevelBracketBlock(lines, i, match[1]);
         output.push(...lines.slice(i, block.endIndex + 1).map((l) => l.originalText));
         i = block.endIndex;
@@ -7973,21 +8026,39 @@ ${getLineText(lines[cursor])}`;
     right: blockField((c, ln) => parseBanxinTextSlotDirectives(c, "right", ln))
   };
   function parseBanxinPartDirectives(sourceText, lineNumber) {
+    const dottedTailFragments = [];
+    const dottedXiangbiFragments = [];
     const indexedBlocks = [
       {
         pattern: /^tail\s*\[(.*)\]$/su,
         seenKey: () => "tail",
         label: () => "tail",
         apply(m, out, ln) {
-          out.tail = parseBanxinTail(m[1], ln, true);
+          dottedTailFragments.push(m[1]);
+        }
+      },
+      {
+        pattern: /^tail\.([\s\S]+)$/u,
+        seenKey: () => `tail-dot:${dottedTailFragments.length}`,
+        label: () => "tail",
+        apply(m) {
+          dottedTailFragments.push(m[1].trim());
         }
       },
       {
         pattern: /^xiangbi\s*\[(.*)\]$/su,
         seenKey: () => "xiangbi",
         label: () => "xiangbi",
-        apply(m, out, ln) {
-          out.xiangbi = parseBanxinXiangbi(m[1], ln, true);
+        apply(m) {
+          dottedXiangbiFragments.push(m[1]);
+        }
+      },
+      {
+        pattern: /^xiangbi\.([\s\S]+)$/u,
+        seenKey: () => `xiangbi-dot:${dottedXiangbiFragments.length}`,
+        label: () => "xiangbi",
+        apply(m) {
+          dottedXiangbiFragments.push(m[1].trim());
         }
       }
     ];
@@ -8002,31 +8073,28 @@ ${getLineText(lines[cursor])}`;
         left: emptyBanxinSlot(),
         right: emptyBanxinSlot()
       }),
-      validate: validateBanxinPart
+      validate(part, ln) {
+        if (dottedTailFragments.length) {
+          part.tail = parseBanxinTail(dottedTailFragments.join("\n"), ln, true);
+        }
+        if (dottedXiangbiFragments.length) {
+          part.xiangbi = parseBanxinXiangbi(dottedXiangbiFragments.join("\n"), ln, true);
+        }
+        validateBanxinPart(part, ln);
+      }
     });
   }
+  var BANXIN_TEXT_STYLE_SCHEMA = {
+    font: dottedIdentField(),
+    size: lengthField({ positive: true, allowRef: true })
+  };
+  var BANXIN_TYPOGRAPHY_SCHEMA = {
+    font: dottedIdentField(),
+    full: blockField((c, ln) => parseDirectiveBlock(c, BANXIN_TEXT_STYLE_SCHEMA, ln, "banxin text full")),
+    half: blockField((c, ln) => parseDirectiveBlock(c, BANXIN_TEXT_STYLE_SCHEMA, ln, "banxin text half"))
+  };
   function parseBanxinTypography(source, lineNumber) {
-    const styles = {};
-    for (const entry of splitTopLevelStatements(source)) {
-      if (parseSharedFont(entry, styles, lineNumber)) continue;
-      const block = entry.match(/^(full|half)\s*\[(.*)\]$/su);
-      if (!block || Object.hasOwn(styles, block[1])) throw createSyntaxError(`Invalid or duplicate banxin text style "${entry}".`, lineNumber);
-      const style = {};
-      for (const part of splitTopLevelStatements(block[2])) {
-        const option = part.match(/^(font|size)\s*:\s*(.+)$/u);
-        if (!option || Object.hasOwn(style, option[1])) throw createSyntaxError(`Invalid or duplicate banxin text setting "${part}".`, lineNumber);
-        const [, key, value] = option;
-        if (key === "font") {
-          if (!/^\.[\p{L}_][\p{L}\p{N}_-]*$/u.test(value)) throw createSyntaxError("Banxin font requires .font-name.", lineNumber);
-          style.font = value.slice(1);
-        } else {
-          style.size = parseLengthOrRefValue(value, lineNumber, "banxin size", { positive: true });
-        }
-      }
-      if (!Object.keys(style).length) throw createSyntaxError("Banxin text style requires font or size.", lineNumber);
-      styles[block[1]] = style;
-    }
-    if (!Object.keys(styles).length) throw createSyntaxError("Banxin text requires full or half styles.", lineNumber);
+    const styles = parseDirectiveBlock(source, BANXIN_TYPOGRAPHY_SCHEMA, lineNumber, "banxin text");
     return expandTextFont(styles, ["full", "half"]);
   }
   var BANXIN_SETUP_SCHEMA = {
@@ -8034,10 +8102,11 @@ ${getLineText(lines[cursor])}`;
     width: lengthField({ positive: true }),
     ratios: {
       parse(value, lineNumber) {
-        if (!/^(?:\d+(?:\.\d+)?|\.\d+)(?:\s*,\s*(?:\d+(?:\.\d+)?|\.\d+)){0,4}$/u.test(value)) {
-          throw createSyntaxError('"ratios" must contain 1 to 5 positive numbers.', lineNumber);
+        const m = value.match(/^\[\s*([\s\S]*?)\s*\]$/u);
+        if (!m || !/^(?:\d+(?:\.\d+)?|\.\d+)(?:\s*,\s*(?:\d+(?:\.\d+)?|\.\d+)){0,4}$/u.test(m[1])) {
+          throw createSyntaxError('"ratios" must be a bracketed list of 1 to 5 positive numbers, e.g. ratios: [2, 4, 2].', lineNumber);
         }
-        const ratios = value.split(",").map((v) => Number(v.trim()));
+        const ratios = m[1].split(",").map((v) => Number(v.trim()));
         if (!ratios.length || ratios.some((v) => !Number.isFinite(v) || v <= 0)) {
           throw createSyntaxError('"ratios" must contain positive numbers.', lineNumber);
         }
@@ -8405,15 +8474,15 @@ ${getLineText(lines[cursor])}`;
     let remaining = String(sourceText ?? "").trim();
     let shorthandPreset = null;
     if (remaining) {
-      const firstSemi = remaining.indexOf(";");
-      const firstPart = (firstSemi === -1 ? remaining : remaining.slice(0, firstSemi)).trim();
+      const statements = splitTopLevelStatements(remaining, lineNumber);
+      const firstPart = (statements[0] ?? "").trim();
       if (firstPart && !firstPart.includes(":")) {
         const normalized = firstPart.startsWith(".") ? firstPart.slice(1) : firstPart;
         if (!/^[\p{L}_][\p{L}\p{N}_-]*$/u.test(normalized)) {
           throw createSyntaxError(`Invalid meipi preset "${firstPart}".`, lineNumber);
         }
         shorthandPreset = normalized;
-        remaining = firstSemi === -1 ? "" : remaining.slice(firstSemi + 1).trim();
+        remaining = statements.slice(1).join(", ");
       }
     }
     const parsed = parseDirectiveBlock(remaining, MEIPI_INLINE_SCHEMA, lineNumber, "\\meipi[...]", {
@@ -8462,15 +8531,15 @@ ${getLineText(lines[cursor])}`;
     let remaining = String(sourceText ?? "").trim();
     let shorthandPreset = null;
     if (remaining && !remaining.startsWith("{")) {
-      const firstSemi = remaining.indexOf(";");
-      const firstPart = (firstSemi === -1 ? remaining : remaining.slice(0, firstSemi)).trim();
+      const statements = splitTopLevelStatements(remaining, lineNumber);
+      const firstPart = (statements[0] ?? "").trim();
       if (firstPart && !firstPart.includes(":")) {
         const normalized = firstPart.startsWith(".") ? firstPart.slice(1) : firstPart;
         if (!/^[\p{L}_][\p{L}\p{N}_-]*$/u.test(normalized)) {
           throw createSyntaxError(`Invalid ${commandLabel} preset "${firstPart}".`, lineNumber);
         }
         shorthandPreset = normalized;
-        remaining = firstSemi === -1 ? "" : remaining.slice(firstSemi + 1).trim();
+        remaining = statements.slice(1).join(", ");
       }
     }
     return { shorthandPreset, remaining };
@@ -8987,7 +9056,10 @@ ${getLineText(lines[cursor])}`;
                   ...color ? { color } : {}
                 };
               };
-              const specs = opt.trim() === "," ? [","] : splitTopLevel(opt, ";");
+              if (opt.includes(";")) {
+                throw createSyntaxError('Use "+" instead of ";" to combine multiple marks in \\m[...].', lineNumber);
+              }
+              const specs = opt.trim() === "," ? [","] : splitTopLevel(opt, "+");
               if (specs.length === 0) {
                 throw createSyntaxError("Empty annotation specification in \\m[...].", lineNumber);
               }
@@ -9286,9 +9358,13 @@ ${getLineText(lines[cursor])}`;
     if (trimmedValue === ".none") {
       return Array.from({ length: Math.max(columnCount - 1, 0) }, () => false);
     }
-    const dividerIndexes = trimmedValue.split(",").map((entry) => entry.trim()).filter(Boolean);
+    const bracketMatch = trimmedValue.match(/^\[\s*([\s\S]*?)\s*\]$/u);
+    if (!bracketMatch) {
+      throw createSyntaxError('"dividers" must be .all, .none, or a bracketed list of divider indexes, e.g. dividers: [1, 2].', lineNumber);
+    }
+    const dividerIndexes = bracketMatch[1].split(",").map((entry) => entry.trim()).filter(Boolean);
     if (!dividerIndexes.length) {
-      throw createSyntaxError('"dividers" must be "all", "none", or a comma-separated list of divider indexes.', lineNumber);
+      throw createSyntaxError('"dividers" must be .all, .none, or a bracketed list of divider indexes, e.g. dividers: [1, 2].', lineNumber);
     }
     const dividers = Array.from({ length: Math.max(columnCount - 1, 0) }, () => false);
     for (const entry of dividerIndexes) {
@@ -9307,10 +9383,11 @@ ${getLineText(lines[cursor])}`;
     font: dottedIdentField(),
     ratios: {
       parse(value, lineNumber) {
-        if (!/^(?:\d+(?:\.\d+)?|\.\d+)(?:\s*,\s*(?:\d+(?:\.\d+)?|\.\d+)){0,3}$/u.test(value)) {
-          throw createSyntaxError('"ratios" must define between 1 and 4 positive ratios.', lineNumber);
+        const m = value.match(/^\[\s*([\s\S]*?)\s*\]$/u);
+        if (!m || !/^(?:\d+(?:\.\d+)?|\.\d+)(?:\s*,\s*(?:\d+(?:\.\d+)?|\.\d+)){0,3}$/u.test(m[1])) {
+          throw createSyntaxError('"ratios" must be a bracketed list of 1 to 4 positive numbers, e.g. ratios: [1, 2.5, 1].', lineNumber);
         }
-        const ratios = value.split(",").map((v) => parseNonNegativeNumberValue(v.trim(), lineNumber, "ratios"));
+        const ratios = m[1].split(",").map((v) => parseNonNegativeNumberValue(v.trim(), lineNumber, "ratios"));
         if (ratios.some((v) => v <= 0) || ratios.length < 1 || ratios.length > 4) {
           throw createSyntaxError('"ratios" must define between 1 and 4 positive ratios.', lineNumber);
         }
@@ -9729,6 +9806,12 @@ ${getLineText(lines[cursor])}`;
     const segments = [];
     let geometry = inheritSettings(createGeometry(), inherited?.geometry);
     let fontSetup = inherited?.fontSetup ? structuredClone(inherited.fontSetup) : null;
+    let substitutions = inherited?.substitutions ? structuredClone(inherited.substitutions) : null;
+    let substitutionLines = {};
+    const seenFonts = /* @__PURE__ */ new Set();
+    const seenSubstitutions = /* @__PURE__ */ new Set();
+    let fontDefaultOpticalCorrection = false;
+    let sawFontDefaultOpticalCorrection = false;
     let metadata = inheritSettings(createMetadata(), inherited?.metadata);
     let banxinSetup = inherited?.banxinSetup ? structuredClone(inherited.banxinSetup) : null;
     let titlePageSetup = inherited?.titlePageSetup ? structuredClone(inherited.titlePageSetup) : null;
@@ -9788,7 +9871,7 @@ ${getLineText(lines[cursor])}`;
           if (documentEnded || hasDocumentWrapper && !documentStarted) throw createSyntaxError("Formatting scopes belong in document content.", index + 1);
           let nested;
           try {
-            nested = parseTextDocument(argument.value, { geometry, fontSetup, metadata, banxinSetup, titlePageSetup, meipiSetup, meipis, sidetextSetup, sidetexts, sidenoteSetup, sidenotes, layoutSetup, layouts, parlayoutStyles }, { fragment: true, inGroup: true, reserveRows: activeReverseRows, formatting: { placement: activePlacement, text: activeText } });
+            nested = parseTextDocument(argument.value, { geometry, fontSetup, substitutions, metadata, banxinSetup, titlePageSetup, meipiSetup, meipis, sidetextSetup, sidetexts, sidenoteSetup, sidenotes, layoutSetup, layouts, parlayoutStyles }, { fragment: true, inGroup: true, reserveRows: activeReverseRows, formatting: { placement: activePlacement, text: activeText } });
           } catch (error) {
             throw createSyntaxError(error.message, index + (error.lineNumber ?? 1));
           }
@@ -9997,7 +10080,7 @@ ${getLineText(lines[cursor])}`;
         if (end === lines.length) throw createSyntaxError("Missing end of juanopening.", index + 1);
         const source = lines.slice(index + 1, end).map((l) => stripCommentFromLine(l.originalText).text).join("\n");
         if (JUANOPENING_FORBIDDEN_RE.test(maskEscapes(source))) throw createSyntaxError("juanopening may contain scoped content only.", index + 1);
-        const parsed = parseTextCommandFragment(mapMetadataReferences(source, () => "\u6587", index + 1), { geometry, fontSetup, metadata, banxinSetup, titlePageSetup, meipiSetup, meipis, sidetextSetup, sidetexts, sidenoteSetup, sidenotes, layoutSetup, layouts, parlayoutStyles });
+        const parsed = parseTextCommandFragment(mapMetadataReferences(source, () => "\u6587", index + 1), { geometry, fontSetup, substitutions, metadata, banxinSetup, titlePageSetup, meipiSetup, meipis, sidetextSetup, sidetexts, sidenoteSetup, sidenotes, layoutSetup, layouts, parlayoutStyles });
         if (parsed.contentKind !== "renderable") throw createSyntaxError("juanopening requires content.", index + 1);
         juan.openingSource = source;
         juan.openingLine = index + 2;
@@ -10046,9 +10129,42 @@ ${getLineText(lines[cursor])}`;
         continue;
       }
       if (isFontSetupLine(rawLine)) {
-        if (sawRenderableContent || sawFontSetup) throw createSyntaxError("\\setup[font] must occur once, before content.", index + 1);
-        const block = readTopLevelBracketBlock(lines, index, "fontsetup");
-        fontSetup = { ...fontSetup, ...parseFontSetup(block.content, index + 1) };
+        if (sawRenderableContent) throw createSyntaxError("\\setup[font] must precede content.", index + 1);
+        const block = readNamedSetup(lines, index, "fontsetup");
+        if (block.name) {
+          if (seenFonts.has(block.name)) {
+            throw createSyntaxError(`Duplicate font "${block.name}".`, index + 1);
+          }
+          seenFonts.add(block.name);
+          const parsedFont = parseNamedFontSetup(block.name, block.content, index + 1, fontDefaultOpticalCorrection);
+          fontSetup ??= {};
+          Object.defineProperty(fontSetup, block.name, { value: parsedFont, enumerable: true, configurable: true, writable: true });
+        } else {
+          const globalFont = parseFontGlobalSetup(block.content, index + 1);
+          if (globalFont.opticalCorrection !== null) {
+            if (sawFontDefaultOpticalCorrection) {
+              throw createSyntaxError("Duplicate global opticalcorrection in \\setup[font].", index + 1);
+            }
+            sawFontDefaultOpticalCorrection = true;
+            fontDefaultOpticalCorrection = globalFont.opticalCorrection;
+            if (fontSetup) {
+              for (const def of Object.values(fontSetup)) {
+                if (!def.explicitOpticalCorrection) def.opticalCorrection = fontDefaultOpticalCorrection;
+              }
+            }
+          }
+          if (globalFont.substitutions) {
+            substitutions ??= {};
+            for (const [src, dst] of Object.entries(globalFont.substitutions)) {
+              if (seenSubstitutions.has(src)) {
+                throw createSyntaxError(`Duplicate substitution for "${src}".`, globalFont.substitutionLines?.[src] ?? index + 1);
+              }
+              seenSubstitutions.add(src);
+              Object.defineProperty(substitutions, src, { value: dst, enumerable: true, configurable: true, writable: true });
+              if (globalFont.substitutionLines?.[src]) substitutionLines[src] = globalFont.substitutionLines[src];
+            }
+          }
+        }
         sawFontSetup = true;
         index = block.endIndex;
         continue;
@@ -10288,6 +10404,7 @@ ${getLineText(lines[cursor])}`;
       ...Object.keys(parlayoutStyles).length ? { parlayoutStyles } : {},
       ...Object.keys(headingDefaults).length || Object.values(headingStyles).some((v) => Object.keys(v).length) ? { headingDefaults, headingStyles } : {},
       ...fontSetup ? { fontSetup } : {},
+      ...substitutions ? { substitutions } : {},
       ...layoutSetup || Object.keys(layouts).length ? { layoutSetup: layoutSetup ?? {}, layouts } : {},
       sourceText,
       geometry,
@@ -15050,16 +15167,28 @@ ${getLineText(lines[cursor])}`;
       console.timeEnd("[scene] d-paragraph-ends");
     }
     console.time("[scene] e-resolve-fonts");
-    const fontDefinitions = layout.documentModel?.fontSetup ?? {};
+    const rawFontDefinitions = layout.documentModel?.fontSetup ?? {};
+    const sharedSubstitutions = layout.documentModel?.substitutions ?? null;
+    const fontDefinitions = {};
+    for (const [name, def] of Object.entries(rawFontDefinitions)) {
+      fontDefinitions[name] = sharedSubstitutions ? { ...def, substitutions: { ...sharedSubstitutions } } : { ...def };
+    }
     const used = /* @__PURE__ */ new Set();
     const resolveFonts = (nodes) => nodes.forEach((n) => {
       if (n.type === "text") {
         used.add(n.font);
-        if (fontDefinitions[n.font]?.opticalCorrection === false) n.opticalCorrection = false;
+        if (fontDefinitions[n.font]?.opticalCorrection !== true) n.opticalCorrection = false;
       }
       resolveFonts(n.children ?? []);
     });
     pages.forEach((p) => resolveFonts(p.children));
+    if (sharedSubstitutions) {
+      for (const fontName of used) {
+        if (!Object.hasOwn(fontDefinitions, fontName)) {
+          fontDefinitions[fontName] = { opticalCorrection: false, substitutions: { ...sharedSubstitutions } };
+        }
+      }
+    }
     console.timeEnd("[scene] e-resolve-fonts");
     let totalNodes = 0;
     const countNodes = (nodes) => nodes.forEach((n) => {
@@ -15105,6 +15234,7 @@ ${getLineText(lines[cursor])}`;
       mode: layout.mode,
       fonts: [...used],
       fontDefinitions,
+      ...sharedSubstitutions ? { substitutions: { ...sharedSubstitutions } } : {},
       ...outline.length ? { outline } : {},
       ...Object.keys(metadata).length ? { metadata } : {},
       pages
@@ -15469,7 +15599,7 @@ ${getLineText(lines[cursor])}`;
       const ch = docText[i];
       if (ch === "{") break;
       if (ch === ":") hasColonBeforeSemi = true;
-      if (ch === ";") {
+      if (ch === "," || ch === "\n") {
         firstSemi = i;
         break;
       }
@@ -15491,7 +15621,7 @@ ${getLineText(lines[cursor])}`;
       cursor = firstSemi + 1;
     }
     while (cursor < end) {
-      while (cursor < end && (ASCII_WS_RE.test(docText[cursor]) || docText[cursor] === ";")) cursor += 1;
+      while (cursor < end && (ASCII_WS_RE.test(docText[cursor]) || docText[cursor] === ",")) cursor += 1;
       if (cursor >= end) break;
       const keyStart = cursor;
       while (cursor < end && /[A-Za-z0-9_-]/u.test(docText[cursor])) cursor += 1;
@@ -15513,7 +15643,7 @@ ${getLineText(lines[cursor])}`;
           }
         }
       }
-      while (cursor < end && docText[cursor] !== ";") {
+      while (cursor < end && docText[cursor] !== "," && docText[cursor] !== "\n") {
         if (docText[cursor] === "{") {
           const closeBrace = findBraceClose(docText, cursor);
           if (closeBrace !== -1 && closeBrace < end) {
@@ -16003,160 +16133,79 @@ ${getLineText(lines[cursor])}`;
     }
     return starts;
   }
-  function collectTopLevelAliases(bodyText) {
-    const aliases = new Set(RESERVED_FONT_ALIASES);
-    let bracketDepth = 0;
+  function readBalancedBracket(text, openBracketPos) {
+    let bracketDepth = 1;
     let braceDepth = 0;
-    let token = "";
-    const lines = bodyText.split(/\r\n|\r|\n/u);
-    for (const line of lines) {
-      const plain = stripLineComment(line);
-      for (let i = 0; i < plain.length; i += 1) {
-        const ch = plain[i];
-        if (isEscaped(plain, i)) {
-          token = "";
-          continue;
-        }
-        if (ch === "{") {
-          braceDepth += 1;
-          token = "";
-        } else if (ch === "}") {
-          braceDepth = Math.max(0, braceDepth - 1);
-          token = "";
-        } else if (ch === "[" && braceDepth === 0) {
-          if (bracketDepth === 0 && token.trim()) {
-            aliases.add(token.trim());
-          }
-          bracketDepth += 1;
-          token = "";
-        } else if (ch === "]" && braceDepth === 0) {
-          bracketDepth = Math.max(0, bracketDepth - 1);
-          token = "";
-        } else if (bracketDepth === 0 && braceDepth === 0 && /[\p{L}\p{N}_-]/u.test(ch)) {
-          token += ch;
-        } else if (bracketDepth === 0 && braceDepth === 0 && /\s/u.test(ch)) {
-        } else {
-          token = "";
+    let pos = openBracketPos + 1;
+    while (pos < text.length && bracketDepth > 0) {
+      const ch = text[pos];
+      if (ch === "%") {
+        const nl = text.indexOf("\n", pos);
+        pos = nl === -1 ? text.length : nl + 1;
+        continue;
+      }
+      if (ch === "\\") {
+        pos += 2;
+        continue;
+      }
+      if (ch === "{") {
+        braceDepth += 1;
+      } else if (ch === "}") {
+        braceDepth = Math.max(0, braceDepth - 1);
+      } else if (ch === "[" && braceDepth === 0) {
+        bracketDepth += 1;
+      } else if (ch === "]" && braceDepth === 0) {
+        bracketDepth -= 1;
+        if (bracketDepth === 0) {
+          return { bodyStartOffset: openBracketPos + 1, bodyEndOffset: pos, endOffset: pos + 1 };
         }
       }
-      token = "";
-    }
-    return aliases;
-  }
-  function findFontSetupBlock(sourceText) {
-    const text = String(sourceText ?? "");
-    const lineStarts = computeLineStarts(text);
-    const lines = text.split("\n");
-    for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
-      const raw = lines[lineIdx];
-      const plain = stripLineComment(raw);
-      const match = plain.match(/^\s*\\setup\s*\[\s*font\s*\]\s*\[/u);
-      if (!match) continue;
-      const startOffset = lineStarts[lineIdx];
-      const bodyStartOffset = startOffset + match[0].length;
-      let bracketDepth = 1;
-      let braceDepth = 0;
-      let pos = bodyStartOffset;
-      while (pos < text.length && bracketDepth > 0) {
-        const ch = text[pos];
-        if (ch === "%") {
-          const nl = text.indexOf("\n", pos);
-          pos = nl === -1 ? text.length : nl + 1;
-          continue;
-        }
-        if (ch === "\\") {
-          pos += 2;
-          continue;
-        }
-        if (ch === "{") {
-          braceDepth += 1;
-        } else if (ch === "}") {
-          braceDepth = Math.max(0, braceDepth - 1);
-        } else if (ch === "[" && braceDepth === 0) {
-          bracketDepth += 1;
-        } else if (ch === "]" && braceDepth === 0) {
-          bracketDepth -= 1;
-          if (bracketDepth === 0) {
-            const bodyEndOffset = pos;
-            const bodyText = text.slice(bodyStartOffset, bodyEndOffset);
-            return {
-              startOffset,
-              bodyStartOffset,
-              bodyEndOffset,
-              endOffset: pos + 1,
-              existingAliases: collectTopLevelAliases(bodyText)
-            };
-          }
-        }
-        pos += 1;
-      }
+      pos += 1;
     }
     return null;
   }
+  function findAllFontSetupBlocks(sourceText) {
+    const text = String(sourceText ?? "");
+    const lineStarts = computeLineStarts(text);
+    const lines = text.split("\n");
+    const blocks = [];
+    let skipUntilOffset = 0;
+    for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
+      const startOffset = lineStarts[lineIdx];
+      if (startOffset < skipUntilOffset) continue;
+      const plain = stripLineComment(lines[lineIdx]);
+      const match = plain.match(/^\s*\\setup\s*\[\s*font\s*\]\s*(?:\[\s*([\p{L}_][\p{L}\p{N}_-]*)\s*\]\s*)?\[/u);
+      if (!match) continue;
+      const alias = match[1] ?? null;
+      const openPos = startOffset + match[0].length - 1;
+      const parsed = readBalancedBracket(text, openPos);
+      if (!parsed) continue;
+      blocks.push({
+        alias,
+        startOffset,
+        bodyStartOffset: parsed.bodyStartOffset,
+        bodyEndOffset: parsed.bodyEndOffset,
+        endOffset: parsed.endOffset,
+        bodyText: text.slice(parsed.bodyStartOffset, parsed.bodyEndOffset)
+      });
+      skipUntilOffset = parsed.endOffset;
+    }
+    return blocks;
+  }
   function hasFontSetupBlock(sourceText) {
-    return findFontSetupBlock(sourceText) !== null;
+    return findAllFontSetupBlocks(sourceText).length > 0;
   }
   function getConfiguredInstalledFonts(sourceText) {
     const configured = /* @__PURE__ */ new Map();
-    let searchOffset = 0;
-    const text = String(sourceText ?? "");
-    while (searchOffset < text.length) {
-      const block = findFontSetupBlock(text.slice(searchOffset));
-      if (!block) break;
-      const body = text.slice(searchOffset + block.bodyStartOffset, searchOffset + block.bodyEndOffset);
-      searchOffset += block.endOffset;
-      let bracketDepth = 0;
-      let braceDepth = 0;
-      let token = "";
-      let currentAlias = "";
-      let entryStart = -1;
-      for (let i = 0; i < body.length; i += 1) {
-        const ch = body[i];
-        if (ch === "%") {
-          const nl = body.indexOf("\n", i);
-          i = nl === -1 ? body.length : nl;
-          token = "";
-          continue;
-        }
-        if (ch === "\\") {
-          i += 1;
-          token = "";
-          continue;
-        }
-        if (ch === "{") {
-          braceDepth += 1;
-          token = "";
-        } else if (ch === "}") {
-          braceDepth = Math.max(0, braceDepth - 1);
-          token = "";
-        } else if (ch === "[" && braceDepth === 0) {
-          if (bracketDepth === 0 && token.trim()) {
-            currentAlias = token.trim();
-            entryStart = i + 1;
-          }
-          bracketDepth += 1;
-          token = "";
-        } else if (ch === "]" && braceDepth === 0) {
-          bracketDepth = Math.max(0, bracketDepth - 1);
-          if (bracketDepth === 0 && currentAlias && entryStart >= 0) {
-            const inner = body.slice(entryStart, i).split(/\r\n|\r|\n/u).map((line) => stripLineComment(line)).join("\n");
-            const installedMatch = inner.match(/installed\s*:\s*(?:\{([^{}]+)\}|([^;\s\]]+))/u);
-            if (installedMatch) {
-              const rawPs = installedMatch[1] ?? installedMatch[2] ?? "";
-              const ps = rawPs.replace(/\\([\\{}%])/gu, "$1").trim();
-              if (ps && !configured.has(ps)) {
-                configured.set(ps, currentAlias);
-              }
-            }
-            currentAlias = "";
-            entryStart = -1;
-          }
-          token = "";
-        } else if (bracketDepth === 0 && braceDepth === 0 && /[\p{L}\p{N}_-]/u.test(ch)) {
-          token += ch;
-        } else if (bracketDepth === 0 && braceDepth === 0 && /\s/u.test(ch)) {
-        } else {
-          token = "";
+    const blocks = findAllFontSetupBlocks(sourceText);
+    for (const block of blocks) {
+      if (!block.alias) continue;
+      const inner = block.bodyText.split(/\r\n|\r|\n/u).map((line) => stripLineComment(line)).join("\n");
+      const installedMatch = inner.match(/\binstalled\s*:\s*\{([^{}]+)\}/u);
+      if (installedMatch) {
+        const ps = installedMatch[1].replace(/\\([\\{}%])/gu, "$1").trim();
+        if (ps && !configured.has(ps)) {
+          configured.set(ps, block.alias);
         }
       }
     }
@@ -16176,51 +16225,56 @@ ${getLineText(lines[cursor])}`;
   function escapeCtexBraceValue(value) {
     return String(value ?? "").replace(/([\\{}%])/gu, "\\$1");
   }
-  function buildFontEntryLines(alias, { postscriptName, chineseName = "", englishName = "" }, indent = "  ") {
+  function buildNamedFontSetupBlock(alias, { postscriptName, chineseName = "", englishName = "" }) {
     const zh = String(chineseName ?? "").trim();
     const en = String(englishName ?? "").trim();
     let commentLine = "";
     if (zh && en && zh !== en) {
-      commentLine = `${indent}% ${zh} / ${en}
+      commentLine = `% ${zh} / ${en}
 `;
     } else if (zh || en) {
-      commentLine = `${indent}% ${zh || en}
+      commentLine = `% ${zh || en}
 `;
     }
     const escapedPs = escapeCtexBraceValue(postscriptName);
-    const aliasPrefix = `${commentLine}${indent}`;
-    const body = `${alias}[
-${indent}  installed:{${escapedPs}};
-${indent}];
+    const headPrefix = `${commentLine}\\setup[font][`;
+    const text = `${headPrefix}${alias}][
+  installed: {${escapedPs}}
+]
 `;
     return {
-      text: `${aliasPrefix}${body}`,
-      aliasOffsetInEntry: aliasPrefix.length
+      text,
+      aliasOffsetInEntry: headPrefix.length
     };
   }
   function upsertFontSetupEntry(sourceText, fontInfo) {
     const text = String(sourceText ?? "");
-    const block = findFontSetupBlock(text);
-    if (block) {
-      const alias2 = makeUniqueFontAlias(fontInfo.postscriptName, block.existingAliases);
-      const entry2 = buildFontEntryLines(alias2, fontInfo, "  ");
-      const beforeClose = text.slice(block.bodyStartOffset, block.bodyEndOffset);
-      const needsLeadingNewline = beforeClose.length > 0 && !beforeClose.endsWith("\n");
-      const insertPrefix = needsLeadingNewline ? "\n" : "";
-      const insertion2 = `${insertPrefix}${entry2.text}`;
-      const insertAt2 = block.bodyEndOffset;
+    const blocks = findAllFontSetupBlocks(text);
+    const existingAliases = new Set(RESERVED_FONT_ALIASES);
+    for (const b of blocks) {
+      if (b.alias) existingAliases.add(b.alias);
+    }
+    const alias = makeUniqueFontAlias(fontInfo.postscriptName, existingAliases);
+    const entry = buildNamedFontSetupBlock(alias, fontInfo);
+    if (blocks.length > 0) {
+      const lastBlock = blocks[blocks.length - 1];
+      let insertAt2 = lastBlock.endOffset;
+      if (text[insertAt2] === "\r" && text[insertAt2 + 1] === "\n") insertAt2 += 2;
+      else if (text[insertAt2] === "\n") insertAt2 += 1;
+      const prefix2 = insertAt2 > 0 && text[insertAt2 - 1] !== "\n" ? "\n\n" : "\n";
+      const needsTrailingGap2 = insertAt2 < text.length && text[insertAt2] !== "\n";
+      const suffix2 = needsTrailingGap2 ? "\n" : "";
+      const insertion2 = `${prefix2}${entry.text}${suffix2}`;
       const nextText2 = text.slice(0, insertAt2) + insertion2 + text.slice(insertAt2);
-      const aliasFrom2 = insertAt2 + insertPrefix.length + entry2.aliasOffsetInEntry;
+      const aliasFrom2 = insertAt2 + prefix2.length + entry.aliasOffsetInEntry;
       return {
         nextText: nextText2,
-        alias: alias2,
+        alias,
         aliasFrom: aliasFrom2,
-        aliasTo: aliasFrom2 + alias2.length,
+        aliasTo: aliasFrom2 + alias.length,
         createdBlock: false
       };
     }
-    const alias = makeUniqueFontAlias(fontInfo.postscriptName, RESERVED_FONT_ALIASES);
-    const entry = buildFontEntryLines(alias, fontInfo, "  ");
     const lines = text.split("\n");
     let insertLineIdx = 0;
     while (insertLineIdx < lines.length && /^\s*%/.test(lines[insertLineIdx])) {
@@ -16230,12 +16284,10 @@ ${indent}];
     const insertAt = insertLineIdx < lineStarts.length ? lineStarts[insertLineIdx] : text.length;
     const needsTrailingGap = insertAt < text.length && text[insertAt] !== "\n";
     const prefix = insertAt > 0 && text[insertAt - 1] !== "\n" ? "\n" : "";
-    const blockOpen = `\\setup[font][
-`;
-    const blockClose = needsTrailingGap ? "]\n\n" : "]\n";
-    const insertion = `${prefix}${blockOpen}${entry.text}${blockClose}`;
+    const suffix = needsTrailingGap ? "\n" : "";
+    const insertion = `${prefix}${entry.text}${suffix}`;
     const nextText = text.slice(0, insertAt) + insertion + text.slice(insertAt);
-    const aliasFrom = insertAt + prefix.length + blockOpen.length + entry.aliasOffsetInEntry;
+    const aliasFrom = insertAt + prefix.length + entry.aliasOffsetInEntry;
     return {
       nextText,
       alias,
@@ -16392,22 +16444,22 @@ ${indent}];
     const defaults = SHAPE_DEFAULTS[shape];
     const fill = spec.fill === "none" ? "none" : "solid";
     const noDecorations = shape === "crown" || shape === "vase";
-    const props = [`shape:.${shape};`];
+    const props = [`shape: .${shape}`];
     if (fill !== "solid") {
-      props.push(`fill:.${fill};`);
+      props.push(`fill: .${fill}`);
     }
     let cutout = typeof spec.cutout === "string" ? spec.cutout : "none";
     if (noDecorations || fill === "solid" && (cutout === "corner-arc" || cutout === "arc")) {
       cutout = "none";
     }
     if (cutout !== "none") {
-      props.push(`cutout:.${cutout};`);
+      props.push(`cutout: .${cutout}`);
     }
     if (spec.topLine === true) {
-      props.push("topline:true;");
+      props.push("topline: true");
     }
     if (spec.bottomLine === false) {
-      props.push("bottomline:false;");
+      props.push("bottomline: false");
     }
     const topGap = Number.isFinite(spec.topGap) ? Number(spec.topGap) : 1;
     const bottomGap = Number.isFinite(spec.bottomGap) ? Number(spec.bottomGap) : 1;
@@ -16415,20 +16467,20 @@ ${indent}];
     const botDiff = Math.abs(bottomGap - 1) > 5e-3;
     if (topDiff || botDiff) {
       if (Math.abs(topGap - bottomGap) <= 5e-3) {
-        props.push(`gap:${formatNum(topGap, 2)};`);
+        props.push(`gap: ${formatNum(topGap, 2)}`);
       } else {
-        if (topDiff) props.push(`topgap:${formatNum(topGap, 2)};`);
-        if (botDiff) props.push(`bottomgap:${formatNum(bottomGap, 2)};`);
+        if (topDiff) props.push(`topgap: ${formatNum(topGap, 2)}`);
+        if (botDiff) props.push(`bottomgap: ${formatNum(bottomGap, 2)}`);
       }
     }
     if (Number.isFinite(spec.high) && Math.abs(Number(spec.high) - defaults.high) > 5e-3) {
-      props.push(`high:${formatNum(spec.high, 2)};`);
+      props.push(`high: ${formatNum(spec.high, 2)}`);
     }
     if (Number.isFinite(spec.low) && Math.abs(Number(spec.low) - defaults.low) > 5e-3) {
-      props.push(`low:${formatNum(spec.low, 2)};`);
+      props.push(`low: ${formatNum(spec.low, 2)}`);
     }
     if (SHAPES_WITH_MID.has(shape) && Number.isFinite(spec.mid) && Number.isFinite(defaults.mid) && Math.abs(Number(spec.mid) - defaults.mid) > 5e-3) {
-      props.push(`mid:${formatNum(spec.mid, 2)};`);
+      props.push(`mid: ${formatNum(spec.mid, 2)}`);
     }
     if (spec.topCircle && !noDecorations) {
       const tcObj = typeof spec.topCircle === "object" ? spec.topCircle : {};
@@ -16438,11 +16490,11 @@ ${indent}];
       const customHeight = Math.abs(height - DEFAULT_TOPCIRCLE_HEIGHT) > 5e-3;
       if (customRadius || customHeight) {
         const inner = [];
-        if (customRadius) inner.push(`radius:${formatNum(radius2, 2)};`);
-        if (customHeight) inner.push(`height:${formatNum(height, 2)};`);
-        props.push(`topcircle[${inner.join(" ")}];`);
+        if (customRadius) inner.push(`radius: ${formatNum(radius2, 2)}`);
+        if (customHeight) inner.push(`height: ${formatNum(height, 2)}`);
+        props.push(`topcircle[${inner.join(", ")}]`);
       } else {
-        props.push("topcircle:true;");
+        props.push("topcircle: true");
       }
     }
     return props;
@@ -16452,7 +16504,7 @@ ${indent}];
     const bodyLines = props.map((p) => `${indent}  ${p}`).join("\n");
     const text = `${indent}${alias}[
 ${bodyLines}
-${indent}];
+${indent}]
 `;
     return {
       text,
@@ -16676,7 +16728,7 @@ ${indent}];
       { key: "centeropacity", kind: "scalar", detail: ".c centered mark opacity 0\u20131 (default 0.5)" },
       { key: "stack", kind: "scalar", detail: "vertical stacking for l/r marks (.center | .below)" },
       { key: "stackgap", kind: "scalar", detail: "vertical gap between stacked l/r marks (default 1.5pt full / 0.75pt half)" },
-      { key: "corner", kind: "block", detail: "four-corner tone circle offset & size", snippet: "corner[${1}];" }
+      { key: "corner", kind: "block", detail: "four-corner tone circle offset & size", snippet: "corner[${1}]" }
     ],
     "text>annotation>corner": [
       { key: "x", kind: "scalar", detail: "horizontal offset from center (pt or 0\u20131 cell width ratio)" },
@@ -16689,7 +16741,7 @@ ${indent}];
     ],
     banxin: [
       { key: "width", kind: "scalar", detail: "banxin width (pt | mm)" },
-      { key: "ratios", kind: "scalar", detail: "part ratios (e.g. 2, 4, 2)" },
+      { key: "ratios", kind: "scalar", detail: "part ratios (e.g. [2, 4, 2])" },
       { key: "text", kind: "block", detail: "banxin typography" },
       { key: "part", kind: "indexed", detail: "part[1][...]", snippet: "part[${1:1}][${2}]" }
     ],
@@ -16730,7 +16782,7 @@ ${indent}];
       { key: "gap", kind: "scalar", detail: "both line gaps (multiple of dividerstroke or length)" },
       { key: "topgap", kind: "scalar", detail: "top contour line gap" },
       { key: "bottomgap", kind: "scalar", detail: "bottom straight line gap" },
-      { key: "topcircle", kind: "block", detail: "top hollow circle [radius; height;]" }
+      { key: "topcircle", kind: "block", detail: "top hollow circle [radius, height]" }
     ],
     "fishtail>topcircle": [
       { key: "radius", kind: "scalar", detail: "circle radius (ratio of banxin.width or length)" },
@@ -16744,7 +16796,7 @@ ${indent}];
     ],
     titlepage: [
       { key: "font", kind: "scalar", detail: "default title font" },
-      { key: "ratios", kind: "scalar", detail: "column ratios (e.g. 1, 2.5, 1)" },
+      { key: "ratios", kind: "scalar", detail: "column ratios (e.g. [1, 2.5, 1])" },
       { key: "dividers", kind: "scalar", detail: ".all | .none | ..." },
       { key: "topbox", kind: "block", detail: "topbox style" },
       { key: "col", kind: "indexed", detail: "col[1][...]", snippet: "col[${1:1}][${2}]" }
@@ -16838,9 +16890,14 @@ ${indent}];
       { key: "rows", kind: "scalar", detail: "row span" },
       { key: "valign", kind: "scalar", detail: ".top | .center | .bottom" }
     ],
+    "font-global": [
+      { key: "opticalcorrection", kind: "scalar", detail: "true | false (default false)" },
+      { key: "substitutions", kind: "block", detail: "shared glyph substitutions {src}: {dst}" }
+    ],
     font: [
       { key: "installed", kind: "scalar", detail: "{Font Name}" },
       { key: "file", kind: "scalar", detail: "{path/to/font}" },
+      { key: "face", kind: "scalar", detail: "collection face index (default 0)" },
       { key: "opticalcorrection", kind: "scalar", detail: "true | false" },
       { key: "verticalbounds", kind: "block", detail: "per-glyph bounds" }
     ]
@@ -16928,40 +16985,12 @@ ${indent}];
     };
     for (const docText of list) {
       if (typeof docText !== "string" || !docText) continue;
-      for (const m of docText.matchAll(/\\setup\s*\[\s*(layout|banxin|parlayout|section|subsection|profile)\s*\]\s*\[\s*([\p{L}_][\p{L}\p{N}_-]*)\s*\]/gu)) {
+      for (const m of docText.matchAll(/\\setup\s*\[\s*(font|layout|banxin|parlayout|section|subsection|profile)\s*\]\s*\[\s*([\p{L}_][\p{L}\p{N}_-]*)\s*\]\s*\[/gu)) {
         refs[m[1]].add(m[2]);
-      }
-      const fontBlock = docText.match(/\\setup\s*\[\s*font\s*\]\s*\[/u);
-      if (fontBlock) {
-        const start = fontBlock.index + fontBlock[0].length;
-        let depth = 1;
-        let i = start;
-        while (i < docText.length && depth > 0) {
-          if (docText[i] === "[") depth++;
-          else if (docText[i] === "]") depth--;
-          i++;
-        }
-        const body = docText.slice(start, Math.max(start, i - 1));
-        let subDepth = 0;
-        let token = "";
-        for (let j = 0; j < body.length; j++) {
-          const ch = body[j];
-          if (ch === "[" && subDepth === 0) {
-            const name = token.trim().replace(/^;/, "").trim();
-            if (/^[\p{L}_][\p{L}\p{N}_-]*$/u.test(name)) refs.font.add(name);
-            token = "";
-            subDepth++;
-          } else if (ch === "[") subDepth++;
-          else if (ch === "]") subDepth = Math.max(0, subDepth - 1);
-          else if (subDepth === 0) {
-            if (ch === ";" || ch === "\n") token = "";
-            else token += ch;
-          }
-        }
       }
       const metaMatch = docText.match(/\\setup\s*\[\s*metadata\s*\]\s*\[([\s\S]*?)\]/u);
       if (metaMatch) {
-        for (const m of metaMatch[1].matchAll(/(?:^|[;\n])\s*([\p{L}_][\p{L}\p{N}_-]*)\s*:/gu)) {
+        for (const m of metaMatch[1].matchAll(/(?:^|[,\n])\s*([\p{L}_][\p{L}\p{N}_-]*)\s*:/gu)) {
           refs.metadata.add(m[1]);
         }
       }
@@ -17074,19 +17103,21 @@ ${indent}];
       }
       const top = stack[stack.length - 1];
       if (top?.type === "square") {
-        if (ch === ";" || ch === "\n") {
-          if (ch === ";") {
-            top.colonKey = null;
+        if (top.name === "m") {
+          if (ch === "+") {
             top.segmentStart = i + 1;
-            pendingBlockName = "";
-          } else if (!top.colonKey) {
-            pendingBlockName = "";
           }
           continue;
         }
+        if (ch === "," || ch === "\n") {
+          top.colonKey = null;
+          top.segmentStart = i + 1;
+          pendingBlockName = "";
+          continue;
+        }
         if (ch === ":" && !top.colonKey) {
-          const key = beforeCursor.slice(top.segmentStart, i).trim().replace(/^.*;/s, "").trim();
-          if (/^[\p{L}_][\p{L}\p{N}_-]*$/u.test(key)) {
+          const key = beforeCursor.slice(top.segmentStart, i).trim().replace(/^.*[,\n]/s, "").trim();
+          if (/^[\p{L}_][\p{L}\p{N}_.-]*$/u.test(key)) {
             top.usedKeys.add(key);
             top.colonKey = key;
           }
@@ -17168,7 +17199,12 @@ ${indent}];
     if (squares[0] === "meipi") return "meipi";
     if (squares[0] === "sidetext") return "sidetext";
     if (squares[0] === "sidenote") return "sidenote";
-    if (squares[0] === "font" && squares.length >= 2) return "font";
+    if (squares[0] === "font") {
+      const topSquare = [...stack].reverse().find((s) => s.type === "square");
+      if (topSquare?.kind === "setup-body") return "font";
+      if (topSquare?.kind === "setup-arg2") return "font-global";
+      return "font";
+    }
     return null;
   }
   function expandSnippetTemplate(template) {
@@ -17225,7 +17261,7 @@ ${indent}];
       return makeSnippetItem(label, "property", entry.detail, entry.snippet);
     }
     if (entry.kind === "block") {
-      return makeSnippetItem(label, "property", entry.detail, `${entry.key}[\${1}];`);
+      return makeSnippetItem(label, "property", entry.detail, `${entry.key}[\${1}]`);
     }
     return makePlainItem(label, "property", entry.detail, `${entry.key}:`);
   }
@@ -17397,16 +17433,41 @@ ${indent}];
     }
     if (top.colonKey) {
       const word2 = matchBefore(before, safePos, /\.?[\p{L}\p{N}_-]*/u);
-      const valueItems = buildNativeValueItems(top.colonKey, schemaKey, refs);
+      let effectiveSchema = schemaKey;
+      let effectiveKey = top.colonKey;
+      if (top.colonKey.includes(".")) {
+        const segments = top.colonKey.split(".");
+        effectiveKey = segments.pop();
+        const syntheticStack = [
+          ...stack,
+          ...segments.map((seg) => ({ type: "square", kind: "block", name: seg }))
+        ];
+        effectiveSchema = resolveSchemaKey(syntheticStack) ?? schemaKey;
+      }
+      const valueItems = buildNativeValueItems(effectiveKey, effectiveSchema, refs);
       if (!valueItems.length || !word2?.text && !explicit) return null;
       return finalize(word2 ? word2.from : safePos, valueItems);
+    }
+    const dottedPrefix = matchBefore(before, safePos, /(?:[\p{L}_][\p{L}\p{N}_-]*\.)+[\p{L}\p{N}_-]*/u);
+    if (dottedPrefix) {
+      const segs = dottedPrefix.text.split(".");
+      const typedLeaf = segs.pop() ?? "";
+      const syntheticStack = [
+        ...stack,
+        ...segs.map((seg) => ({ type: "square", kind: "block", name: seg }))
+      ];
+      const subSchema = resolveSchemaKey(syntheticStack);
+      const subEntries = subSchema ? BLOCK_SCHEMAS[subSchema] : null;
+      if (subEntries?.length) {
+        return finalize(safePos - typedLeaf.length, subEntries.map(buildNativeKeyItem));
+      }
     }
     const entries = BLOCK_SCHEMAS[schemaKey];
     if (!entries) return null;
     const remaining = entries.filter((e) => e.kind === "indexed" || !top.usedKeys.has(e.key));
     if (schemaKey === "parlayout" && top.kind === "command" && top.usedKeys.size === 0) {
       const seg = before.slice(top.segmentStart);
-      if (!seg.includes(";")) {
+      if (!/[,\n]/u.test(seg)) {
         const refWord = matchBefore(before, safePos, /\.[\p{L}\p{N}_-]*/u);
         const presetItems = [
           makePlainItem(".default", "keyword", "reset to default"),
@@ -17453,15 +17514,15 @@ ${indent}];
         const inner = formatSchemaFields(nested[entry.key], {}, indent + "  ", "\n");
         parts.push(`${indent}${entry.key}[
 ${inner}
-${indent}];`);
+${indent}]`);
       } else if (entry.kind === "block") {
-        parts.push(`${indent}${entry.key}[...];`);
+        parts.push(`${indent}${entry.key}[...]`);
       } else if (entry.kind === "indexed") {
-        parts.push(`${indent}${entry.detail};`);
+        parts.push(`${indent}${entry.detail}`);
       } else {
         const enums = getValueEnums(schemaKey, entry.key);
         const val = enums ? enums.map((v) => v.split("[")[0]).join("|") : "";
-        parts.push(`${indent}${entry.key}:${val};`);
+        parts.push(`${indent}${entry.key}:${val}`);
       }
     }
     return parts.join(separator);
@@ -17471,7 +17532,7 @@ ${indent}];`);
       syntax: "\\setup[target][...]\n\\setup[target][name][...]",
       body: [
         "Targets: font, geometry, layout, metadata, banxin, fishtail, titlepage, meipi, sidetext, sidenote, section, subsection, profile",
-        "Named targets: layout, section, subsection, banxin, fishtail, meipi, sidetext, sidenote, profile"
+        "Named targets: font, layout, section, subsection, banxin, fishtail, parlayout, meipi, sidetext, sidenote, profile"
       ].join("\n")
     },
     "setup:geometry": {
@@ -17481,14 +17542,14 @@ ${indent}];`);
     "setup:layout": {
       syntax: "\\setup[layout][...]\n\\setup[layout][name][...]",
       body: fenceCtex([
-        formatSchemaFields("layout", { grid: "layout>grid" }).replace(/\ntext\[\.\.\.\];$/u, ""),
+        formatSchemaFields("layout", { grid: "layout>grid" }).replace(/\ntext\[\.\.\.\]$/u, ""),
         "text[",
-        "  font:.name;",
-        `  punctuation[${formatSchemaFields("text>punctuation", {}, "", " ")}];`,
-        `  annotation[${formatSchemaFields("text>annotation", {}, "", " ")}];`,
-        "  full[font:; punctuation[...]; annotation[...]; normal[font:; size:;]; small[font:; size:;];];",
-        "  half[font:; punctuation[...]; annotation[...]; normal[font:; size:;]; small[font:; size:;];];",
-        "];"
+        "  font:.name",
+        `  punctuation[${formatSchemaFields("text>punctuation", {}, "", ", ")}]`,
+        `  annotation[${formatSchemaFields("text>annotation", {}, "", ", ")}]`,
+        "  full[font:, punctuation[...], annotation[...], normal[font:, size:], small[font:, size:]]",
+        "  half[font:, punctuation[...], annotation[...], normal[font:, size:], small[font:, size:]]",
+        "]"
       ].join("\n"))
     },
     "setup:fishtail": {
@@ -17552,21 +17613,26 @@ ${indent}];`);
     "setup:profile": {
       syntax: "\\setup[profile][name][...]",
       body: fenceCtex([
-        "layout:.name | layout[...];",
-        "banxin:.name | banxin[...];",
-        "section:.name | section[...];",
-        "subsection:.name | subsection[...];"
+        "layout:.name | layout[...]",
+        "banxin:.name | banxin[...]",
+        "section:.name | section[...]",
+        "subsection:.name | subsection[...]"
       ].join("\n"))
     },
     "setup:font": {
-      syntax: "\\setup[font][...]",
-      body: fenceCtex(`alias[
+      syntax: "\\setup[font][alias][...]\n\\setup[font][...]",
+      body: fenceCtex([
+        `\\setup[font][alias][
 ${formatSchemaFields("font", {}, "  ")}
-];`)
+]`,
+        `\\setup[font][
+${formatSchemaFields("font-global", {}, "  ")}
+]`
+      ].join("\n"))
     },
     "setup:metadata": {
       syntax: "\\setup[metadata][...]",
-      body: "Define fields with `key:{value};` (referenced via `\\meta[.key]`)."
+      body: "Define fields with `key:{value}` (referenced via `\\meta[.key]`)."
     },
     "setup:parlayout": {
       syntax: "\\setup[parlayout][name][...]",
@@ -17575,11 +17641,11 @@ ${formatSchemaFields("parlayout", {}, "  ")}
 ]`)
     },
     parlayout: {
-      syntax: `\\parlayout[.default | .name; ${formatSchemaFields("parlayout", {}, "", " ")}]`,
+      syntax: `\\parlayout[.default | .name, ${formatSchemaFields("parlayout", {}, "", ", ")}]`,
       body: "Paragraph indentation & vertical alignment (between paragraphs). Use `.default` to reset or `.name` to apply a named `\\setup[parlayout][name][...]` preset."
     },
     m: {
-      syntax: "\\m[style, where, color]{...} or \\m[spec1; spec2; ...]{...}",
+      syntax: "\\m[style, where, color]{...} or \\m[spec1 + spec2 + ...]{...}",
       body: [
         "Side marks: oc, fc, os, fs, fe, be, ot, ft, od, fd, osq, fsq, hfl, hfr, hc/hcl/hcr (.l/.r stack vertically; .c centered \u6B63\u62B9)",
         "Tone marks: ping (.bl \u5E73), shang (.tl \u4E0A), qu (.tr \u53BB), ru (.br \u5165); hc auto-orients c / inverted c",
@@ -17605,11 +17671,11 @@ ${formatSchemaFields("parlayout", {}, "  ")}
       body: "Alias for \\lcol{...} / \\rcol{...} (half-width single-column commentary)."
     },
     attributions: {
-      syntax: "\\begin{attributions}[valign:.bottom; top:0; bottom:0; gap:0;] ... \\end{attributions}",
+      syntax: "\\begin{attributions}[valign:.bottom, top:0, bottom:0, gap:0] ... \\end{attributions}",
       body: "Multi-column attribution block (1\u201310 parts per \\entry[...]); supports valign:.bottom and top/bottom char-row margins like \\parlayout, centers shared parts (cutting dividers on even spans), and stretches shorter parts to match the longest string."
     },
     entry: {
-      syntax: "\\entry[{Part 1}; {Part 2}; ...]",
+      syntax: "\\entry[{Part 1}, {Part 2}, ...]",
       body: "One attribution column inside \\begin{attributions} (1 to 10 braced parts; supports \\dcol, \\lcol, \\rcol)."
     },
     small: {
@@ -17621,19 +17687,19 @@ ${formatSchemaFields("parlayout", {}, "  ")}
       body: "Shorthand for `\\small{...}`."
     },
     text: {
-      syntax: "\\text[font:.name; full[...]; half[...];]",
+      syntax: "\\text[font:.name, full[...], half[...]]",
       body: "Scoped typography & punctuation/annotation ratio overrides."
     },
     juan: {
-      syntax: "\\juan[short:{...}; layout:.name;]{Full Title}",
+      syntax: "\\juan[short:{...}, layout:.name]{Full Title}",
       body: "Starts a new juan (folio break + leaf reset)."
     },
     section: {
-      syntax: "\\section[short:{...};]{Full Title}",
+      syntax: "\\section[short:{...}]{Full Title}",
       body: "Section heading using active `\\setup[section]` template."
     },
     subsection: {
-      syntax: "\\subsection[short:{...};]{Full Title}",
+      syntax: "\\subsection[short:{...}]{Full Title}",
       body: "Subsection heading using active `\\setup[subsection]` template."
     },
     useprofile: {
@@ -17653,7 +17719,7 @@ ${formatSchemaFields("parlayout", {}, "  ")}
       body: "Closes a document environment."
     },
     image: {
-      syntax: "\\image[path:{...}; ...]",
+      syntax: "\\image[path:{...}, ...]",
       body: "Embeds a column-aligned image asset."
     },
     input: {
@@ -17868,13 +17934,6 @@ ${formatSchemaFields("parlayout", {}, "  ")}
     if (!minIndent) return text.trim();
     return [lines[0].trimEnd(), ...lines.slice(1).map((line) => line.slice(minIndent))].join("\n").trim();
   }
-  function extractFontSubBlock(fontSetupBody, name) {
-    const pattern = new RegExp(`(?:^|[;\\s])${escapeRegExp(name)}\\s*\\[`, "u");
-    const match = pattern.exec(fontSetupBody);
-    if (!match) return null;
-    const openIndex = match.index + match[0].length - 1;
-    return readBalancedBracketBlock(fontSetupBody, openIndex);
-  }
   function extractNamedSetupBody(sources, target, name) {
     const pattern = new RegExp(
       `\\\\setup\\s*\\[\\s*${escapeRegExp(target)}\\s*\\]\\s*\\[\\s*${escapeRegExp(name)}\\s*\\]\\s*\\[`,
@@ -17888,16 +17947,6 @@ ${formatSchemaFields("parlayout", {}, "  ")}
         const body = readBalancedBracketBlock(src, openIndex);
         if (body !== null) return dedentBlock(body);
       }
-      if (target === "font") {
-        const fontSetupMatch = /\\setup\s*\[\s*font\s*\]\s*\[/u.exec(src);
-        if (fontSetupMatch) {
-          const fontBody = readBalancedBracketBlock(src, fontSetupMatch.index + fontSetupMatch[0].length - 1);
-          if (fontBody !== null) {
-            const subBody = extractFontSubBlock(fontBody, name);
-            if (subBody !== null) return dedentBlock(subBody);
-          }
-        }
-      }
     }
     return null;
   }
@@ -17907,8 +17956,8 @@ ${formatSchemaFields("parlayout", {}, "  ")}
       let value = doc?.banxinSetup?.width ?? null;
       if (value == null) {
         const banxinMatch = docText.match(/\\setup\s*\[\s*banxin\s*\]\s*\[([\s\S]*?)\n\]/u);
-        const widthMatch = banxinMatch?.[1]?.match(/\bwidth\s*:\s*(\d+(?:\.\d+)?|\.\d+)\s*(pt|mm|cm|px)?\s*;/u);
-        if (widthMatch) value = Number(widthMatch[1]) * UNIT_TO_PT[widthMatch[2] ?? "pt"];
+        const widthMatch = banxinMatch?.[1]?.match(/\bwidth\s*:\s*(\d+(?:\.\d+)?|\.\d+)\s*(pt|mm|cm|px)/u);
+        if (widthMatch) value = Number(widthMatch[1]) * UNIT_TO_PT[widthMatch[2]];
       }
       return value;
     }
@@ -17916,8 +17965,8 @@ ${formatSchemaFields("parlayout", {}, "  ")}
     if (refName === "geometry.height") return ctx.frame.height ?? null;
     if (refName === "geometry.outerstroke") {
       if (doc?.geometry?.frame?.outerStrokeWidth != null) return ctx.frame.outerStrokeWidth;
-      const m = docText.match(/\bouterstroke\s*:\s*(\d+(?:\.\d+)?|\.\d+)\s*(pt|mm|cm|px)?\s*;/u);
-      return m ? Number(m[1]) * UNIT_TO_PT[m[2] ?? "pt"] : ctx.frame.outerStrokeWidth;
+      const m = docText.match(/\bouterstroke\s*:\s*(\d+(?:\.\d+)?|\.\d+)\s*(pt|mm|cm|px)/u);
+      return m ? Number(m[1]) * UNIT_TO_PT[m[2]] : ctx.frame.outerStrokeWidth;
     }
     if (refName === "geometry.dividerstroke") return ctx.frame.dividerStrokeWidth;
     if (refName === "geometry.simplestroke") return ctx.frame.simpleStrokeWidth;

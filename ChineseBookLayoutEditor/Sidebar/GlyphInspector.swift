@@ -443,11 +443,15 @@ enum GlyphInspectorAnalyzer {
     private static func buildFontConfig(from sources: [String]) -> ProjectFontConfig? {
         var defs: [FontDefinition] = []
         var seenAliases: Set<String> = []
+        var sharedSubstitutions: [Unicode.Scalar: Unicode.Scalar] = [:]
         var defaultLayoutFont: String?
         var layoutFonts: [String: String] = [:]
         var titlepageFont: String?
 
         for src in sources {
+            for (srcScalar, dstScalar) in parseSharedFontSubstitutions(from: src) where sharedSubstitutions[srcScalar] == nil {
+                sharedSubstitutions[srcScalar] = dstScalar
+            }
             for def in parseFontDefinitions(from: src) where !seenAliases.contains(def.alias) {
                 seenAliases.insert(def.alias)
                 defs.append(def)
@@ -468,10 +472,11 @@ enum GlyphInspectorAnalyzer {
         var orderedAliases: [String] = []
         for def in defs {
             if let ctFont = resolveCTFont(for: def) {
+                let mergedSubs = sharedSubstitutions.merging(def.substitutions) { _, local in local }
                 resolvedMap[def.alias] = ResolvedFont(
                     alias: def.alias,
                     ctFont: ctFont,
-                    substitutions: def.substitutions
+                    substitutions: mergedSubs
                 )
                 orderedAliases.append(def.alias)
             }
@@ -498,56 +503,48 @@ enum GlyphInspectorAnalyzer {
         for match in matches {
             guard let matchRange = Range(match.range, in: stripped) else { continue }
             let openIndex = stripped.index(before: matchRange.upperBound)
-            guard let parsed = readBalancedBracket(in: stripped, openIndex: openIndex) else { continue }
-            results.append(contentsOf: parseFontEntries(in: parsed.content))
+            guard let first = readBalancedBracket(in: stripped, openIndex: openIndex) else { continue }
+
+            var probe = first.afterClose
+            while probe < stripped.endIndex && stripped[probe].isWhitespace {
+                probe = stripped.index(after: probe)
+            }
+            if probe < stripped.endIndex && stripped[probe] == "[",
+               let second = readBalancedBracket(in: stripped, openIndex: probe) {
+                let alias = first.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !alias.isEmpty {
+                    let installedName = parseBracedProperty(named: "installed", in: second.content)
+                    results.append(FontDefinition(alias: alias, installedName: installedName, substitutions: [:]))
+                }
+            }
         }
         return results
     }
 
-    private static func parseFontEntries(in block: String) -> [FontDefinition] {
-        var defs: [FontDefinition] = []
-        var idx = block.startIndex
+    private static func parseSharedFontSubstitutions(from text: String) -> [Unicode.Scalar: Unicode.Scalar] {
+        let stripped = stripAllComments(from: text)
+        var merged: [Unicode.Scalar: Unicode.Scalar] = [:]
+        let setupRegex = try? NSRegularExpression(pattern: #"\\setup\s*\[\s*font\s*\]\s*\["#)
+        let nsText = stripped as NSString
+        let matches = setupRegex?.matches(in: stripped, range: NSRange(location: 0, length: nsText.length)) ?? []
 
-        while idx < block.endIndex {
-            while idx < block.endIndex && (block[idx].isWhitespace || block[idx] == ";") {
-                idx = block.index(after: idx)
+        for match in matches {
+            guard let matchRange = Range(match.range, in: stripped) else { continue }
+            let openIndex = stripped.index(before: matchRange.upperBound)
+            guard let first = readBalancedBracket(in: stripped, openIndex: openIndex) else { continue }
+
+            var probe = first.afterClose
+            while probe < stripped.endIndex && stripped[probe].isWhitespace {
+                probe = stripped.index(after: probe)
             }
-            guard idx < block.endIndex else { break }
+            // Only unnamed `\setup[font][...]` holds shared `substitutions[...]`
+            if probe < stripped.endIndex && stripped[probe] == "[" { continue }
 
-            let nameStart = idx
-            while idx < block.endIndex && (block[idx].isLetter || block[idx].isNumber || block[idx] == "-" || block[idx] == "_") {
-                idx = block.index(after: idx)
+            for (src, dst) in parseSubstitutions(in: first.content) where merged[src] == nil {
+                merged[src] = dst
             }
-            let alias = String(block[nameStart..<idx])
-
-            while idx < block.endIndex && block[idx].isWhitespace {
-                idx = block.index(after: idx)
-            }
-
-            // Skip top-level key:value statements inside \setup[font] (e.g. opticalcorrection:false;)
-            if idx < block.endIndex && block[idx] == ":" {
-                while idx < block.endIndex && block[idx] != ";" {
-                    idx = block.index(after: idx)
-                }
-                continue
-            }
-
-            guard !alias.isEmpty, idx < block.endIndex, block[idx] == "[" else {
-                if idx < block.endIndex {
-                    idx = block.index(after: idx)
-                }
-                continue
-            }
-
-            guard let parsed = readBalancedBracket(in: block, openIndex: idx) else { break }
-            let body = parsed.content
-            idx = parsed.afterClose
-
-            let installedName = parseBracedProperty(named: "installed", in: body)
-            let substitutions = parseSubstitutions(in: body)
-            defs.append(FontDefinition(alias: alias, installedName: installedName, substitutions: substitutions))
         }
-        return defs
+        return merged
     }
 
     private static func parseLayoutFonts(from text: String) -> (defaultFont: String?, namedFonts: [String: String]) {

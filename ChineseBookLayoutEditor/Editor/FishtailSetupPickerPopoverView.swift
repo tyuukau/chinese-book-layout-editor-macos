@@ -459,11 +459,11 @@ final class FishtailSetupPopoverController: NSViewController, NSTextFieldDelegat
     }
 
     private var formattedCtexPreview: String {
-        let props = previewGeometry?.ctexProps ?? ["shape:.\(shape);"]
+        let props = previewGeometry?.ctexProps ?? ["shape: .\(shape)"]
         let raw = tailName.trimmingCharacters(in: .whitespacesAndNewlines)
         let safeName = raw.isEmpty ? "custom" : raw.replacingOccurrences(of: " ", with: "-")
         let body = props.map { "    \($0)" }.joined(separator: "\n")
-        return "\\setup[fishtail][\n  \(safeName)[\n\(body)\n  ];\n]"
+        return "\\setup[fishtail][\n  \(safeName)[\n\(body)\n  ]\n]"
     }
 
     // MARK: - View Hierarchy

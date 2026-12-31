@@ -133,17 +133,18 @@ final class NativeFontCatalog: @unchecked Sendable {
     ) throws -> ResolvedFontSpec {
         var fontURL: URL
         var faceIndex = 0
-        var opticalCorrection = true
+        var opticalCorrection = false
         var validatedSubstitutions: [String: Int] = [:]
 
-        if let reg {
-            let hasFile = (reg.file?.isEmpty == false)
-            let hasInstalled = (reg.installed?.isEmpty == false)
+        let hasFile = (reg?.file?.isEmpty == false)
+        let hasInstalled = (reg?.installed?.isEmpty == false)
+
+        if let reg, hasFile || hasInstalled {
             guard hasFile != hasInstalled else {
                 throw NativeFontCatalogError.invalidRegistration("Font \"\(name)\" requires either file or installed.")
             }
 
-            opticalCorrection = reg.opticalCorrection ?? true
+            opticalCorrection = reg.opticalCorrection ?? false
 
             if let relFile = reg.file, !relFile.isEmpty {
                 let resolved = try resolveProjectFont(relPath: relFile, face: reg.face ?? 0, projectRoot: projectRoot, alias: name)
@@ -176,6 +177,18 @@ final class NativeFontCatalog: @unchecked Sendable {
             }
         } else if let bundled = bundledPaths[name], FileManager.default.fileExists(atPath: bundled.path) {
             fontURL = bundled
+            opticalCorrection = reg?.opticalCorrection ?? false
+            if let rules = reg?.substitutions, !rules.isEmpty {
+                validatedSubstitutions = try validateSubstitutions(
+                    rules,
+                    fontName: name,
+                    fontURL: fontURL,
+                    faceIndex: faceIndex,
+                    warnings: &warnings
+                )
+            }
+        } else if reg != nil {
+            throw NativeFontCatalogError.invalidRegistration("Font \"\(name)\" requires either file or installed.")
         } else {
             throw NativeFontCatalogError.fontNotFound("Unknown font: \(name)")
         }
@@ -208,14 +221,16 @@ final class NativeFontCatalog: @unchecked Sendable {
                 throw NativeFontCatalogError.invalidSubstitution("Font \"\(fontName)\": Substitutions require distinct single Unicode characters.")
             }
             if let ctFont, !fontContainsScalar(ctFont, scalar: tgtScalar) {
-                warnings.append(FontCatalogWarning(
-                    level: "warning",
-                    source: "font",
-                    font: fontName,
-                    srcChar: source,
-                    targetChar: target,
-                    message: "Font \"\(fontName)\": Substitution \(source) → \(target): replacement missing from font"
-                ))
+                if !fontContainsScalar(ctFont, scalar: srcScalar) {
+                    warnings.append(FontCatalogWarning(
+                        level: "warning",
+                        source: "font",
+                        font: fontName,
+                        srcChar: source,
+                        targetChar: target,
+                        message: "Font \"\(fontName)\": Substitution \(source) → \(target): replacement missing from font"
+                    ))
+                }
                 continue
             }
             validated[String(srcScalar.value)] = Int(tgtScalar.value)

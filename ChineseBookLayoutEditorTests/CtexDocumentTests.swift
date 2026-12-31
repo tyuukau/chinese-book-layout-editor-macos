@@ -12,8 +12,8 @@ final class CtexDocumentTests: XCTestCase {
         \\topbox{書名}
         \\end{titlepage}
         \\sectionsetup[indent:2;]
-        \\juan[short:{序};]{弓譜射法扇序} % comment
-        \\section[indent:1;]{第一章}
+        \\juan[short:{序}]{弓譜射法扇序} % comment
+        \\section[indent:1]{第一章}
         \\subsection{第一節}
         % \\juan{Commented Out}
         """
@@ -115,13 +115,9 @@ final class CtexDocumentTests: XCTestCase {
 
         let mainURL = tempDir.appendingPathComponent("main.ctex")
         let sample = """
-        \\setup[font][
-          missingfont[
-            installed:{NoSuchInstalledFont_XYZ_999};
-          ];
-        ]
+        \\setup[font][missingfont][installed:{NoSuchInstalledFont_XYZ_999}]
         \\setup[geometry][
-          invalidprop:123;
+          invalidprop:123
         ]
         \\begin{document}
         測試
@@ -135,7 +131,7 @@ final class CtexDocumentTests: XCTestCase {
             projectRootURL: tempDir
         )
 
-        XCTAssertTrue(problems.contains { $0.severity == .warning && $0.source == "font" && $0.lineNumber == 3 })
+        XCTAssertTrue(problems.contains { $0.severity == .warning && $0.source == "font" && $0.lineNumber == 1 })
         if CtexDiagnosticsService.resolveEngineRootURL() != nil {
             XCTAssertTrue(problems.contains { $0.severity == .error && $0.source == "parser" })
         }
@@ -153,7 +149,7 @@ final class CtexDocumentTests: XCTestCase {
         XCTAssertEqual(warningsOnly.flatMap(\.items).allSatisfy { $0.severity == .warning }, true)
 
         if let fontWarning = warningsOnly.first?.items.first {
-            XCTAssertTrue(fontWarning.formattedDiagnostic.hasPrefix("[warning] [font] main.ctex:3: "))
+            XCTAssertTrue(fontWarning.formattedDiagnostic.hasPrefix("[warning] [font] main.ctex:1: "))
         }
     }
 
@@ -162,14 +158,12 @@ final class CtexDocumentTests: XCTestCase {
         let subSource = "\u{E001}"
         let sample = """
         \\setup[font][
-          testfont[
-            installed:{Helvetica};
-            substitutions[
-              {\(subSource)}:{A};
-              {B}:{C};
-            ];
-          ];
+          substitutions[
+            {\(subSource)}:{A}
+            {B}:{C}
+          ]
         ]
+        \\setup[font][testfont][installed:{Helvetica}]
         \\begin{document}
         B\(subSource)\(missingChar)
         \\end{document}
@@ -189,12 +183,12 @@ final class CtexDocumentTests: XCTestCase {
         XCTAssertEqual(items[0].targetCodePoint, "U+0041")
         XCTAssertEqual(items[0].font, "testfont")
         XCTAssertEqual(items[0].file, "main.ctex")
-        XCTAssertEqual(items[0].line, 11)
+        XCTAssertEqual(items[0].line, 9)
 
         XCTAssertEqual(items[1].kind, .missing)
         XCTAssertEqual(items[1].codePoint, "U+E000")
         XCTAssertEqual(items[1].displayCharacter, "〇")
-        XCTAssertEqual(items[1].line, 11)
+        XCTAssertEqual(items[1].line, 9)
 
         // Filtering and grouping
         let missingOnly = GlyphInspectorAnalyzer.groupedAndSorted(items, filter: .missing)
@@ -215,27 +209,21 @@ final class CtexDocumentTests: XCTestCase {
 
         let fontsText = """
         \\setup[font][
-          opticalcorrection:false;
-          mainfont[
-            installed:{Helvetica};
-            substitutions[
-              {\u{E001}}:{A};
-            ];
-          ];
-          altfont[
-            installed:{Courier};
-            substitutions[
-              {\u{E002}}:{B};
-            ];
-          ];
+          opticalcorrection: false
+          substitutions[
+            {\\u{E001}}:{A}
+            {\u{E002}}:{B}
+          ]
         ]
+        \\setup[font][mainfont][installed:{Helvetica}]
+        \\setup[font][altfont][installed:{Courier}]
         """
         let layoutsText = """
         \\setup[layout][
-          text[font:.mainfont;];
+          text[font:.mainfont]
         ]
         \\setup[layout][alt][
-          text[font:.altfont;];
+          text[font:.altfont]
         ]
         """
         let mainText = """
@@ -246,7 +234,7 @@ final class CtexDocumentTests: XCTestCase {
         \\end{document}
         """
         let juanText = """
-        \\juan[layout:.alt;]{Title}
+        \\juan[layout:.alt]{Title}
         \u{E002}\u{E003}
         """
 
@@ -448,7 +436,7 @@ final class CtexDocumentTests: XCTestCase {
 
     func testCtexSyntaxHighlightingTokens() {
         let sample = """
-        \\setup[geometry][width:646; borderstyle:.all; rulecolor:.red; dividers:true; size:25pt; font:.song;] % line comment
+        \\setup[geometry][width:646pt, borderstyle:.all, rulecolor:.red, dividers:true, size:25pt, font:.song] % line comment
         \\include{juans/序.ctex}
         \\juan{射學入門}
         \\dcol{甲\\%乙}
@@ -502,14 +490,14 @@ final class CtexDocumentTests: XCTestCase {
         let sample = """
         \\fontsetup[song[file:{fonts/宋刻.otf};];]
         \\setup[banxin][
-          width:0.25 .banxin.width;
-          text[full[font:.宋刻; size:0.5 .text.full.size;];];
-          part[1][tail:.flower-solid; full[valign:.center; text:{\\meta[.work-title]};];];
+          width:0.25 .banxin.width
+          text[full[font:.宋刻, size:0.5 .text.full.size]]
+          part[1][tail:.flower-solid, full[valign:.center, text:{\\meta[.work-title]}]]
         ]
         \\begin{titlepage}
         \\useprofile[.main-text]
-        \\juan[short:{卷一}; layout:.large;]{射學入門}
-        \\meipi[preset:.note; label:{眉批};]{正文}
+        \\juan[short:{卷一}, layout:.large]{射學入門}
+        \\meipi[preset:.note, label:{眉批}]{正文}
         \\image{fig.png}
         \\newpage
         \\newfolio
@@ -751,9 +739,9 @@ final class CtexDocumentTests: XCTestCase {
         )
 
         let sample = """
-        \\setup[font][main[installed:{Songti TC};];]
-        \\setup[geometry][width:646; height:414;]
-        \\setup[layout][format:.page; grid[cols:8; rows:18;]; text[full[normal[font:.main;];];];]
+        \\setup[font][main][installed:{Songti TC}]
+        \\setup[geometry][width:646pt, height:414pt]
+        \\setup[layout][format:.page, grid[cols:8, rows:18], text[full[normal[font:.main]]]]
         \\begin{document}
         天地玄黃，宇宙洪荒。
         \\end{document}
@@ -809,8 +797,8 @@ final class CtexDocumentTests: XCTestCase {
         )
         XCTAssertTrue(created.createdBlock)
         XCTAssertEqual(created.alias, "songtitc-regular")
-        XCTAssertTrue(created.nextText.hasPrefix("% Leading comment\n\\setup[font][\n"))
-        XCTAssertTrue(created.nextText.contains("installed:{SongtiTC-Regular};"))
+        XCTAssertTrue(created.nextText.hasPrefix("% Leading comment\n% 宋體-繁 / Songti TC Regular\n\\setup[font][songtitc-regular][\n"))
+        XCTAssertTrue(created.nextText.contains("installed: {SongtiTC-Regular}"))
 
         let createdNS = created.nextText as NSString
         let createdRange = NSRange(location: created.aliasFrom, length: created.aliasTo - created.aliasFrom)
@@ -846,9 +834,9 @@ final class CtexDocumentTests: XCTestCase {
         let preview = try await WoodblockJSEngine.shared.renderFishtailPreview(spec: spec)
         XCTAssertGreaterThan(preview.viewHeight, 0)
         XCTAssertFalse(preview.markup.isEmpty)
-        XCTAssertTrue(preview.ctexProps.contains("topline:true;"))
-        XCTAssertTrue(preview.ctexProps.contains("topcircle:true;"))
-        XCTAssertTrue(preview.ctexProps.contains("topgap:1.5;"))
+        XCTAssertTrue(preview.ctexProps.contains("topline: true"))
+        XCTAssertTrue(preview.ctexProps.contains("topcircle: true"))
+        XCTAssertTrue(preview.ctexProps.contains("topgap: 1.5"))
         XCTAssertFalse(preview.ctexProps.contains(where: { $0.contains(".true") || $0.contains(".false") }))
 
         // Verify native CoreSVG NSImage(data:) renders both orientations cleanly
@@ -859,7 +847,7 @@ final class CtexDocumentTests: XCTestCase {
         XCTAssertGreaterThan(topImg?.size.width ?? 0, 0)
         XCTAssertGreaterThan(botImg?.size.height ?? 0, 0)
 
-        let initial = "% Layout\n\\setup[banxin][\n  width:38;\n]\n"
+        let initial = "% Layout\n\\setup[banxin][\n  width: 38pt\n]\n"
         let hasBanxin = try await WoodblockJSEngine.shared.hasBanxinSetupBlock(in: initial)
         XCTAssertTrue(hasBanxin)
         let hasFishtailBefore = try await WoodblockJSEngine.shared.hasFishtailSetupBlock(in: initial)
@@ -889,15 +877,9 @@ final class CtexDocumentTests: XCTestCase {
 
     func testConfiguredInstalledFontsParsing() async throws {
         let sample = """
-        \\setup[font][
-          % commented[installed:{IgnoredFont};];
-          bodyfont[
-            installed:{STSongti-TC-Regular};
-          ];
-          notefont[
-            installed:{KaitiTC-Regular};
-          ];
-        ]
+        % commented[installed:{IgnoredFont};];
+        \\setup[font][bodyfont][installed:{STSongti-TC-Regular}]
+        \\setup[font][notefont][installed:{KaitiTC-Regular}]
         """
         let hasBlock = try await WoodblockJSEngine.shared.hasFontSetupBlock(in: sample)
         XCTAssertTrue(hasBlock)
@@ -978,17 +960,15 @@ final class CtexDocumentTests: XCTestCase {
         let sample = """
         % 註釋不計
         \\setup[font][
-          main[
-            installed:{宋體};
-            substitutions[
-              {為}:{爲};
-            ];
-          ];
+          substitutions[
+            {為}:{爲}
+          ]
         ]
+        \\setup[font][main][installed:{宋體}]
         \\include{chapters/卷一.ctex}
         \\image[path:{插圖.svg}]
         \\begin{document}
-        \\juan[short:{序};]{卷一}
+        \\juan[short:{序}]{卷一}
         子曰：\\small{學而時習之}，hello 123!
         \\m[oc.red]{圈}
         𡨸喃、かな、カナ、한글、〇
@@ -1095,15 +1075,13 @@ final class CtexDocumentTests: XCTestCase {
         let sample = "% \u{20000}\u{20001}\r\n" +
             "\\title{\u{20002}\u{20003}}\r\n" +
             "\\setup[font][\r\n" +
-            "  testfont[\r\n" +
-            "    installed:{Helvetica};\r\n" +
-            "    substitutions[\r\n" +
-            "      {\u{E001}}:{A};\r\n" +
-            "    ];\r\n" +
-            "  ];\r\n" +
+            "  substitutions[\r\n" +
+            "    {\u{E001}}:{A}\r\n" +
+            "  ]\r\n" +
             "]\r\n" +
+            "\\setup[font][testfont][installed:{Helvetica}]\r\n" +
             "\\setup[layout][\r\n" +
-            "  text[font:.testfont;];\r\n" +
+            "  text[font:.testfont]\r\n" +
             "]\r\n" +
             "\\begin{document}\r\n" +
             "\u{E001}\r\n" +
@@ -1113,7 +1091,6 @@ final class CtexDocumentTests: XCTestCase {
         XCTAssertEqual(defs.count, 1)
         XCTAssertEqual(defs.first?.alias, "testfont")
         XCTAssertEqual(defs.first?.installedName, "Helvetica")
-        XCTAssertEqual(defs.first?.substitutions[Unicode.Scalar(0xE001)!], Unicode.Scalar("A"))
 
         let items = GlyphInspectorAnalyzer.analyze(
             text: sample,
@@ -1191,7 +1168,7 @@ final class CtexDocumentTests: XCTestCase {
     }
 
     func testWoodblockJSEngineSerializesConcurrentCallsCleanly() async throws {
-        let sample = "\\setup[geometry][\n  width:646pt;\n]\n\\begin{document}\n測試\n\\end{document}\n"
+        let sample = "\\setup[geometry][\n  width: 646pt\n]\n\\begin{document}\n測試\n\\end{document}\n"
         let payload = try String(
             data: JSONEncoder().encode(["source": sample, "entryPath": "main.ctex"]),
             encoding: .utf8
@@ -1328,9 +1305,7 @@ final class CtexDocumentTests: XCTestCase {
     func testCommentedDocumentBeginAndInputAreIgnored() throws {
         // 1. Commented % \begin{document} must not suppress GlyphInspector body scanning
         let sample = """
-        \\setup[font][
-          testfont[installed:{Helvetica};];
-        ]
+        \\setup[font][testfont][installed:{Helvetica}]
         % \\begin{document}
         \u{E000}
         """
@@ -1348,7 +1323,7 @@ final class CtexDocumentTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let oldURL = tempDir.appendingPathComponent("old.ctex")
-        try "\\setup[font][\n  bad[installed:{NoSuchFont_Commented_XYZ};];\n]\n".write(to: oldURL, atomically: true, encoding: .utf8)
+        try "\\setup[font][bad][installed: {NoSuchFont_Commented_XYZ}]\n".write(to: oldURL, atomically: true, encoding: .utf8)
         let mainURL = tempDir.appendingPathComponent("main.ctex")
         let mainText = "% \\input{old.ctex}\n\\begin{document}\n測試\n\\end{document}\n"
         try mainText.write(to: mainURL, atomically: true, encoding: .utf8)
@@ -1707,13 +1682,9 @@ final class CtexDocumentTests: XCTestCase {
         let mainURL = tempDir.appendingPathComponent("main.ctex")
         let ch1URL = tempDir.appendingPathComponent("ch1.ctex")
         let mainText = [
-            "\\setup[font][",
-            "  testfont[",
-            "    installed:{Helvetica};",
-            "  ];",
-            "]",
+            "\\setup[font][testfont][installed:{Helvetica}]",
             "\\setup[layout][",
-            "  text[font:.testfont;];",
+            "  text[font:.testfont]",
             "]",
             "\\begin{document}",
             "\\include{ch1.ctex}",
@@ -1744,9 +1715,9 @@ final class CtexDocumentTests: XCTestCase {
         )
 
         let sample = """
-        \\setup[font][main[installed:{Songti TC};];]
-        \\setup[geometry][width:646; height:460;]
-        \\setup[layout][format:.page; grid[cols:10; rows:20;]; text[full[normal[font:.main;];];];]
+        \\setup[font][main][installed:{Songti TC}]
+        \\setup[geometry][width:646pt, height:460pt]
+        \\setup[layout][format:.page, grid[cols:10, rows:20], text[full[normal[font:.main]]]]
         \\begin{document}
         \\section{測試}
         \\subsection[short:{引弓潦草}]{引弓潦草之惑第一}
@@ -1759,7 +1730,7 @@ final class CtexDocumentTests: XCTestCase {
         {\\parlayout[top:1] 同行文字}
 
         {\\parlayout[
-          top:1;
+          top:1
         ]
         多行修飾文字
         }
@@ -1820,9 +1791,9 @@ final class CtexDocumentTests: XCTestCase {
         )
 
         let sample = """
-        \\setup[font][main[installed:{Songti TC};];]
-        \\setup[geometry][width:646; height:414;]
-        \\setup[layout][format:.page; grid[cols:8; rows:18;]; text[full[normal[font:.main;];];];]
+        \\setup[font][main][installed:{Songti TC}]
+        \\setup[geometry][width:646pt, height:414pt]
+        \\setup[layout][format:.page, grid[cols:8, rows:18], text[full[normal[font:.main]]]]
         \\begin{document}
         天地玄黃\\dcol{宇宙}洪荒。
         \\end{document}
@@ -1854,9 +1825,9 @@ final class CtexDocumentTests: XCTestCase {
         )
 
         let sample = """
-        \\setup[font][main[installed:{Songti TC};];]
-        \\setup[geometry][width:646; height:414;]
-        \\setup[layout][format:.page; grid[cols:8; rows:18;]; text[full[normal[font:.main;];];];]
+        \\setup[font][main][installed:{Songti TC}]
+        \\setup[geometry][width:646pt, height:414pt]
+        \\setup[layout][format:.page, grid[cols:8, rows:18], text[full[normal[font:.main]]]]
         \\begin{document}
         天地玄黃。
         \\end{document}
@@ -1919,9 +1890,14 @@ final class CtexDocumentTests: XCTestCase {
             "render-worker binary not built"
         )
         let sample = """
-        \\setup[font][main[installed:{Songti TC}; substitutions[{為}:{爲};];];]
-        \\setup[geometry][width:646; height:414;]
-        \\setup[layout][format:.page; grid[cols:8; rows:18;]; text[full[normal[font:.main;];];];]
+        \\setup[font][
+          substitutions[
+            {為}:{爲}
+          ]
+        ]
+        \\setup[font][main][installed:{Songti TC}]
+        \\setup[geometry][width:646pt, height:414pt]
+        \\setup[layout][format:.page, grid[cols:8, rows:18], text[full[normal[font:.main]]]]
         \\begin{document}
         為人也。
         \\end{document}
@@ -1982,8 +1958,8 @@ final class CtexDocumentTests: XCTestCase {
             "render-worker binary not built"
         )
         let baseSample = """
-        \\setup[geometry][width:646; height:414;]
-        \\setup[layout][format:.page; grid[cols:4; rows:6;];]
+        \\setup[geometry][width:646pt, height:414pt]
+        \\setup[layout][format:.page, grid[cols:4, rows:6]]
         \\begin{document}
         天地玄黃。
         \\newpage
@@ -2173,9 +2149,9 @@ final class CtexDocumentTests: XCTestCase {
         )
 
         let sample = """
-        \\setup[font][main[installed:{Songti TC};];]
-        \\setup[geometry][width:646; height:414;]
-        \\setup[layout][format:.page; grid[cols:8; rows:18;]; text[full[normal[font:.main;];];];]
+        \\setup[font][main][installed:{Songti TC}]
+        \\setup[geometry][width:646pt, height:414pt]
+        \\setup[layout][format:.page, grid[cols:8, rows:18], text[full[normal[font:.main]]]]
         \\begin{document}
         天地玄黃宇宙洪荒。
         \\end{document}
@@ -2249,12 +2225,10 @@ final class CtexDocumentTests: XCTestCase {
 
         // 1. Valid document with a second unused missing installed font setup: render succeeds and piggybacks the font warning.
         let validWithMissingFont = """
-        \\setup[font][
-          main[installed:{Songti TC};];
-          extra[installed:{__DefinitelyNonExistentFontName__};];
-        ]
-        \\setup[geometry][width:646; height:414;]
-        \\setup[layout][format:.page; grid[cols:8; rows:18;]; text[full[normal[font:.main;];];];]
+        \\setup[font][main][installed:{Songti TC}]
+        \\setup[font][extra][installed:{__DefinitelyNonExistentFontName__}]
+        \\setup[geometry][width:646pt, height:414pt]
+        \\setup[layout][format:.page, grid[cols:8, rows:18], text[full[normal[font:.main]]]]
         \\begin{document}
         天地玄黃。
         \\end{document}
@@ -2272,7 +2246,7 @@ final class CtexDocumentTests: XCTestCase {
 
         // 2. Syntax error: render throws PreviewRenderError.engineFailed carrying structured problems with line number.
         let brokenSource = """
-        \\setup[font][main[installed:{Songti TC};];]
+        \\setup[font][main][installed:{Songti TC}]
         \\begin{document}
         \\dcol{unclosed brace
         \\end{document}
@@ -2323,17 +2297,17 @@ final class CtexDocumentTests: XCTestCase {
         let chapterURL = projectDir.appendingPathComponent("chapter.ctex")
 
         let mainSource = """
-        \\setup[font][main[installed:{Songti TC};];]
-        \\setup[geometry][width:646; height:414;]
-        \\setup[layout][format:.page; grid[cols:8; rows:18;]; text[full[normal[font:.main;];];];]
-        \\setup[meipi][rows: 4;]
-        \\setup[sidetext][rowratio: 2.5;]
-        \\setup[sidenote][rowratio: 2.5;]
+        \\setup[font][main][installed:{Songti TC}]
+        \\setup[geometry][width:646pt, height:414pt]
+        \\setup[layout][format:.page, grid[cols:8, rows:18], text[full[normal[font:.main]]]]
+        \\setup[meipi][rows: 4]
+        \\setup[sidetext][rowratio: 2.5]
+        \\setup[sidenote][rowratio: 2.5]
         \\include{chapter.ctex}
         """
         let chapterSource = """
         % header comment
-        天\\meipi{眉批甲}地\\sidenote{旁註乙}\\sidetext[r:{右文}; l:{左文};]{玄黃}宇宙。
+        天\\meipi{眉批甲}地\\sidenote{旁註乙}\\sidetext[r:{右文}, l:{左文}]{玄黃}宇宙。
         """
         try mainSource.write(to: mainURL, atomically: true, encoding: .utf8)
         try chapterSource.write(to: chapterURL, atomically: true, encoding: .utf8)
@@ -2382,18 +2356,18 @@ final class CtexDocumentTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: outURL) }
 
         let source = """
-        \\setup[font][main[installed:{Songti TC};];]
-        \\setup[geometry][width:646; height:414;]
-        \\setup[metadata][work-title:{射學入門}; author:{弓盟}; edition:{改訂增補};]
-        \\setup[layout][format:.folio; grid[cols:8; rows:18;]; text[full[normal[font:.main;];];];]
-        \\setup[banxin][width:38; ratios:2,4,2;]
-        \\setup[section][break:.folio; repeatopening:.juan;]
+        \\setup[font][main][installed:{Songti TC}]
+        \\setup[geometry][width:646pt, height:414pt]
+        \\setup[metadata][work-title:{射學入門}, author:{弓盟}, edition:{改訂增補}]
+        \\setup[layout][format:.folio, grid[cols:8, rows:18], text[full[normal[font:.main]]]]
+        \\setup[banxin][width:38pt, ratios: [2,4,2]]
+        \\setup[section][break:.folio, repeatopening:.juan]
         \\begin{document}
-        \\juan[short:{卷一};]{射學入門卷之一}
-        \\section[short:{甲};]{第一章射法}
-        \\subsection[short:{一};]{第一節持弓}
+        \\juan[short:{卷一}]{射學入門卷之一}
+        \\section[short:{甲}]{第一章射法}
+        \\subsection[short:{一}]{第一節持弓}
         正文一。
-        \\section[short:{乙};]{第二章箭法}
+        \\section[short:{乙}]{第二章箭法}
         正文二。
         \\end{document}
         """

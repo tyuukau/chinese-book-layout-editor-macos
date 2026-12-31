@@ -64,8 +64,8 @@ final class SubmoduleSyncAuditTests: XCTestCase {
 
     func testSyntaxHighlightingCoversSyncedFishtailMetadata() {
         let source = """
-        \\fishtailsetup[myTail][shape:.flower;]
-        \\setup[banxin][part[1][tail[top[fishtail:.myTail;];];];]
+        \\fishtailsetup[myTail][shape:.flower]
+        \\setup[banxin][part[1][tail[top[fishtail:.myTail]]]]
         """
         let highlights = CtexSyntax.parser.parseHighlights(in: source)
         let nsSource = source as NSString
@@ -136,7 +136,7 @@ final class SubmoduleSyncAuditTests: XCTestCase {
         \\section{一}
         \\subsection{子}
         {
-        \\parlayout[top:1;]
+        \\parlayout[top: 1]
         甲\\dcol{乙}\\dcol[.flow]{丙}\\rcol{丁}\\lcol{戊}\\small{己}
         \\tai{庚}\\nuotai 辛\\newline 壬\\lastcol 癸
         }
