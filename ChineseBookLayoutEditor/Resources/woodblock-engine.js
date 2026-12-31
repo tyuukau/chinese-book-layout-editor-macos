@@ -5480,7 +5480,7 @@ var WoodblockEngine = (() => {
     setup: {
       type: "preamble",
       allowedIn: ["preamble"],
-      namedTargets: ["layout", "section", "subsection", "banxin", "fishtail", "profile", "meipi", "sidetext", "sidenote"],
+      namedTargets: ["layout", "section", "subsection", "banxin", "fishtail", "parlayout", "profile", "meipi", "sidetext", "sidenote"],
       inlineError: "Setup blocks must precede document content."
     },
     fontsetup: { type: "preamble", allowedIn: ["preamble"], setupTarget: "font" },
@@ -5489,6 +5489,7 @@ var WoodblockEngine = (() => {
     metadata: { type: "preamble", allowedIn: ["preamble"], setupTarget: "metadata" },
     banxinsetup: { type: "preamble", allowedIn: ["preamble"], setupTarget: "banxin" },
     fishtailsetup: { type: "preamble", allowedIn: ["preamble"], setupTarget: "fishtail" },
+    parlayoutsetup: { type: "preamble", allowedIn: ["preamble"], setupTarget: "parlayout" },
     titlepagesetup: { type: "preamble", allowedIn: ["preamble"], setupTarget: "titlepage" },
     sectionsetup: { type: "preamble", allowedIn: ["preamble"], setupTarget: "section" },
     subsectionsetup: { type: "preamble", allowedIn: ["preamble"], setupTarget: "subsection" },
@@ -5746,6 +5747,7 @@ var WoodblockEngine = (() => {
     metadata: "metadata",
     banxin: "banxinsetup",
     fishtail: "fishtailsetup",
+    parlayout: "parlayoutsetup",
     titlepage: "titlepagesetup",
     section: "sectionsetup",
     subsection: "subsectionsetup",
@@ -5791,7 +5793,7 @@ var WoodblockEngine = (() => {
   function normalizeTextDocumentLines(sourceText) {
     return splitSourceLines(sourceText).map((originalText, index) => {
       const { text, commentOnly } = stripCommentFromLine(originalText);
-      const old = maskEscapes(text).match(/\\(fontsetup|geometry|layoutsetup|metadata|banxinsetup|fishtailsetup|titlepagesetup|sectionsetup|subsectionsetup|profilesetup|meipisetup|sidetextsetup|sidenotesetup)\b/u);
+      const old = maskEscapes(text).match(/\\(fontsetup|geometry|layoutsetup|metadata|banxinsetup|fishtailsetup|parlayoutsetup|titlepagesetup|sectionsetup|subsectionsetup|profilesetup|meipisetup|sidetextsetup|sidenotesetup)\b/u);
       if (old) {
         const target = SETUP_TARGETS[old[1]];
         throw createSyntaxError(`Use \\setup[${target}][...] instead of \\${old[1]}.`, index + 1);
@@ -5802,7 +5804,7 @@ var WoodblockEngine = (() => {
         const setup = normalized.match(/^(\s*)\\setup\[([a-z]+)\]\s*(?:\[([\p{L}_][\p{L}\p{N}_-]*)\]\s*)?\[/u);
         const targets = SETUP_COMMANDS;
         if (!setup || !targets[setup[2]]) throw createSyntaxError("Use \\setup[target][...] with a supported setup target.");
-        if (setup[3] && !["layout", "section", "subsection", "banxin", "fishtail", "profile", "meipi", "sidetext", "sidenote"].includes(setup[2])) throw createSyntaxError("This setup target does not support named definitions.");
+        if (setup[3] && !["layout", "section", "subsection", "banxin", "fishtail", "parlayout", "profile", "meipi", "sidetext", "sidenote"].includes(setup[2])) throw createSyntaxError("This setup target does not support named definitions.");
         normalized = setup[1] + "\\" + targets[setup[2]] + (setup[3] ? "[" + setup[3] + "]" : "") + "[" + normalized.slice(setup[0].length);
       }
       return {
@@ -6549,13 +6551,45 @@ ${getLineText(lines[cursor])}`;
 
   // engine/language/preamble_parsers.js
   var PARLAYOUT_SCHEMA = {
-    valign: enumField(["bottom"], { target: "rightAlign", map: () => true }),
+    valign: enumField(["top", "bottom"], { target: "rightAlign", map: (v) => v === "bottom" }),
     top: intField({ signed: true, target: "topIndent" }),
+    "first-indent": intField({ min: 0, target: "firstIndent" }),
     "hanging-add": intField({ min: 0, target: "hangingAdd" }),
     bottom: intField({ min: 0, target: "bottomIndent" })
   };
   function parseParlayoutDirectives(sourceText, lineNumber, commandLabel = "\\parlayout[...]") {
     return parseDirectiveBlock(sourceText, PARLAYOUT_SCHEMA, lineNumber, commandLabel);
+  }
+  var PARLAYOUT_REF_RE = /^\.([\p{L}_][\p{L}\p{N}_-]*)$/u;
+  function parseParlayoutUsage(sourceText, lineNumber, { parlayoutStyles = {}, activePlacement = {} } = {}) {
+    const statements = splitTopLevelStatements(sourceText);
+    if (!statements.length) {
+      return parseParlayoutDirectives(sourceText, lineNumber, "\\parlayout[...]");
+    }
+    const firstMatch = statements[0].trim().match(PARLAYOUT_REF_RE);
+    if (!firstMatch) {
+      return {
+        ...activePlacement,
+        ...parseParlayoutDirectives(sourceText, lineNumber, "\\parlayout[...]")
+      };
+    }
+    const presetName = firstMatch[1];
+    let base;
+    if (presetName === "default") {
+      base = {};
+    } else if (Object.hasOwn(parlayoutStyles, presetName)) {
+      base = { ...parlayoutStyles[presetName] };
+    } else {
+      throw createSyntaxError(`Unknown parlayout preset ".${presetName}".`, lineNumber);
+    }
+    if (statements.length === 1) {
+      return base;
+    }
+    const rest = statements.slice(1).join("; ");
+    return {
+      ...base,
+      ...parseParlayoutDirectives(rest, lineNumber, "\\parlayout[...]")
+    };
   }
   var GRID_SCHEMA = {
     cols: intField({ positive: true, target: "majorColumnCount" }),
@@ -9712,8 +9746,8 @@ ${getLineText(lines[cursor])}`;
     const headingDefaults = structuredClone(inherited?.headingDefaults ?? {});
     const headingStyles = structuredClone(inherited?.headingStyles ?? { section: {}, subsection: {} });
     const seenHeadings = /* @__PURE__ */ new Set();
-    const profiles = structuredClone(inherited?.profiles ?? {}), banxinStyles = structuredClone(inherited?.banxinStyles ?? {}), fishtailStyles = structuredClone(inherited?.fishtailStyles ?? {});
-    const seenProfiles = /* @__PURE__ */ new Set(), seenBanxinStyles = /* @__PURE__ */ new Set(), seenFishtailStyles = /* @__PURE__ */ new Set();
+    const profiles = structuredClone(inherited?.profiles ?? {}), banxinStyles = structuredClone(inherited?.banxinStyles ?? {}), fishtailStyles = structuredClone(inherited?.fishtailStyles ?? {}), parlayoutStyles = structuredClone(inherited?.parlayoutStyles ?? {});
+    const seenProfiles = /* @__PURE__ */ new Set(), seenBanxinStyles = /* @__PURE__ */ new Set(), seenFishtailStyles = /* @__PURE__ */ new Set(), seenParlayoutStyles = /* @__PURE__ */ new Set();
     const seenLayouts = /* @__PURE__ */ new Set();
     let sawFontSetup = false, sawTitlePageSetup = false, sawMeipiSetup = false, sawSidetextSetup = false, sawSidenoteSetup = false;
     let activeReverseRows = layoutSetup?.grid?.reserveRows ?? reserveRows;
@@ -9754,7 +9788,7 @@ ${getLineText(lines[cursor])}`;
           if (documentEnded || hasDocumentWrapper && !documentStarted) throw createSyntaxError("Formatting scopes belong in document content.", index + 1);
           let nested;
           try {
-            nested = parseTextDocument(argument.value, { geometry, fontSetup, metadata, banxinSetup, titlePageSetup, meipiSetup, meipis, sidetextSetup, sidetexts, sidenoteSetup, sidenotes, layoutSetup, layouts }, { fragment: true, inGroup: true, reserveRows: activeReverseRows, formatting: { placement: activePlacement, text: activeText } });
+            nested = parseTextDocument(argument.value, { geometry, fontSetup, metadata, banxinSetup, titlePageSetup, meipiSetup, meipis, sidetextSetup, sidetexts, sidenoteSetup, sidenotes, layoutSetup, layouts, parlayoutStyles }, { fragment: true, inGroup: true, reserveRows: activeReverseRows, formatting: { placement: activePlacement, text: activeText } });
           } catch (error) {
             throw createSyntaxError(error.message, index + (error.lineNumber ?? 1));
           }
@@ -9813,7 +9847,7 @@ ${getLineText(lines[cursor])}`;
           throw createSyntaxError("Use { \\parlayout[...] content } with no content argument. " + error.message, index + 1);
         }
         if (block.trailingText.startsWith("{")) throw createSyntaxError("Use { \\parlayout[...] content } with no content argument.", index + 1);
-        activePlacement = { ...activePlacement, ...parseParlayoutDirectives(block.content, index + 1, "\\parlayout[...]") };
+        activePlacement = parseParlayoutUsage(block.content, index + 1, { parlayoutStyles, activePlacement });
         index = block.endIndex;
         sawFormatting = true;
         if (!block.trailingText) continue;
@@ -9832,10 +9866,21 @@ ${getLineText(lines[cursor])}`;
         continue;
       }
       if (documentEnded) throw createSyntaxError("Content after document end.", index + 1);
-      const isPreamble = /^\s*\\layoutsetup\[/u.test(rawLine) || isFontSetupLine(rawLine) || isGeometryLine(rawLine) || isMetadataLine(rawLine) || isBanxinSetupLine(rawLine) || isTitlePageSetupLine(rawLine) || /^\s*\\(?:sectionsetup|subsectionsetup|profilesetup|meipisetup|sidetextsetup|sidenotesetup)\[/u.test(rawLine);
+      const isPreamble = /^\s*\\layoutsetup\[/u.test(rawLine) || isFontSetupLine(rawLine) || isGeometryLine(rawLine) || isMetadataLine(rawLine) || isBanxinSetupLine(rawLine) || isTitlePageSetupLine(rawLine) || /^\s*\\(?:sectionsetup|subsectionsetup|profilesetup|parlayoutsetup|meipisetup|sidetextsetup|sidenotesetup)\[/u.test(rawLine);
       if (documentStarted && isPreamble) throw createSyntaxError("Setup blocks must precede document start.", index + 1);
       if (hasDocumentWrapper && !documentStarted && !isPreamble) {
         throw createSyntaxError("Content must follow document start.", index + 1);
+      }
+      if (/^\s*\\parlayoutsetup\[/u.test(rawLine)) {
+        if (sawRenderableContent || sawFormatting) throw createSyntaxError("Setup must precede content.", index + 1);
+        const block = readNamedSetup(lines, index, "parlayoutsetup");
+        if (!block.name || block.name === "default" || seenParlayoutStyles.has(block.name)) {
+          throw createSyntaxError("Parlayout presets require a unique name other than default.", index + 1);
+        }
+        seenParlayoutStyles.add(block.name);
+        parlayoutStyles[block.name] = parseParlayoutDirectives(block.content, index + 1, "\\setup[parlayout][...]");
+        index = block.endIndex;
+        continue;
       }
       if (/^\s*\\profilesetup\[/u.test(rawLine)) {
         if (sawRenderableContent || sawFormatting) throw createSyntaxError("Setup must precede content.", index + 1);
@@ -9952,7 +9997,7 @@ ${getLineText(lines[cursor])}`;
         if (end === lines.length) throw createSyntaxError("Missing end of juanopening.", index + 1);
         const source = lines.slice(index + 1, end).map((l) => stripCommentFromLine(l.originalText).text).join("\n");
         if (JUANOPENING_FORBIDDEN_RE.test(maskEscapes(source))) throw createSyntaxError("juanopening may contain scoped content only.", index + 1);
-        const parsed = parseTextCommandFragment(mapMetadataReferences(source, () => "\u6587", index + 1), { geometry, fontSetup, metadata, banxinSetup, titlePageSetup, meipiSetup, meipis, sidetextSetup, sidetexts, sidenoteSetup, sidenotes, layoutSetup, layouts });
+        const parsed = parseTextCommandFragment(mapMetadataReferences(source, () => "\u6587", index + 1), { geometry, fontSetup, metadata, banxinSetup, titlePageSetup, meipiSetup, meipis, sidetextSetup, sidetexts, sidenoteSetup, sidenotes, layoutSetup, layouts, parlayoutStyles });
         if (parsed.contentKind !== "renderable") throw createSyntaxError("juanopening requires content.", index + 1);
         juan.openingSource = source;
         juan.openingLine = index + 2;
@@ -10237,9 +10282,10 @@ ${getLineText(lines[cursor])}`;
     }
     return {
       syntax: "ctex-v1",
-      contentKind: sawRenderableContent ? "renderable" : sawFormatting ? "formatting" : sawFontSetup || sawGeometry || sawMetadata || sawBanxinSetup || sawTitlePageSetup || sawMeipiSetup || sawSidetextSetup || sawSidenoteSetup || seenLayouts.size || seenHeadings.size || seenProfiles.size || seenBanxinStyles.size || seenFishtailStyles.size || seenMeipis.size || seenSidetexts.size || seenSidenotes.size ? "configuration" : "empty",
+      contentKind: sawRenderableContent ? "renderable" : sawFormatting ? "formatting" : sawFontSetup || sawGeometry || sawMetadata || sawBanxinSetup || sawTitlePageSetup || sawMeipiSetup || sawSidetextSetup || sawSidenoteSetup || seenLayouts.size || seenHeadings.size || seenProfiles.size || seenBanxinStyles.size || seenFishtailStyles.size || seenParlayoutStyles.size || seenMeipis.size || seenSidetexts.size || seenSidenotes.size ? "configuration" : "empty",
       ...Object.keys(profiles).length || Object.keys(banxinStyles).length ? { profiles, banxinStyles } : {},
       ...Object.keys(fishtailStyles).length ? { fishtailStyles } : {},
+      ...Object.keys(parlayoutStyles).length ? { parlayoutStyles } : {},
       ...Object.keys(headingDefaults).length || Object.values(headingStyles).some((v) => Object.keys(v).length) ? { headingDefaults, headingStyles } : {},
       ...fontSetup ? { fontSetup } : {},
       ...layoutSetup || Object.keys(layouts).length ? { layoutSetup: layoutSetup ?? {}, layouts } : {},
@@ -12670,18 +12716,19 @@ ${getLineText(lines[cursor])}`;
       const bottomIndent = Number.isInteger(directives.bottomIndent) ? directives.bottomIndent : 0;
       const rightAlign = Boolean(directives.rightAlign);
       const baseTopRow = GRID_CONFIG.normalStartRow + topIndent;
+      const firstIndent = Number.isInteger(directives.firstIndent) ? directives.firstIndent : 0;
       const hangingAdd = directives.hangingAdd ?? 0;
       const continuationTopRow = baseTopRow + hangingAdd;
       const baseBottomRow = GRID_CONFIG.totalRows - 1 - bottomIndent;
       const pushUp = tokenStartIndex === 0 ? segment.pushUp ?? 0 : 0;
-      const firstMajorColumnTopRow = tokenStartIndex === 0 ? baseTopRow - pushUp : continuationTopRow;
+      const firstMajorColumnTopRow = tokenStartIndex === 0 ? baseTopRow + firstIndent - pushUp : continuationTopRow;
       if (bottomIndent < 0) {
         throw createLayoutError("bottom must be non-negative.", segment);
       }
       if (baseTopRow < 0) {
         throw createLayoutError("top exceeds the reserved rows.", segment);
       }
-      if (baseTopRow > baseBottomRow || continuationTopRow > baseBottomRow) {
+      if (baseTopRow > baseBottomRow || continuationTopRow > baseBottomRow || firstMajorColumnTopRow > baseBottomRow) {
         throw createLayoutError("The usable row window is empty.", segment);
       }
       if (firstMajorColumnTopRow < 0) {
@@ -16766,7 +16813,8 @@ ${indent}];
     parlayout: [
       { key: "top", kind: "scalar", detail: "top indent (cells)" },
       { key: "bottom", kind: "scalar", detail: "bottom indent (cells)" },
-      { key: "valign", kind: "scalar", detail: ".bottom" },
+      { key: "first-indent", kind: "scalar", detail: "first-column indent (cells)" },
+      { key: "valign", kind: "scalar", detail: ".top | .bottom" },
       { key: "hanging-add", kind: "scalar", detail: "hanging indent delta" }
     ],
     juan: [
@@ -16813,7 +16861,7 @@ ${indent}];
     xiangbi: [".none", ".thin", ".thick"],
     "banxin>part>xiangbi:style": [".none", ".thin", ".thick"],
     "banxin>part>xiangbi:width": [".banxin.width", ".geometry.outerstroke"],
-    "parlayout:valign": [".bottom"],
+    "parlayout:valign": [".top", ".bottom"],
     "banxin>slot:valign": [".top", ".center", ".bottom"],
     "titlepage>col:valign": [".top", ".center", ".bottom"],
     "image:valign": [".top", ".center", ".bottom"],
@@ -16861,6 +16909,7 @@ ${indent}];
       font: /* @__PURE__ */ new Set(["ouyang", "fangsong"]),
       layout: /* @__PURE__ */ new Set(),
       banxin: /* @__PURE__ */ new Set(),
+      parlayout: /* @__PURE__ */ new Set(),
       section: /* @__PURE__ */ new Set(),
       subsection: /* @__PURE__ */ new Set(),
       profile: /* @__PURE__ */ new Set(),
@@ -16868,7 +16917,7 @@ ${indent}];
     };
     for (const docText of list) {
       if (typeof docText !== "string" || !docText) continue;
-      for (const m of docText.matchAll(/\\setup\s*\[\s*(layout|banxin|section|subsection|profile)\s*\]\s*\[\s*([\p{L}_][\p{L}\p{N}_-]*)\s*\]/gu)) {
+      for (const m of docText.matchAll(/\\setup\s*\[\s*(layout|banxin|parlayout|section|subsection|profile)\s*\]\s*\[\s*([\p{L}_][\p{L}\p{N}_-]*)\s*\]/gu)) {
         refs[m[1]].add(m[2]);
       }
       const fontBlock = docText.match(/\\setup\s*\[\s*font\s*\]\s*\[/u);
@@ -17343,9 +17392,25 @@ ${indent}];
     }
     const entries = BLOCK_SCHEMAS[schemaKey];
     if (!entries) return null;
+    const remaining = entries.filter((e) => e.kind === "indexed" || !top.usedKeys.has(e.key));
+    if (schemaKey === "parlayout" && top.kind === "command" && top.usedKeys.size === 0) {
+      const seg = before.slice(top.segmentStart);
+      if (!seg.includes(";")) {
+        const refWord = matchBefore(before, safePos, /\.[\p{L}\p{N}_-]*/u);
+        const presetItems = [
+          makePlainItem(".default", "keyword", "reset to default"),
+          ...[...refs.parlayout].map((name) => makePlainItem(`.${name}`, "variable", "parlayout preset"))
+        ];
+        if (refWord) {
+          return finalize(refWord.from, presetItems);
+        }
+        const keyWord = matchBefore(before, safePos, /[\p{L}\p{N}_-]*/u);
+        if (!keyWord?.text && !explicit) return null;
+        return finalize(keyWord ? keyWord.from : safePos, [...presetItems, ...remaining.map(buildNativeKeyItem)]);
+      }
+    }
     const word = matchBefore(before, safePos, /[\p{L}\p{N}_-]*/u);
     if (!word?.text && !explicit) return null;
-    const remaining = entries.filter((e) => e.kind === "indexed" || !top.usedKeys.has(e.key));
     if (!remaining.length) return null;
     return finalize(word ? word.from : safePos, remaining.map(buildNativeKeyItem));
   }
@@ -17492,9 +17557,15 @@ ${formatSchemaFields("font", {}, "  ")}
       syntax: "\\setup[metadata][...]",
       body: "Define fields with `key:{value};` (referenced via `\\meta[.key]`)."
     },
+    "setup:parlayout": {
+      syntax: "\\setup[parlayout][name][...]",
+      body: fenceCtex(`\\setup[parlayout][clause][
+${formatSchemaFields("parlayout", {}, "  ")}
+]`)
+    },
     parlayout: {
-      syntax: `\\parlayout[${formatSchemaFields("parlayout", {}, "", " ")}]`,
-      body: "Paragraph indentation & vertical alignment (between paragraphs)."
+      syntax: `\\parlayout[.default | .name; ${formatSchemaFields("parlayout", {}, "", " ")}]`,
+      body: "Paragraph indentation & vertical alignment (between paragraphs). Use `.default` to reset or `.name` to apply a named `\\setup[parlayout][name][...]` preset."
     },
     m: {
       syntax: "\\m[style, where, color]{...} or \\m[spec1; spec2; ...]{...}",
