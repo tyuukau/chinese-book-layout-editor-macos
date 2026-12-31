@@ -7037,7 +7037,7 @@ ${getLineText(lines[cursor])}`;
         result.heading = parseRequiredBracedValue(value, lineNumber, "heading");
         validateHeadingTemplate(result.heading, lineNumber);
       } else if (key === "break") {
-        if (!/^\.(column|folio)$/u.test(value)) throw createSyntaxError("Heading break requires .column or .folio.", lineNumber);
+        if (!/^\.(column|page|folio)$/u.test(value)) throw createSyntaxError("Heading break requires .column, .page, or .folio.", lineNumber);
         result.break = value.slice(1);
       } else if (key === "resetleaf") {
         if (!/^(true|false)$/u.test(value)) throw createSyntaxError("resetleaf requires a boolean.", lineNumber);
@@ -11154,7 +11154,7 @@ ${getLineText(lines[cursor])}`;
         continue;
       }
       const events = [];
-      let lastRank = -1, forceFolio = false, reset = false;
+      let lastRank = -1, forceFolio = false, forcePage = false, reset = false;
       while (i < document2.segments.length) {
         const event = document2.segments[i];
         if (!(event.type in rank) || rank[event.type] <= lastRank) break;
@@ -11177,6 +11177,7 @@ ${getLineText(lines[cursor])}`;
         const heading = event.type === "Section" ? settings.section : settings.subsection;
         if (event.type !== "Juan") {
           forceFolio ||= heading.break === "folio";
+          forcePage ||= heading.break === "page";
           reset ||= heading.resetleaf;
         }
         forceFolio ||= JSON.stringify(settings.layout) !== JSON.stringify(applied.layout) || JSON.stringify(settings.banxin) !== JSON.stringify(applied.banxin);
@@ -11225,7 +11226,12 @@ ${getLineText(lines[cursor])}`;
           lineNumber: node.lineNumber
         });
         segments.push(...paragraphs.slice(1));
-      } else segments.push(...paragraphs);
+      } else {
+        if (forcePage) {
+          segments.push({ type: "FlowBreak", breakKind: "page", soft: true, origin: node.origin, lineNumber: node.lineNumber });
+        }
+        segments.push(...paragraphs);
+      }
     }
     return { ...document2, segments, layouts };
   }
@@ -12899,6 +12905,9 @@ ${getLineText(lines[cursor])}`;
           if (segment.breakKind === "page") {
             segmentIndex += 1;
             tokenIndex = 0;
+            if (segment.soft && startMajorColumn === 0 && !segments.length) {
+              continue;
+            }
             break;
           }
           if (segment.breakKind === "lastcol") {
@@ -13178,10 +13187,12 @@ ${getLineText(lines[cursor])}`;
           continue;
         }
         if (currentSegment?.type === "FlowBreak" && currentSegment.breakKind === "page") {
-          appendPageModel({
-            ...createBlankPageModel(pageModels.length, borderFromReserveRows, "normal", activeMetadata),
-            leafFormat
-          });
+          if (!currentSegment.soft) {
+            appendPageModel({
+              ...createBlankPageModel(pageModels.length, borderFromReserveRows, "normal", activeMetadata),
+              leafFormat
+            });
+          }
           cursor = { segmentIndex: cursor.segmentIndex + 1, tokenIndex: 0 };
           continue;
         }
@@ -16791,13 +16802,13 @@ ${indent}];
     ],
     section: [
       { key: "heading", kind: "scalar", detail: "braced heading template" },
-      { key: "break", kind: "scalar", detail: ".column | .folio" },
+      { key: "break", kind: "scalar", detail: ".column | .page | .folio" },
       { key: "resetleaf", kind: "scalar", detail: "true | false" },
       { key: "repeatopening", kind: "scalar", detail: ".none | .juan" }
     ],
     subsection: [
       { key: "heading", kind: "scalar", detail: "braced heading template" },
-      { key: "break", kind: "scalar", detail: ".column | .folio" },
+      { key: "break", kind: "scalar", detail: ".column | .page | .folio" },
       { key: "resetleaf", kind: "scalar", detail: "true | false" }
     ],
     profile: [
@@ -16874,7 +16885,7 @@ ${indent}];
     "sidenote:color": [".red", ".black", ".blue", "rgb[${1:0}, ${2:0}, ${3:0}]", "cmyk[${1:0}, ${2:0}, ${3:0}, ${4:0}]"],
     "sidenote:collision": [".warn", ".overlap", ".shift"],
     spacing: [".em", ".bounds", ".metrics"],
-    break: [".column", ".folio"],
+    break: [".column", ".page", ".folio"],
     repeatopening: [".none", ".juan"]
   };
   function getValueEnums(schemaKey, key) {
